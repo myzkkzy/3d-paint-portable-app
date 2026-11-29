@@ -11,6 +11,13 @@ inputs:
   host-arch:
     description: ホストのアーキテクチャ（VsDevCmd.bat の -host_arch）
     default: x64
+  vcvars-ver:
+    description: >
+      使う MSVC ツールセットのバージョン（VsDevCmd.bat の -vcvars_ver）。
+      既定は v143 の最終版 14.44（VS 2022 17.14 と同じ）。windows-latest は VS 2026 で
+      既定が v145 のため、CLAUDE.md の開発環境（v143）に合わせて固定する（#7）。
+      空にすると Visual Studio の既定のツールセットを使う。
+    default: '14.44'
 
 runs:
   using: composite
@@ -20,6 +27,7 @@ runs:
       env:
         P3D_ARCH: ${{ inputs.arch }}
         P3D_HOST_ARCH: ${{ inputs.host-arch }}
+        P3D_VCVARS_VER: ${{ inputs.vcvars-ver }}
       run: |
         $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
         $vs = & $vswhere -latest -products * `
@@ -27,10 +35,19 @@ runs:
         if (-not $vs) { throw 'MSVC（x64）を含む Visual Studio が見つかりません' }
         Write-Host "Visual Studio: $vs"
 
+        $vcvarsArg = ''
+        if ($env:P3D_VCVARS_VER) {
+          $vcvarsArg = "-vcvars_ver=$env:P3D_VCVARS_VER"
+          if (-not (Get-ChildItem "$vs\VC\Tools\MSVC" -Directory -Filter "$env:P3D_VCVARS_VER*" -ErrorAction SilentlyContinue)) {
+            $found = (Get-ChildItem "$vs\VC\Tools\MSVC" -Directory).Name -join ', '
+            throw "MSVC $env:P3D_VCVARS_VER が見つかりません（インストール済み: $found）"
+          }
+        }
+
         # VsDevCmd.bat を実行した後の環境変数を、実行前と比べて変わったものだけ書き出す
         $script = Join-Path $env:RUNNER_TEMP 'p3d-vsdevcmd.cmd'
         @(
-          "@call `"$vs\Common7\Tools\VsDevCmd.bat`" -arch=$env:P3D_ARCH -host_arch=$env:P3D_HOST_ARCH -no_logo"
+          "@call `"$vs\Common7\Tools\VsDevCmd.bat`" -arch=$env:P3D_ARCH -host_arch=$env:P3D_HOST_ARCH $vcvarsArg -no_logo"
           '@if errorlevel 1 exit /b 1'
           '@set'
         ) | Set-Content -Path $script -Encoding ascii
@@ -50,6 +67,13 @@ runs:
           }
         }
         Write-Host "環境変数を $count 個設定しました"
+
+        # 指定したツールセットが読み込まれたか確認する
+        $toolsVer = ($after | Where-Object { $_ -match '^VCToolsVersion=' }) -replace '^VCToolsVersion=', ''
+        Write-Host "MSVC ツールセット: $toolsVer"
+        if ($env:P3D_VCVARS_VER -and -not $toolsVer.StartsWith($env:P3D_VCVARS_VER)) {
+          throw "MSVC $env:P3D_VCVARS_VER を指定しましたが、$toolsVer が読み込まれました"
+        }
 
     - name: Show compiler
       shell: pwsh
