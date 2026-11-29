@@ -152,6 +152,10 @@ jobs:
     runs-on: windows-latest
     env:
       VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323  # ci.yml・vcpkg.json と合わせる
+      # vcpkg のバイナリキャッシュ（#4）。x-gha は vcpkg から削除されたため、files プロバイダーの
+      # フォルダを actions/cache で保存・復元する。run-vcpkg は、この変数が設定済みなら上書きしない
+      VCPKG_CACHE_DIR: ${{ github.workspace }}\.vcpkg-cache
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
       PKG: Paint3D
     steps:
       - uses: actions/checkout@v7
@@ -181,6 +185,19 @@ jobs:
       - uses: lukka/run-vcpkg@v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.VCPKG_CACHE_DIR }}
+          # 依存（vcpkg.json・vcpkg のコミット・triplet の設定）が同じ間は同じキャッシュを使う。
+          # 依存が変わったら古いキャッシュを復元し、変わったポートだけを再ビルドして新しいキーで保存する
+          key: vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/**') }}
+          restore-keys: |
+            vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-
+            vcpkg-x64-windows-static-md-
+      - name: Prepare vcpkg binary cache folder
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path $env:VCPKG_CACHE_DIR | Out-Null
       # M1 以降: Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
 
       - name: Build release
