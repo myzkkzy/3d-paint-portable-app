@@ -132,7 +132,7 @@ GitHub Actions は `.github/workflows/` の中のファイルしか実行しな�
 mkdir -p .github/workflows
 git mv ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv ci/ci.yml .github/workflows/ci.yml
 ```
-- 移動後、両ジョブの `actions/checkout@v4` に `with: { lfs: true }` を追加する（LFS 導入時）。
+- 移動後、両ジョブの `actions/checkout@v7` に `with: { lfs: true }` を追加する（LFS 導入時）。
 - 中身（Qt 6.12.1・vcpkg のコミット・`windows-msvc-ci` プリセットで `gpu` 除外）は既存のまま使う。
 - `VCPKG_COMMIT` は `vcpkg.json` の `builtin-baseline` と一致させる（変更時は両方更新）。
 - M1 以降は、コメントアウトされている Vulkan SDK のインストールを有効にする。
@@ -154,7 +154,7 @@ jobs:
       VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323  # ci.yml・vcpkg.json と合わせる
       PKG: Paint3D
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
 
@@ -176,9 +176,8 @@ jobs:
           # 新構成に対応済みの master のコミットに固定する。3.3.0 より新しいリリースが出たら、
           # aqtsource を削除してリリース版に戻すこと。
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - name: Set up MSVC
+        uses: ./.github/actions/setup-msvc   # vswhere + VsDevCmd.bat（ilammy/msvc-dev-cmd は Node.js 20 のため使わない）
       - uses: lukka/run-vcpkg@v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
