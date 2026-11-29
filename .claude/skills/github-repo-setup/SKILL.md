@@ -171,6 +171,11 @@ jobs:
           version: '6.12.1'
           arch: 'win64_msvc2022_64'
           cache: true
+          # Qt 6.11 以降は Windows のリポジトリ構成がコンパイラ別フォルダに変わり、
+          # aqtinstall 3.3.0（最新リリース）では Qt 6.12.1 を見つけられない（#1）。
+          # 新構成に対応済みの master のコミットに固定する。3.3.0 より新しいリリースが出たら、
+          # aqtsource を削除してリリース版に戻すこと。
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
