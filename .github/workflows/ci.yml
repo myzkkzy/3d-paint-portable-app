@@ -12,7 +12,7 @@ jobs:
       VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323  # vcpkg.json の builtin-baseline と合わせる
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check formatting
         shell: pwsh
@@ -35,9 +35,7 @@ jobs:
           # QT_ROOT_DIR が設定される
 
       - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        uses: ./.github/actions/setup-msvc
 
       - name: Set up vcpkg
         uses: lukka/run-vcpkg@v11
@@ -68,7 +66,7 @@ jobs:
       VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: jurplel/install-qt-action@v4
         with:
@@ -81,9 +79,8 @@ jobs:
           # aqtsource を削除してリリース版に戻すこと。
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
 
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - name: Set up MSVC
+        uses: ./.github/actions/setup-msvc
 
       - uses: lukka/run-vcpkg@v11
         with:
@@ -97,7 +94,7 @@ jobs:
       - name: Install portable package
         run: cmake --install build/windows-msvc-release --prefix dist/Paint3D
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Paint3D-windows-x64-portable
           path: dist/Paint3D

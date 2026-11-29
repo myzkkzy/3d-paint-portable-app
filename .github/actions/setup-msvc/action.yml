@@ -1,0 +1,58 @@
+name: Set up MSVC
+description: >
+  vswhere で Visual Studio を探し、VsDevCmd.bat で MSVC の環境を読み込んで、
+  以降のステップの環境変数に反映する（ローカルのビルド手順と同じ方式）。
+  ilammy/msvc-dev-cmd が Node.js 20 のままのため、その代わりに使う（#3）。
+
+inputs:
+  arch:
+    description: ターゲットのアーキテクチャ（VsDevCmd.bat の -arch）
+    default: x64
+  host-arch:
+    description: ホストのアーキテクチャ（VsDevCmd.bat の -host_arch）
+    default: x64
+
+runs:
+  using: composite
+  steps:
+    - name: Load VsDevCmd environment
+      shell: pwsh
+      env:
+        P3D_ARCH: ${{ inputs.arch }}
+        P3D_HOST_ARCH: ${{ inputs.host-arch }}
+      run: |
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $vs = & $vswhere -latest -products * `
+          -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if (-not $vs) { throw 'MSVC（x64）を含む Visual Studio が見つかりません' }
+        Write-Host "Visual Studio: $vs"
+
+        # VsDevCmd.bat を実行した後の環境変数を、実行前と比べて変わったものだけ書き出す
+        $script = Join-Path $env:RUNNER_TEMP 'p3d-vsdevcmd.cmd'
+        @(
+          "@call `"$vs\Common7\Tools\VsDevCmd.bat`" -arch=$env:P3D_ARCH -host_arch=$env:P3D_HOST_ARCH -no_logo"
+          '@if errorlevel 1 exit /b 1'
+          '@set'
+        ) | Set-Content -Path $script -Encoding ascii
+
+        $before = @{}
+        foreach ($line in (& cmd.exe /d /c set)) {
+          if ($line -match '^([^=]+)=(.*)$') { $before[$Matches[1]] = $Matches[2] }
+        }
+        $after = & cmd.exe /d /c $script
+        if ($LASTEXITCODE -ne 0) { throw 'VsDevCmd.bat の実行に失敗しました' }
+
+        $count = 0
+        foreach ($line in $after) {
+          if ($line -match '^([^=]+)=(.*)$' -and $before[$Matches[1]] -cne $Matches[2]) {
+            "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            $count++
+          }
+        }
+        Write-Host "環境変数を $count 個設定しました"
+
+    - name: Show compiler
+      shell: pwsh
+      run: |
+        Get-Command cl.exe | Select-Object -ExpandProperty Source
+        & cl.exe 2>&1 | Select-Object -First 1
