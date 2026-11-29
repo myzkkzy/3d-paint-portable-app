@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323  # vcpkg.json の builtin-baseline と合わせる
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          pip install "clang-format==21.*"   # .clang-format は clang-format 20 以降が必要
+          $files = git ls-files '*.h' '*.hpp' '*.cpp'
+          if ($files) { clang-format --dry-run --Werror $files }
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          arch: 'win64_msvc2022_64'
+          cache: true
+          # QT_ROOT_DIR が設定される
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          # VCPKG_ROOT が設定される
+
+      # M1 以降: Vulkan SDK（glslc）をインストールする
+      # - uses: humbletim/install-vulkan-sdk@v1.2
+      #   with:
+      #     version: 1.4.357.0
+      #     cache: true
+
+      - name: Configure
+        run: cmake --preset windows-msvc-debug
+
+      - name: Build
+        run: cmake --build --preset windows-msvc-debug
+
+      - name: Test (GPU テストは除外)
+        run: ctest --preset windows-msvc-ci
+
+  package:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    env:
+      VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          arch: 'win64_msvc2022_64'
+          cache: true
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      - name: Build release
+        run: |
+          cmake --preset windows-msvc-release
+          cmake --build --preset windows-msvc-release
+
+      - name: Install portable package
+        run: cmake --install build/windows-msvc-release --prefix dist/Paint3D
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paint3D-windows-x64-portable
+          path: dist/Paint3D

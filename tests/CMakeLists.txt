@@ -1,0 +1,14 @@
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
+
+add_executable(p3d_core_tests
+    core/VersionTest.cpp
+    core/StrokeSampleTest.cpp
+)
+target_link_libraries(p3d_core_tests PRIVATE
+    p3d::core
+    GTest::gtest_main
+    p3d_compile_options)
+
+# GPU を必要とするテストには LABELS gpu を付ける（CI では除外）
+gtest_discover_tests(p3d_core_tests PROPERTIES LABELS "core")

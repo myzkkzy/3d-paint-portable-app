@@ -1,0 +1,134 @@
+# 開発ワークフロー
+
+個人開発＋Claude Code を前提にした進め方。
+
+## 1. 全体の流れ
+
+```
+Issue を書く → Claude Code に計画させる → 人がレビュー → 実装・テスト
+   → 完了条件の確認 → PR（セルフレビュー＋Claude レビュー）→ main にマージ
+```
+
+## 2. Issue の書き方
+
+```markdown
+## 目的
+（何を実現するか、1〜2文）
+
+## 受け入れ条件
+- [ ] 〜できる
+- [ ] Validation Layer の警告ゼロ
+
+## 触る範囲
+src/rhi/vulkan/, shaders/
+
+## 参考
+docs/architecture.md の該当節、関連 ADR
+```
+
+- ラベル：種類（`feat` / `fix` / `refactor` / `docs` / `infra`）を1つ、モジュール名（`app`、`viewport`、`render`、`rhi`、`core`、`io`、`shaders`）、必要に応じて `breaking` / `blocked` / `priority: high`
+- Milestone（ロードマップの M0〜M6）を必ず割り当てる
+- 1 Issue＝1 ブランチ＝1 PR
+
+## 3. ブランチとコミット
+
+- `main` は常にビルドが通る状態を保つ。直接コミットしない
+- ブランチ名：`feat/<issue番号>-<短い説明>`、`fix/...`、`refactor/...`、`docs/...`
+- コミットメッセージは Conventional Commits：`feat(rhi): swapchain の再作成に対応`
+  - 種類：`feat` / `fix` / `refactor` / `perf` / `test` / `docs` / `build` / `ci` / `chore`
+  - スコープはモジュール名
+- PR は squash マージ。**PR タイトルがそのまま main のコミットメッセージになる**ので、PR タイトルも Conventional Commits で書く
+- PR には Issue と同じラベルと Milestone を付け、本文に `Closes #<番号>` を書く（リリースノートの分類と Issue の自動クローズに使う）
+
+## 4. Claude Code との作業ループ
+
+1. **計画**：Issue を渡し、Plan モードで実装方針を出させる。設計判断を含む場合は ADR の追加を求める
+2. **レビュー**：方針を人が確認し、必要なら修正を指示する
+3. **実装**：小さな単位で実装・ビルド・テストを繰り返させる
+4. **完了条件の確認**（下記）を Claude Code 自身に実行させ、結果を報告させる
+5. **PR**：差分を Claude にレビューさせてから、人が最終確認してマージする
+6. **CLAUDE.md を更新**：繰り返し指摘したこと、新しい規約は CLAUDE.md に追記する
+
+## 5. 完了条件（Definition of Done）
+
+- [ ] `cmake --build --preset windows-msvc-debug` が警告なしで通る
+- [ ] `ctest --preset windows-msvc-debug` がすべて通る
+- [ ] clang-format 適用済み、clang-tidy の新規警告なし
+- [ ] 描画に関わる変更は、Debug 実行で **Validation Layer のエラー・警告ゼロ**
+- [ ] モジュールの依存方向（docs/architecture.md）を守っている
+- [ ] 設計判断があれば ADR、仕様変更があれば docs を更新している
+- [ ] 画像・モデルなどのバイナリは Git LFS 管理下にある
+
+## 6. デバッグ・検証の道具
+
+| 道具 | 用途 |
+|---|---|
+| Vulkan Validation Layer | API の誤用・同期ミスの検出（Debug で常時有効） |
+| debug utils | Vulkan オブジェクトに名前を付け、ラベルでパスを区切る |
+| RenderDoc | フレームキャプチャ、パイプライン状態・テクスチャの確認 |
+| `--gpu <index>` 起動オプション | GPU を指定して起動（オンボード GPU での確認用） |
+
+## 7. テスト方針
+
+| 対象 | 方法 | 実行場所 |
+|---|---|---|
+| core（BVH、ブラシ、Undo など） | GoogleTest | ローカル・CI |
+| io（インポーター） | GoogleTest＋`assets/test/` の小モデル | ローカル・CI |
+| 描画 | オフスクリーンに描画し、基準画像と比較 | ローカル（GPU あり）。将来 SwiftShader で CI |
+
+GitHub の Windows ランナーには GPU がないため、CI では描画テストを除外する（`ctest -L gpu` で分類）。
+
+## 8. リリース
+
+Milestone の完了ごとにリリースする（バージョンの対応は 9 章）。
+
+1. Milestone の残り Issue を片付ける（または次の Milestone へ移す）
+2. `CMakeLists.txt` と `vcpkg.json` のバージョンを更新する PR をマージする
+3. `main` にタグ `vX.Y.Z` を付けて push する
+4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/Paint3D` に配置（Qt の DLL・VC++ ランタイム・`licenses/` を同梱）、zip を GitHub Releases に添付する
+   - タグとバージョンの不一致、DLL や `licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
+   - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）
+5. 別 PC（できればオンボード GPU 機）で zip を展開・起動を確認する
+6. Milestone をクローズし、ロードマップのチェックを更新する
+
+## 9. Milestone とバージョン
+
+| Milestone | バージョン |
+|---|---|
+| M0 土台 | v0.1.0 |
+| M1 Vulkan 初期化 | v0.2.0 |
+| M2 メッシュ表示 | v0.3.0 |
+| M3 読込形式の拡充 | v0.4.0 |
+| M4 ペイント（MVP） | v0.5.0 |
+| M5 編集機能 | v0.6.0 |
+| M6 筆圧 | v0.7.0 |
+
+- Milestone 途中の修正リリースは PATCH を上げる（例：v0.1.1）
+- 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR を上げる
+- バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`。両方をタグと一致させる
+
+## 10. Git LFS
+
+画像・テスト用モデルなどのバイナリは Git LFS で管理する（対象は `.gitattributes`）。
+
+- 対象の例：`*.png`、`*.jpg`、`*.psd`、`*.glb`、`*.obj`、`*.fbx`、`*.blend`
+- `assets/test/` のモデルも対象。CI の checkout には `lfs: true` を付ける
+- シェーダーの `*.spv` はビルド生成物なのでコミットしない
+- LFS には容量・転送量の上限がある（CI の checkout も転送量を消費する）
+
+## 11. GitHub の設定
+
+- CI：`.github/workflows/ci.yml`（PR と main への push でフォーマット・ビルド・テスト）
+- マージ方法は squash のみ。マージ後にブランチを自動削除する
+- `main` はブランチ保護で直接 push を禁止し、CI（`windows` ジョブ）の成功を必須にする
+
+## 12. Claude Code のスキル
+
+この手順は `.claude/skills/` のスキルとして Claude Code から実行できる。手順を変えるときは、この文書とスキルの両方を更新する。
+
+| スキル | 用途 |
+|---|---|
+| `git-commit` | 規約に沿ったコミット |
+| `github-flow` | Issue → 計画 → 実装 → PR → マージ |
+| `github-planning` | Issue・Milestone の作成、リリース |
+| `github-repo-setup` | LFS・ラベル・テンプレート・Workflow・ブランチ保護の初期設定 |

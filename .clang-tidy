@@ -1,0 +1,51 @@
+Checks: >
+  clang-diagnostic-*,
+  clang-analyzer-*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-*,
+  cppcoreguidelines-*,
+  -modernize-use-trailing-return-type,
+  -readability-uppercase-literal-suffix,
+  -cppcoreguidelines-pro-type-union-access
+# cppcoreguidelines-* については警告が出る可能性があるため適宜調整
+# チェック対象外とする方法
+# -cppcoreguidelines-avoid-magic-numbers
+
+WarningsAsErrors: ""
+
+HeaderFileExtensions:
+  - h
+  - hh
+  - hpp
+  - hxx
+
+ImplementationFileExtensions:
+  - c
+  - cc
+  - cpp
+  - cxx
+
+# 自プロジェクトのヘッダだけを解析対象にする想定
+# src/include構成でない場合は変更する
+HeaderFilterRegex: ".*[/\\\\](src|include)[/\\\\].*"
+
+ExcludeHeaderFilterRegex: ""
+
+FormatStyle: none
+
+SystemHeaders: false
+
+CheckOptions:
+  # 命名規則
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.FunctionCase: camelBack
+  readability-identifier-naming.ClassCase: CamelCase
+
+  # Qtでよく使う m_member 形式を許可
+  readability-identifier-naming.MemberCase: camelBack
+  readability-identifier-naming.PrivateMemberPrefix: m_
+
+  # C++20向け
+  modernize-use-nullptr.NullMacros: "NULL"

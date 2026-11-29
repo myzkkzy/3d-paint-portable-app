@@ -1,0 +1,38 @@
+# CLAUDE.local.md（雛形）
+
+このファイルを `CLAUDE.local.md` にコピーし、自分の端末の値を記入する。
+`CLAUDE.local.md` は Git 管理外（.gitignore 済み）で、Claude Code が CLAUDE.md の後に自動で読み込む。
+システムに設定済みの環境変数は、Claude Code が実行時に確認するので書かなくてよい。
+
+## 端末の環境
+
+| 項目 | 値 |
+|---|---|
+| リポジトリの場所 | `<リポジトリのパス>` |
+| Qt 6.12.1（msvc2022_64） | `<Qt のインストール先>\6.12.1\msvc2022_64` |
+
+## MSVC の環境（Visual Studio 2022）
+
+ビルド前に読み込むスクリプト。エディタ（devenv.exe）のパスは不要。
+
+| 用途 | パス |
+|---|---|
+| Developer Command Prompt | `<VS のインストール先>\Common7\Tools\VsDevCmd.bat` |
+| Developer PowerShell | `<VS のインストール先>\Common7\Tools\Launch-VsDevShell.ps1` |
+
+VS のインストール先が分からない場合は、次のコマンドで確認できる。
+
+```bat
+"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+```
+
+## 動作確認に使う GPU
+
+| 種類 | GPU 名 |
+|---|---|
+| オンボード GPU | `<例：Intel UHD Graphics 620>` |
+| 外部 GPU | `<あれば記入>` |
+
+## メモ
+
+- （この端末だけの注意点があれば書く）

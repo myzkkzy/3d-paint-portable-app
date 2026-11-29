@@ -1,0 +1,28 @@
+# 改行コード
+#   リポジトリの中は LF で保存し、作業ツリー（チェックアウトしたファイル）は OS に合わせる
+#   Windows: CRLF / Linux・macOS: LF
+* text=auto
+
+# OS に関係なく LF に固定する（Linux / WSL / CI でそのまま実行するもの）
+*.sh    text eol=lf
+
+# OS に関係なく CRLF に固定する（Windows のコマンドプロンプトが前提のもの）
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# バイナリ（改行コードを変換しない・差分を取らない）
+# Git LFS を導入すると、git lfs track がこの下に LFS 用の行を追加する
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.tga   binary
+*.exr   binary
+*.hdr   binary
+*.psd   binary
+*.ico   binary
+*.glb   binary
+*.bin   binary
+*.obj   binary
+*.fbx   binary
+*.blend binary
+*.spv   binary
