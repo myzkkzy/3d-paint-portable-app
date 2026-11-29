@@ -189,9 +189,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ env.VCPKG_CACHE_DIR }}
-          # 依存（vcpkg.json と vcpkg のコミット）が同じ間は同じキャッシュを使う。
+          # 依存（vcpkg.json・vcpkg のコミット・triplet の設定）が同じ間は同じキャッシュを使う。
           # 依存が変わったら古いキャッシュを復元し、変わったポートだけを再ビルドして新しいキーで保存する
-          key: vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/**') }}
           restore-keys: |
             vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-
             vcpkg-x64-windows-static-md-
