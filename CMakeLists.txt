@@ -13,6 +13,27 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(P3D_BUILD_TESTS "Build unit tests" ON)
 
 # ---------------------------------------------------------------------------
+# MSVC ツールセットの確認（CLAUDE.md の開発環境：MSVC 2022 v143）
+#   vcpkg の依存ライブラリも cmake/vcpkg-triplets で v143 に固定している。
+#   v145 など新しいツールセットでビルドした静的ライブラリは v143 でリンクできないため、
+#   アプリ本体と依存ライブラリのツールセットを必ずそろえる。
+# ---------------------------------------------------------------------------
+option(P3D_ALLOW_OTHER_MSVC_TOOLSET "Allow MSVC toolsets other than v143" OFF)
+if(MSVC AND NOT MSVC_TOOLSET_VERSION EQUAL 143)
+    set(_p3d_toolset_msg
+        "MSVC ツールセットが v${MSVC_TOOLSET_VERSION}（${CMAKE_CXX_COMPILER_VERSION}）です。"
+        "このプロジェクトは v143（VS 2022）でビルドします。"
+        "VS 2026 などを使う場合は VsDevCmd.bat に -vcvars_ver=14.44 を付けてください。")
+    if(P3D_ALLOW_OTHER_MSVC_TOOLSET)
+        message(WARNING ${_p3d_toolset_msg})
+    else()
+        message(FATAL_ERROR ${_p3d_toolset_msg}
+            " 承知の上で続ける場合は -DP3D_ALLOW_OTHER_MSVC_TOOLSET=ON を指定してください。")
+    endif()
+endif()
+message(STATUS "MSVC toolset: v${MSVC_TOOLSET_VERSION} (${CMAKE_CXX_COMPILER_VERSION})")
+
+# ---------------------------------------------------------------------------
 # 共通のコンパイル設定
 # ---------------------------------------------------------------------------
 add_library(p3d_compile_options INTERFACE)

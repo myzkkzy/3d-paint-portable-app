@@ -17,12 +17,12 @@
 
 | 項目 | バージョン |
 |---|---|
-| コンパイラ | MSVC 2022 x64（v143） |
+| コンパイラ | MSVC 2022 x64（v143）。v143 以外では configure がエラーになる（VS 2026 では `VsDevCmd.bat -vcvars_ver=14.44`） |
 | C++ | C++20 |
 | CMake / Ninja | CMake 3.25 以降 / Ninja |
 | Qt | 6.12.1（msvc2022_64） |
 | Vulkan SDK | 1.4.357.0 |
-| vcpkg | manifest モード（`vcpkg.json`、triplet `x64-windows-static-md`） |
+| vcpkg | manifest モード（`vcpkg.json`、triplet `x64-windows-static-md`。`cmake/vcpkg-triplets/` のオーバーレイで v143 に固定） |
 | clang-format | 20 以降 |
 
 **端末固有の値（インストール先のパスなど）はこのファイルに書かない。**
