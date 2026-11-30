@@ -134,7 +134,7 @@ git mv ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv ci/ci.yml .github/wo
 ```
 - 移動後、両ジョブの `actions/checkout@v7` に `with: { lfs: true }` を追加する（LFS 導入時）。
 - 中身（Qt 6.12.1・vcpkg のコミット・`windows-msvc-ci` プリセットで `gpu` 除外）は既存のまま使う。
-- `VCPKG_COMMIT` は `vcpkg.json` の `builtin-baseline` と一致させる（変更時は両方更新）。
+- Qt・MSVC・vcpkg・vcpkg キャッシュの準備は共通アクション `.github/actions/setup-build-env` にまとまっている。vcpkg のコミットは `vcpkg.json` の `builtin-baseline` から読むので、ワークフロー側には書かない。
 - M1 以降は、コメントアウトされている Vulkan SDK のインストールを有効にする。
 - `ci/` フォルダが空になったら削除してよいか確認する。
 
@@ -151,11 +151,6 @@ jobs:
   release:
     runs-on: windows-latest
     env:
-      VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323  # ci.yml・vcpkg.json と合わせる
-      # vcpkg のバイナリキャッシュ（#4）。x-gha は vcpkg から削除されたため、files プロバイダーの
-      # フォルダを actions/cache で保存・復元する。run-vcpkg は、この変数が設定済みなら上書きしない
-      VCPKG_CACHE_DIR: ${{ github.workspace }}\.vcpkg-cache
-      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
       PKG: Paint3D
     steps:
       - uses: actions/checkout@v7
@@ -170,34 +165,9 @@ jobs:
           $vcpkg = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).version
           if ($tag -ne $cmake -or $tag -ne $vcpkg) { throw "tag=$tag CMakeLists=$cmake vcpkg.json=$vcpkg が一致しません" }
 
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.12.1'
-          arch: 'win64_msvc2022_64'
-          cache: true
-          # Qt 6.11 以降は Windows のリポジトリ構成がコンパイラ別フォルダに変わり、
-          # aqtinstall 3.3.0（最新リリース）では Qt 6.12.1 を見つけられない（#1）。
-          # 新構成に対応済みの master のコミットに固定する。3.3.0 より新しいリリースが出たら、
-          # aqtsource を削除してリリース版に戻すこと。
-          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
-      - name: Set up MSVC
-        uses: ./.github/actions/setup-msvc   # vswhere + VsDevCmd.bat（ilammy/msvc-dev-cmd は Node.js 20 のため使わない）
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
-      - name: Restore vcpkg binary cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.VCPKG_CACHE_DIR }}
-          # 依存（vcpkg.json・vcpkg のコミット・triplet の設定）が同じ間は同じキャッシュを使う。
-          # 依存が変わったら古いキャッシュを復元し、変わったポートだけを再ビルドして新しいキーで保存する
-          key: vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/**') }}
-          restore-keys: |
-            vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-
-            vcpkg-x64-windows-static-md-
-      - name: Prepare vcpkg binary cache folder
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path $env:VCPKG_CACHE_DIR | Out-Null
+      # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（ci.yml と共通）
+      - name: Set up build environment
+        uses: ./.github/actions/setup-build-env
       # M1 以降: Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
 
       - name: Build release

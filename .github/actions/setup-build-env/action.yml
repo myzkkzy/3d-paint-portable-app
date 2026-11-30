@@ -1,0 +1,79 @@
+name: Set up build environment
+description: >
+  CI のビルド環境（Qt・MSVC・vcpkg・vcpkg バイナリキャッシュ）をまとめて準備する（#9）。
+  actions/checkout の後に呼ぶこと。この後は cmake --preset ... をそのまま実行できる。
+  vcpkg のコミットは vcpkg.json の builtin-baseline から読む（ここが唯一の正）。
+
+inputs:
+  qt-version:
+    description: Qt のバージョン（CLAUDE.md の開発環境と合わせる）
+    default: '6.12.1'
+  qt-arch:
+    description: Qt のアーキテクチャ（aqtinstall の arch）
+    default: 'win64_msvc2022_64'
+  vcpkg-triplet:
+    description: vcpkg の triplet（CMakePresets.json と合わせる。キャッシュのキーに使う）
+    default: 'x64-windows-static-md'
+
+outputs:
+  vcpkg-commit:
+    description: 使った vcpkg のコミット（vcpkg.json の builtin-baseline）
+    value: ${{ steps.vcpkg-config.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    # 1. vcpkg のコミットを vcpkg.json から読み、バイナリキャッシュの設定をする。
+    #    x-gha は vcpkg から削除されたため、files プロバイダーのフォルダを actions/cache で
+    #    保存・復元する（#4）。run-vcpkg は VCPKG_BINARY_SOURCES が設定済みなら上書きしない
+    - name: Read vcpkg configuration
+      id: vcpkg-config
+      shell: pwsh
+      run: |
+        $manifest = Get-Content -Raw -Path (Join-Path $env:GITHUB_WORKSPACE 'vcpkg.json') | ConvertFrom-Json
+        $commit = $manifest.'builtin-baseline'
+        if (-not $commit) { throw 'vcpkg.json に builtin-baseline がありません' }
+        Write-Host "vcpkg のコミット: $commit"
+
+        $cacheDir = Join-Path $env:GITHUB_WORKSPACE '.vcpkg-cache'
+        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+
+        "commit=$commit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        "cache-dir=$cacheDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        "VCPKG_BINARY_SOURCES=clear;files,$cacheDir,readwrite" |
+          Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+    # 2. Qt（QT_ROOT_DIR が設定される）
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: ${{ inputs.qt-version }}
+        arch: ${{ inputs.qt-arch }}
+        cache: true
+        # Qt 6.11 以降は Windows のリポジトリ構成がコンパイラ別フォルダに変わり、
+        # aqtinstall 3.3.0（最新リリース）では Qt 6.12.1 を見つけられない（#1）。
+        # 新構成に対応済みの master のコミットに固定する。3.3.0 より新しいリリースが出たら、
+        # aqtsource を削除してリリース版に戻すこと。
+        aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+
+    # 3. MSVC v143（14.44）の環境（vswhere + VsDevCmd.bat。#3・#7）
+    - name: Set up MSVC
+      uses: ./.github/actions/setup-msvc
+
+    # 4. vcpkg（VCPKG_ROOT が設定される。ライブラリのビルドは cmake の configure で行われる）
+    - name: Set up vcpkg
+      uses: lukka/run-vcpkg@v11
+      with:
+        vcpkgGitCommitId: ${{ steps.vcpkg-config.outputs.commit }}
+
+    # 5. vcpkg のバイナリキャッシュ。依存（vcpkg.json・vcpkg のコミット・triplet の設定）が
+    #    同じ間は同じキャッシュを使う。依存が変わったら古いキャッシュを復元し、
+    #    変わったポートだけを再ビルドして新しいキーで保存する（保存はジョブ成功後に自動）
+    - name: Restore vcpkg binary cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.vcpkg-config.outputs.cache-dir }}
+        key: vcpkg-${{ inputs.vcpkg-triplet }}-${{ steps.vcpkg-config.outputs.commit }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/**') }}
+        restore-keys: |
+          vcpkg-${{ inputs.vcpkg-triplet }}-${{ steps.vcpkg-config.outputs.commit }}-
+          vcpkg-${{ inputs.vcpkg-triplet }}-
