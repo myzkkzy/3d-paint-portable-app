@@ -35,21 +35,22 @@ jobs:
       #     version: 1.4.357.0
       #     cache: true
 
+      # windows-msvc-ci = Debug＋警告をエラーにする（P3D_WARNINGS_AS_ERRORS）
       - name: Configure
-        run: cmake --preset windows-msvc-debug
+        run: cmake --preset windows-msvc-ci
 
       - name: Build
-        run: cmake --build --preset windows-msvc-debug
+        run: cmake --build --preset windows-msvc-ci
 
       - name: Test (GPU テストは除外)
         run: ctest --preset windows-msvc-ci
 
-      # Debug ビルドの compile_commands.json を使う（moc の生成ファイルが必要なのでビルドの後）
+      # CI ビルド（Debug）の compile_commands.json を使う（moc の生成ファイルが必要なのでビルドの後）
       - name: Clang-tidy
         shell: pwsh
         run: |
           pip install "clang-tidy==21.*"   # .clang-tidy の設定は clang-tidy 20 以降を前提にする
-          ./.github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
+          ./.github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-ci
 
   package:
     needs: windows
