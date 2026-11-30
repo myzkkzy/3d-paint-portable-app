@@ -28,7 +28,8 @@ MainWindow::MainWindow(QWidget* parent)
     resize(kDefaultWidth, kDefaultHeight);
 
     // M1b で ViewportWidget（Vulkan の描画先）に置き換える
-    auto* placeholder = new QLabel(tr("Viewport (M1 で Vulkan 描画に置き換え)"), this);
+    // UI 文字列は tr() で書き、元の文字列は英語（ADR-011）。日本語は 1.0 で翻訳ファイルから与える
+    auto* placeholder = new QLabel(tr("Viewport (replaced with Vulkan rendering in M1)"), this);
     placeholder->setAlignment(Qt::AlignCenter);
     placeholder->setStyleSheet("background-color: #2b2b2b; color: #888888;");
     setCentralWidget(placeholder);
@@ -48,21 +49,22 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
 void MainWindow::createMenus()
 {
-    QMenu* file_menu = menuBar()->addMenu(tr("ファイル(&F)"));
-    QAction* quit_action = file_menu->addAction(tr("終了(&X)"));
+    QMenu* file_menu = menuBar()->addMenu(tr("&File"));
+    QAction* quit_action = file_menu->addAction(tr("E&xit"));
     quit_action->setShortcut(QKeySequence::Quit);
     connect(quit_action, &QAction::triggered, this, &QWidget::close);
 
-    QMenu* help_menu = menuBar()->addMenu(tr("ヘルプ(&H)"));
-    QAction* about_action = help_menu->addAction(tr("バージョン情報(&A)"));
+    QMenu* help_menu = menuBar()->addMenu(tr("&Help"));
+    QAction* about_action = help_menu->addAction(
+        tr("&About %1").arg(QApplication::applicationName()));
     connect(about_action, &QAction::triggered, this, &MainWindow::showAbout);
 }
 
 void MainWindow::createStatusBar()
 {
-    m_gpuLabel = new QLabel(tr("GPU: 未初期化"), this);
+    m_gpuLabel = new QLabel(tr("GPU: not initialized"), this);
     statusBar()->addPermanentWidget(m_gpuLabel);
-    statusBar()->showMessage(tr("準備完了"));
+    statusBar()->showMessage(tr("Ready"));
 }
 
 void MainWindow::restoreWindowState()
@@ -88,9 +90,9 @@ void MainWindow::showAbout()
 {
     QMessageBox::about(
         this,
-        tr("バージョン情報"),
+        tr("About %1").arg(QApplication::applicationName()),
         tr("<b>%1</b> %2<br><br>"
-           "ポータブル 3D テクスチャペイントアプリ<br><br>"
+           "Portable 3D texture painting application<br><br>"
            "This application uses Qt %3 under the GNU LGPL v3.<br>"
            "Qt source code: <a href=\"https://download.qt.io/\">https://download.qt.io/</a><br>"
            "See the <i>licenses</i> folder for third-party licenses.")
