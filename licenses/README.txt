@@ -61,10 +61,10 @@ Microsoft runtime components
 The following files are Microsoft redistributable components, distributed
 under the license terms of Microsoft Visual Studio and the Windows SDK:
 
-  - Visual C++ runtime (vcruntime140*.dll, msvcp140*.dll, concrt140.dll, ...)
-  - Universal C Runtime (ucrtbase.dll, api-ms-win-*.dll)
-  - Direct3D shader compilers deployed with Qt (d3dcompiler_47.dll,
-    dxcompiler.dll, dxil.dll)
+  - Visual C++ runtime (vcruntime140*.dll, msvcp140*.dll, concrt140.dll)
+
+The Universal C Runtime (ucrtbase.dll) is part of Windows 10 and later and is
+not included in this distribution.
 
 Vulkan
 ------

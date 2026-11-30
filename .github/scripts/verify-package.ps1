@@ -37,8 +37,19 @@ if (Test-Path (Join-Path $Root 'licenses/third-party/gtest.txt')) { throw 'gtest
 # 同梱してはいけないもの
 #   vulkan-1.dll：GPU ドライバが入れるもの（CLAUDE.md「やってはいけないこと」）
 #   settings.ini：実行時に生成される個人の設定
-foreach ($f in @('vulkan-1.dll', 'settings.ini')) {
+#   その他：Paint3D が使わない Qt の付属物（src/app/CMakeLists.txt の P3D_WINDEPLOYQT_OPTIONS、#43）
+$forbidden = @(
+    'vulkan-1.dll', 'settings.ini',
+    'opengl32sw.dll', 'vc_redist*.exe',
+    'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll',
+    'Qt6Network.dll', 'Qt6Svg.dll',
+    'ucrtbase.dll', 'api-ms-win-*.dll'
+)
+foreach ($f in $forbidden) {
     if (Get-ChildItem $Root -Recurse -Filter $f) { throw "$f を同梱してはいけません" }
+}
+foreach ($d in @('tls', 'networkinformation', 'generic', 'iconengines')) {
+    if (Test-Path (Join-Path $Root $d)) { throw "プラグイン $d/ を同梱してはいけません" }
 }
 
 # Debug 版の Qt DLL が混ざっていないこと

@@ -1,7 +1,7 @@
 Third-party components included in Qt 6.12.1
 ============================================================
 
-Qt modules: qtbase, qtsvg
+Qt modules: qtbase
 Generated from the Qt SBOM (sbom/*.spdx.json) by tools/licenses/generate-qt-notices.ps1.
 Do not edit by hand. Full texts of standard licenses: https://spdx.org/licenses/<License-ID>.html
 
