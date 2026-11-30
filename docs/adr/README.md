@@ -15,6 +15,14 @@
 | [005](005-integrated-gpu-baseline.md) | オンボード GPU を動作基準とし、最低要件を Vulkan 1.3 とする | 承認 |
 | [006](006-assimp.md) | モデル読込を assimp に統一し、ライブラリは vcpkg で完結させる | 承認 |
 | [007](007-local-environment-config.md) | 端末固有の値は Git 管理外の CLAUDE.local.md に置く | 承認 |
+| [008](008-pbr-multichannel-layers.md) | レイヤーは最初から PBR の複数チャンネルを持つ構造にする | 承認 |
+| [009](009-screen-space-projection-paint.md) | ペイントはスクリーン空間投影＋深度による遮蔽判定で行う | 承認 |
+| [010](010-undo-all-operations-tiles.md) | すべての編集操作をタイル単位の Undo 履歴に入れる | 承認 |
+| [011](011-ui-strings-tr.md) | UI 文字列は最初から tr() で書く | 承認 |
+| [012](012-color-space.md) | 色空間はリニアで合成し、ベースカラーは RGBA8 sRGB 形式で保持する | 承認 |
+| [013](013-normal-channel.md) | 法線は「高さから生成」と「直接編集」の両方に対応する | 承認 |
+| [014](014-project-file-format.md) | プロジェクトファイルは zip（JSON＋画像）とし、モデルは相対パスで参照する | 承認 |
+| [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認 |
 
 ## テンプレート
 

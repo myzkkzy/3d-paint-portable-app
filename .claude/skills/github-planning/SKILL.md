@@ -19,9 +19,13 @@ gh api repos/{owner}/{repo}/milestones --jq '.[] | "\(.number) \(.title) open:\(
 ```
 
 ### milestone とバージョンの対応（SemVer）
-- milestone の完了ごとに MINOR を上げてリリースする: M0 → `v0.1.0`、M1 → `v0.2.0`、… M4（MVP）→ `v0.5.0`。
+- 正は docs/adr/015-versioning.md と docs/development-workflow.md 9 章。
+- milestone の完了ごとに MINOR を上げてリリースする: M0 → `v0.1.0`、M1 → `v0.2.0`、… M4（MVP）→ `v0.5.0`、… M8 → `v0.9.0`。
+- M9（1.0 仕上げ）は `v1.0.0-rc.1`、`rc.2`… を出し、基準のオンボード GPU の PC で確認できたら `v1.0.0`。MVP を 1.0.0 にしない。
+- rc の接尾辞は CMake の `P3D_VERSION_SUFFIX` で持つ（`CMakeLists.txt` と `vcpkg.json` には `X.Y.Z` だけを書く）。
 - milestone 途中の修正リリースは PATCH（`v0.1.1`）。
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR を上げる。
+- Issue はその milestone に入るときに作る（先の milestone は roadmap.md の項目のまま置いておく）。
 - バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`。両方をタグと一致させる。
 
 ## B. Issue 作成
