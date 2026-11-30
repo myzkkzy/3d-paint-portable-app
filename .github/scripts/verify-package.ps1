@@ -19,8 +19,20 @@ foreach ($f in $must) {
     if (-not (Get-ChildItem $Root -Recurse -Filter $f)) { throw "$f が配布物にありません" }
 }
 
-# LGPL の義務を満たすライセンス表記
-if (-not (Test-Path (Join-Path $Root 'licenses'))) { throw 'licenses/ が配布物にありません' }
+# ライセンス表記（Qt の LGPL の義務と、依存ライブラリの表記）
+$licenseFiles = @(
+    'licenses/README.txt',
+    'licenses/qt/LGPL-3.0.txt', 'licenses/qt/GPL-3.0.txt', 'licenses/qt/THIRD-PARTY-NOTICES.txt',
+    'licenses/third-party/assimp.txt', 'licenses/third-party/glm.txt', 'licenses/third-party/zlib.txt'
+)
+foreach ($f in $licenseFiles) {
+    if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }
+}
+if (Select-String -Path (Join-Path $Root 'licenses/README.txt') -Pattern 'TODO' -Quiet) {
+    throw 'licenses/README.txt に TODO が残っています'
+}
+# テストだけで使うライブラリは入れない
+if (Test-Path (Join-Path $Root 'licenses/third-party/gtest.txt')) { throw 'gtest のライセンスは配布物に入れません（テスト専用）' }
 
 # 同梱してはいけないもの
 #   vulkan-1.dll：GPU ドライバが入れるもの（CLAUDE.md「やってはいけないこと」）
