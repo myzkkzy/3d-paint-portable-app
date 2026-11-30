@@ -93,6 +93,8 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 
 ## 9. Milestone とバージョン
 
+詳しくは [ADR-015](adr/015-versioning.md)。
+
 | Milestone | バージョン |
 |---|---|
 | M0 土台 | v0.1.0 |
@@ -101,11 +103,16 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 | M3 読込形式の拡充 | v0.4.0 |
 | M4 ペイント（MVP） | v0.5.0 |
 | M5 編集機能 | v0.6.0 |
-| M6 筆圧 | v0.7.0 |
+| M6 PBR | v0.7.0 |
+| M7 ツールとマテリアル | v0.8.0 |
+| M8 使い勝手 | v0.9.0 |
+| M9 1.0 仕上げ | v1.0.0-rc.N → v1.0.0 |
 
 - Milestone 途中の修正リリースは PATCH を上げる（例：v0.1.1）
-- 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR を上げる
-- バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`。両方をタグと一致させる
+- MVP（M4）は 1.0.0 にしない。1.0.0 は requirements.md の「1.0」フェーズをすべて満たし、プロジェクトファイル形式を固定したとき
+- 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR、機能追加で MINOR、修正で PATCH を上げる
+- バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`（`X.Y.Z` のみ）。両方をタグと一致させる
+- rc の接尾辞（`-rc.N`）は CMake の変数 `P3D_VERSION_SUFFIX` で持つ
 
 ## 10. Git LFS
 

@@ -15,8 +15,8 @@ src/
 ├─ render/     Renderer、PaintPass、マテリアル、カメラ。rhi/ だけに依存
 ├─ rhi/        自作 RHI インターフェース
 │  └─ vulkan/  Vulkan バックエンド（vulkan.h / volk / VMA に依存するのはここだけ）
-├─ core/       Scene、Mesh、Material、Brush、StrokeSample、Undo、BVH
-└─ io/         IImporter（glTF / OBJ / FBX）、画像の書き出し
+├─ core/       Scene、Mesh、Material、Document / TextureSet / Layer / Channel、Brush、StrokeSample、Undo、BVH
+└─ io/         IImporter（glTF / OBJ / FBX）、画像の入出力、プロジェクトファイル、プリセット
 shaders/       GLSL ソース（ビルド時に glslc で SPIR-V へ変換）
 tests/         core / io の単体テスト、オフスクリーン描画テスト
 ```
@@ -83,10 +83,33 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 
 ## 5. ペイントの仕組み
 
-1. **ヒット判定（CPU）**：マウス位置からレイを飛ばし、BVH で当たった三角形と重心座標を求め、UV 座標を得る。GPU からの読み戻しはしない
-2. **スタンプ（GPU）**：メッシュを UV 空間にラスタライズするパスで、ブラシ中心からの距離（3D 空間）に応じて色をペイントテクスチャへ合成する
-3. **継ぎ目対策（GPU）**：UV アイランド外側へ数ピクセル膨張（dilation）させる
-4. **表示**：通常の描画パスでペイントテクスチャをサンプリングする
+### 5.1 データ構造（ADR-008、ADR-012、ADR-013）
+
+```
+Document
+└─ TextureSet（マテリアルごと）
+   └─ Layer（スタック）
+      ├─ 不透明度、ブレンドモード、表示、ロック
+      └─ Channel ごとのテクスチャ（使うチャンネルだけ確保）
+           ベースカラー  RGBA8 sRGB
+           ラフネス      R8
+           メタリック    R8
+           高さ          R16
+           法線          RGBA8（タンジェント空間）
+```
+
+- 合成とシェーディングはリニアで行い、表示・書き出しで sRGB に変換する
+- 法線は専用の合成式（RNM など）で合成し、高さから作った法線を最後に重ねる
+- 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）
+
+### 5.2 ストロークの処理（ADR-009）
+
+1. **カーソル・対象判定（CPU）**：マウス位置からレイを飛ばし、BVH で当たった面を求める。カーソル表示・スポイト・塗りつぶしの対象判定に使う。GPU からの読み戻しはしない
+2. **深度パス（GPU）**：ストローク開始時に、カメラから見た深度バッファを描く
+3. **投影スタンプ（GPU）**：メッシュを UV 空間にラスタライズし、フラグメントシェーダーで各テクセルを画面に投影する。
+   画面上のブラシ範囲に入っていて、深度バッファより手前（＝見えている）で、面の向きが閾値以内なら、選択中のチャンネルに合成する
+4. **継ぎ目対策（GPU）**：UV アイランドの外側へ数ピクセル膨張（dilation）させる
+5. **表示**：レイヤーを合成したテクスチャを、PBR シェーダーでサンプリングして描く
 
 コンピュートシェーダーは使わず、ラスタライズとフラグメントシェーダーだけで実装する（オンボード GPU 対策）。
 
@@ -112,7 +135,10 @@ struct StrokeSample {
 | glm | 数学 | MIT | vcpkg |
 | assimp 6.x | glTF / OBJ / FBX 読込 | BSD-3（依存含め BSD / MIT / ISC） | vcpkg |
 | stb (image / image_write) | 画像入出力 | MIT / Public Domain | vcpkg |
+| GoogleTest | 単体テスト | BSD-3 | vcpkg |
 
 vcpkg の依存は triplet `x64-windows-static-md` で**静的リンク**する（CRT は動的）。
 配布物に追加 DLL が増えず、ポータブル配布が簡単になる。Qt だけは LGPL のため動的リンクを維持する。
-| GoogleTest | 単体テスト | BSD-3 | vcpkg |
+
+今後追加を検討しているもの（追加時にこの表と ADR を更新する）：16bit PNG の書き出し（libpng / libspng など）、
+プロジェクトファイルの zip と JSON（miniz、nlohmann-json など）。
