@@ -156,6 +156,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: true
+        with:
+          lfs: true
 
       - name: Check tag matches project version
         shell: pwsh
