@@ -1,0 +1,16 @@
+# リリースノートの分類（gh release create --generate-notes が使う。Workflow ではない）
+#   PR に付けた種類ラベルで分類する。ラベルの体系は docs/development-workflow.md
+changelog:
+  categories:
+    - title: "⚠️ 破壊的変更"
+      labels: ["breaking"]
+    - title: "✨ 新機能"
+      labels: ["feat"]
+    - title: "🐛 バグ修正"
+      labels: ["fix"]
+    - title: "♻️ リファクタリング"
+      labels: ["refactor"]
+    - title: "📝 ドキュメント"
+      labels: ["docs"]
+    - title: "🔧 ビルド・CI・その他"
+      labels: ["*"]

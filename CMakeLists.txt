@@ -5,6 +5,17 @@ project(Paint3D
     DESCRIPTION "Portable 3D texture painting application"
     LANGUAGES CXX)
 
+# プレリリースの接尾辞（例：rc.1）。正式リリースでは空にする（ADR-015）
+#   project(VERSION) と vcpkg.json の version には X.Y.Z だけを書き、接尾辞はここで持つ。
+#   リリース Workflow がタグ（vX.Y.Z-rc.N）と照合する。
+set(P3D_VERSION_SUFFIX "")
+if(P3D_VERSION_SUFFIX)
+    set(P3D_VERSION_FULL "${PROJECT_VERSION}-${P3D_VERSION_SUFFIX}")
+else()
+    set(P3D_VERSION_FULL "${PROJECT_VERSION}")
+endif()
+message(STATUS "Paint3D version: ${P3D_VERSION_FULL}")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

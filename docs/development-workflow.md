@@ -88,6 +88,8 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/Paint3D` に配置（Qt の DLL・VC++ ランタイム・`licenses/` を同梱）、zip を GitHub Releases に添付する
    - タグとバージョンの不一致、DLL や `licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
    - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）
+   - `vX.Y.Z-rc.N` のタグは prerelease として公開する（`CMakeLists.txt` の `P3D_VERSION_SUFFIX` を `rc.N` にしておく）
+   - `release.yml` を変更する PR と手動実行では、Release を作らずに zip の作成と検証だけを行う（予行演習）
 5. 別 PC（できればオンボード GPU 機）で zip を展開・起動を確認する
 6. Milestone をクローズし、ロードマップのチェックを更新する
 
