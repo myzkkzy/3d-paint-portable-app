@@ -59,6 +59,19 @@ docs/architecture.md の該当節、関連 ADR
 - [ ] 設計判断があれば ADR、仕様変更があれば docs を更新している
 - [ ] 画像・モデルなどのバイナリは Git LFS 管理下にある
 
+### CI でのビルド
+
+CI は `windows-msvc-ci` プリセット（Debug＋`P3D_WARNINGS_AS_ERRORS=ON`）でビルドし、MSVC の警告を `/WX` でエラーにする。
+ローカルの `windows-msvc-debug` では警告のままなので、PR の前に警告ゼロを確認する。CI と同じ条件で確かめたいときは次を使う。
+
+```powershell
+cmake --preset windows-msvc-ci
+cmake --build --preset windows-msvc-ci
+ctest --preset windows-msvc-ci   # gpu ラベルのテストを除く
+```
+
+vcpkg・Qt のヘッダは SYSTEM インクルード（`/external:I`、`/external:W0`）なので、外部ヘッダの警告では失敗しない。
+
 ### 整形と静的解析の実行方法
 
 CI でも同じ確認をする（clang-format はビルドの前、clang-tidy は Debug ビルドの後）。どちらも警告が1件でもあれば CI は失敗する。

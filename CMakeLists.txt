@@ -22,6 +22,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(P3D_BUILD_TESTS "Build unit tests" ON)
+# CI（windows-msvc-ci プリセット）だけ ON にする。ローカルの Debug では警告のまま
+option(P3D_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # ---------------------------------------------------------------------------
 # MSVC ツールセットの確認（CLAUDE.md の開発環境：MSVC 2022 v143）
@@ -55,6 +57,18 @@ if(MSVC)
         NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 else()
     target_compile_options(p3d_compile_options INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# 警告をエラーにする（自前のターゲットだけ。p3d_compile_options をリンクしたものに効く）
+#   vcpkg・Qt のヘッダは imported target の SYSTEM インクルードなので、
+#   MSVC では /external:I＋/external:W0 で警告が出ず、ここでは失敗しない
+if(P3D_WARNINGS_AS_ERRORS)
+    if(MSVC)
+        target_compile_options(p3d_compile_options INTERFACE /WX)
+    else()
+        target_compile_options(p3d_compile_options INTERFACE -Werror)
+    endif()
+    message(STATUS "Compiler warnings are treated as errors")
 endif()
 
 # ---------------------------------------------------------------------------

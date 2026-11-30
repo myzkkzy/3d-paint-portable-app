@@ -33,7 +33,7 @@ git switch -c <type>/<issue番号>-<短い英語の説明>
 
 ## 4. 完了条件の確認（PR 前に自分で実行して結果を報告）
 CLAUDE.md の完了条件をすべて確認する:
-- [ ] `cmake --build --preset windows-msvc-debug` が警告なしで通る
+- [ ] `cmake --build --preset windows-msvc-debug` が警告なしで通る（CI は `windows-msvc-ci` で警告をエラーにする）
 - [ ] `ctest --preset windows-msvc-debug` がすべて通る（ローカルでは `gpu` ラベルも含む）
 - [ ] clang-format 適用済み（`git clang-format --diff origin/main` で差分なし）、clang-tidy の警告なし（Debug ビルド後に `pwsh .github/scripts/run-clang-tidy.ps1`。CI でも警告で失敗する）
 - [ ] 描画に関わる変更は、Debug 実行で Validation Layer のエラー・警告ゼロ（ログを確認。画面確認が必要ならユーザーに依頼）
