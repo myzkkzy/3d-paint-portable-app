@@ -8,7 +8,10 @@ Checks: >
   cppcoreguidelines-*,
   -modernize-use-trailing-return-type,
   -readability-uppercase-literal-suffix,
-  -cppcoreguidelines-pro-type-union-access
+  -cppcoreguidelines-pro-type-union-access,
+  -cppcoreguidelines-owning-memory
+# cppcoreguidelines-owning-memory：Qt の親子関係で所有する QObject（new QLabel(..., this) など）を
+#   誤検知するため無効にする。Qt 以外の所有権は CLAUDE.md の規約（unique_ptr / 値）で守る
 # cppcoreguidelines-* については警告が出る可能性があるため適宜調整
 # チェック対象外とする方法
 # -cppcoreguidelines-avoid-magic-numbers
@@ -42,6 +45,10 @@ CheckOptions:
   readability-identifier-naming.VariableCase: lower_case
   readability-identifier-naming.FunctionCase: camelBack
   readability-identifier-naming.ClassCase: CamelCase
+
+  # constexpr の定数は k＋CamelCase（例：kAppName）
+  readability-identifier-naming.ConstexprVariableCase: CamelCase
+  readability-identifier-naming.ConstexprVariablePrefix: k
 
   # Qtでよく使う m_member 形式を許可
   readability-identifier-naming.MemberCase: camelBack
