@@ -7,8 +7,8 @@
 # 例：pwsh tools/licenses/generate-qt-notices.ps1 -QtRoot <Qt 6.12.1 msvc2022_64 のパス>
 param(
     [Parameter(Mandatory)][string]$QtRoot,
-    # 配布物に入る Qt のモジュール（SBOM のファイル名の接頭辞）
-    [string[]]$Modules = @('qtbase', 'qtsvg'),
+    # 配布物に入る Qt のモジュール（SBOM のファイル名の接頭辞）。qtsvg は配らない（#43）
+    [string[]]$Modules = @('qtbase'),
     [string]$Output = 'licenses/qt/THIRD-PARTY-NOTICES.txt',
     # 配布物に入らない Qt の部品（SBOM の「<所有者>_Attribution_」の所有者名）
     [string[]]$ExcludedOwners = @('Test', 'TestInternalsPrivate', 'DBus', 'Platform', 'QSQLiteDriverPlugin')

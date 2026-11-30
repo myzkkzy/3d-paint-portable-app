@@ -117,6 +117,7 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 3. `main` にタグ `vX.Y.Z` を付けて push する
 4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/Paint3D` に配置（Qt の DLL・VC++ ランタイム・`licenses/` を同梱）、zip を GitHub Releases に添付する
    - タグとバージョンの不一致、DLL や `licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
+   - Paint3D が使わない Qt の付属物（ソフトウェア OpenGL、D3D のシェーダーコンパイラ、ネットワーク・SVG のプラグインなど）と UCRT は配らない（`src/app/CMakeLists.txt` の `P3D_WINDEPLOYQT_OPTIONS`）。再び入ると `.github/scripts/verify-package.ps1` が失敗する
    - `licenses/`：Qt の LGPL / GPL 全文と Qt 同梱の第三者表記（`licenses/qt/`）はリポジトリに置き、vcpkg の依存の表記（`licenses/third-party/`）は `cmake --install` が各ポートの `copyright` から自動で集める
    - vcpkg.json に依存を追加したら `licenses/README.txt` の一覧も更新する。Qt のバージョンを上げたら `tools/licenses/generate-qt-notices.ps1` で `licenses/qt/THIRD-PARTY-NOTICES.txt` を作り直す
    - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）

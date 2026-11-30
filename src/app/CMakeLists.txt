@@ -24,6 +24,19 @@ install(TARGETS paint3d
     BUNDLE DESTINATION .)
 
 # Qt の既定（bin/ 配下）ではなく、exe と同じフォルダに DLL / プラグインを置く
+#
+# Paint3D が使わないものは配らない（配布サイズとライセンス表記の対象を減らす。#43）
+#   NO_COMPILER_RUNTIME     ：vc_redist.x64.exe を入れない（ランタイムの DLL は下の
+#                             InstallRequiredSystemLibraries で exe の隣に置く）
+#   --no-opengl-sw          ：opengl32sw.dll（Mesa のソフトウェア OpenGL）。描画は自前の Vulkan
+#   --no-system-d3d-compiler / --no-system-dxc-compiler
+#                           ：d3dcompiler_47.dll・dxcompiler.dll・dxil.dll（Qt RHI の D3D 用）
+#   --skip-plugin-types     ：tls・networkinformation（ネットワーク）、generic（TUIO タッチ）、
+#                             iconengines（SVG アイコン）
+#   --exclude-plugins qsvg  ：SVG 画像の読み込み。これらを外すと Qt6Network・Qt6Svg も入らない
+# 外したものが再び入ったら .github/scripts/verify-package.ps1 が失敗する
+set(P3D_WINDEPLOYQT_OPTIONS
+    "--no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types tls,networkinformation,generic,iconengines --exclude-plugins qsvg")
 qt_generate_deploy_script(
     TARGET paint3d
     OUTPUT_SCRIPT p3d_deploy_script
@@ -34,12 +47,15 @@ qt_deploy_runtime_dependencies(
     LIB_DIR .
     PLUGINS_DIR .
     NO_TRANSLATIONS
+    NO_COMPILER_RUNTIME
+    DEPLOY_TOOL_OPTIONS ${P3D_WINDEPLOYQT_OPTIONS}
 )")
 install(SCRIPT ${p3d_deploy_script})
 
 # VC++ ランタイムをアプリと同じフォルダに置く（インストール不要にするため）
+#   UCRT（ucrtbase.dll・api-ms-win-*.dll）は Windows 10 以降の OS に含まれ、OS の版が優先して使われるので配らない
+#   （対象 OS は Windows 10 / 11。requirements.md 2 章）
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
-set(CMAKE_INSTALL_UCRT_LIBRARIES ON)
 include(InstallRequiredSystemLibraries)
 
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/licenses/ DESTINATION licenses)
