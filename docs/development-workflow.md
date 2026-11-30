@@ -59,6 +59,23 @@ docs/architecture.md の該当節、関連 ADR
 - [ ] 設計判断があれば ADR、仕様変更があれば docs を更新している
 - [ ] 画像・モデルなどのバイナリは Git LFS 管理下にある
 
+### 整形と静的解析の実行方法
+
+CI でも同じ確認をする（clang-format はビルドの前、clang-tidy は Debug ビルドの後）。どちらも警告が1件でもあれば CI は失敗する。
+
+```powershell
+# clang-format（20 以降）：差分の確認と適用
+git clang-format --diff origin/main
+git clang-format origin/main
+
+# clang-tidy（20 以降）：Debug ビルドの後に実行する（compile_commands.json と moc の生成ファイルを使う）
+pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
+```
+
+- clang-tidy が PATH に無い場合は `-ClangTidy <clang-tidy.exe のパス>` で指定する（Qt Creator や LLVM に同梱のもの、または `pip install "clang-tidy==21.*"`）
+- 対象は Git 管理下の `src/`・`tests/` の `.cpp` と、そこからインクルードされる `src/` のヘッダ（`.clang-tidy` の `HeaderFilterRegex`）
+- 誤検知でチェックを無効にするときは、`.clang-tidy` に理由をコメントで残す。1か所だけなら `// NOLINT(<チェック名>)` を使う
+
 ## 6. デバッグ・検証の道具
 
 | 道具 | 用途 |

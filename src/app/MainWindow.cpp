@@ -12,12 +12,20 @@
 
 namespace p3d::app {
 
+namespace {
+
+// 初回起動時（settings.ini に位置が無いとき）のウィンドウサイズ
+constexpr int kDefaultWidth = 1280;
+constexpr int kDefaultHeight = 800;
+
+} // namespace
+
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
     , m_settings(createPortableSettings())
 {
     setWindowTitle(QApplication::applicationName());
-    resize(1280, 800);
+    resize(kDefaultWidth, kDefaultHeight);
 
     // M1b で ViewportWidget（Vulkan の描画先）に置き換える
     auto* placeholder = new QLabel(tr("Viewport (M1 で Vulkan 描画に置き換え)"), this);

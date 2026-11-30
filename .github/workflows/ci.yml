@@ -44,6 +44,13 @@ jobs:
       - name: Test (GPU テストは除外)
         run: ctest --preset windows-msvc-ci
 
+      # Debug ビルドの compile_commands.json を使う（moc の生成ファイルが必要なのでビルドの後）
+      - name: Clang-tidy
+        shell: pwsh
+        run: |
+          pip install "clang-tidy==21.*"   # .clang-tidy の設定は clang-tidy 20 以降を前提にする
+          ./.github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
+
   package:
     needs: windows
     if: github.ref == 'refs/heads/main'

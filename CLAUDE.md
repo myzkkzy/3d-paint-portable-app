@@ -76,10 +76,12 @@ third_party/  vcpkg にない依存（原則使わない。追加時は ADR を�
   - 型：`CamelCase`
   - 関数：`camelCase`
   - 変数：`lower_case`
+  - constexpr の定数：`k` 接頭辞＋CamelCase（例：`kAppName`）
   - private メンバ：`m_` 接頭辞＋camelBack（例：`m_swapchain`）
 - 名前空間：`p3d::core`、`p3d::io`、`p3d::rhi`、`p3d::rhi::vk`、`p3d::render`、`p3d::app`
 - ヘッダは `#pragma once`
 - 所有権は `std::unique_ptr` / 値で表す。`new` / `delete` を直接書かない
+  - 例外：親を渡して Qt の親子関係に所有させる QObject（`new QLabel(text, this)` など）は `new` で作ってよい
 - Vulkan のハンドルは RAII で包み、破棄順序を明示する
 - エラー：初期化失敗など回復不能なものは例外、フレーム中の処理は戻り値で扱う
 - ソースは UTF-8（`/utf-8` でビルド）。コメントは日本語でよい
