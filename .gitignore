@@ -16,3 +16,6 @@ settings.ini
 
 # RenderDoc キャプチャ
 *.rdc
+
+# シェーダーのビルド生成物（glslc が build/ に出力する。誤って置かれた場合の保険）
+*.spv

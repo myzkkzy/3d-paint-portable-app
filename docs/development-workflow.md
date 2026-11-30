@@ -118,10 +118,26 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 
 画像・テスト用モデルなどのバイナリは Git LFS で管理する（対象は `.gitattributes`）。
 
-- 対象の例：`*.png`、`*.jpg`、`*.psd`、`*.glb`、`*.obj`、`*.fbx`、`*.blend`
-- `assets/test/` のモデルも対象。CI の checkout には `lfs: true` を付ける
-- シェーダーの `*.spv` はビルド生成物なのでコミットしない
-- LFS には容量・転送量の上限がある（CI の checkout も転送量を消費する）
+- 対象：`*.png`、`*.jpg`、`*.jpeg`、`*.tga`、`*.exr`、`*.hdr`、`*.psd`、`*.ico`、`*.glb`、`*.bin`、`*.obj`、`*.fbx`、`*.blend`
+  - `.gltf`・`.mtl` はテキストで小さいので通常の Git で管理する
+- `assets/test/` のモデル、描画テストの基準画像も対象。CI の checkout には `lfs: true` を付ける（ci.yml・release.yml とも）
+- シェーダーの `*.spv` はビルド生成物なのでコミットしない（`.gitignore` 済み）
+- 新しい PC で clone したら、最初に `git lfs install` を1回実行する（Git for Windows には Git LFS が同梱されている）
+- コミット前に `git lfs status` で、バイナリが LFS 管理下にあるか確認する
+
+### 容量と転送量の上限
+
+LFS の使用量は**リポジトリの所有者のアカウント**に計上される。GitHub Actions の checkout による取得も転送量に含まれる。
+
+| 項目 | GitHub Free / Pro の無料枠 |
+|---|---|
+| ストレージ | 10 GiB |
+| 転送量 | 10 GiB / 月（請求サイクルの開始時にリセット） |
+
+- 支払い方法を登録していない場合、転送量を超えるとその月は LFS が使えなくなり、ストレージを超えると新しい LFS ファイルを push できなくなる
+- 値は変わることがあるので、最新は [GitHub Docs：Git LFS の課金](https://docs.github.com/billing/managing-billing-for-git-large-file-storage/about-billing-for-git-large-file-storage) で確認する（2026-11 時点の値）
+- 使用量は GitHub の Settings → Billing で確認できる
+- 転送量を抑えるため、大きなファイル（数十 MB 以上のモデル・HDRI）はテストに必要な最小限にする。CI で LFS の転送量が問題になったら、`actions/cache` で `.git/lfs` をキャッシュする
 
 ## 11. GitHub の設定
 
