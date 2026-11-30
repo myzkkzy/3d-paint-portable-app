@@ -8,13 +8,6 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323  # vcpkg.json の builtin-baseline と合わせる
-      # vcpkg のバイナリキャッシュ（#4）。x-gha は vcpkg から削除されたため、files プロバイダーの
-      # フォルダを actions/cache で保存・復元する。run-vcpkg は、この変数が設定済みなら上書きしない
-      VCPKG_CACHE_DIR: ${{ github.workspace }}\.vcpkg-cache
-      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
-
     steps:
       - uses: actions/checkout@v7
 
@@ -25,42 +18,9 @@ jobs:
           $files = git ls-files '*.h' '*.hpp' '*.cpp'
           if ($files) { clang-format --dry-run --Werror $files }
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.12.1'
-          arch: 'win64_msvc2022_64'
-          cache: true
-          # Qt 6.11 以降は Windows のリポジトリ構成がコンパイラ別フォルダに変わり、
-          # aqtinstall 3.3.0（最新リリース）では Qt 6.12.1 を見つけられない（#1）。
-          # 新構成に対応済みの master のコミットに固定する。3.3.0 より新しいリリースが出たら、
-          # aqtsource を削除してリリース版に戻すこと。
-          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
-          # QT_ROOT_DIR が設定される
-
-      - name: Set up MSVC
-        uses: ./.github/actions/setup-msvc
-
-      - name: Set up vcpkg
-        uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
-          # VCPKG_ROOT が設定される
-
-      - name: Restore vcpkg binary cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.VCPKG_CACHE_DIR }}
-          # 依存（vcpkg.json・vcpkg のコミット・triplet の設定）が同じ間は同じキャッシュを使う。
-          # 依存が変わったら古いキャッシュを復元し、変わったポートだけを再ビルドして新しいキーで保存する
-          key: vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/**') }}
-          restore-keys: |
-            vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-
-            vcpkg-x64-windows-static-md-
-
-      - name: Prepare vcpkg binary cache folder
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path $env:VCPKG_CACHE_DIR | Out-Null
+      # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（#9）
+      - name: Set up build environment
+        uses: ./.github/actions/setup-build-env
 
       # M1 以降: Vulkan SDK（glslc）をインストールする
       # - uses: humbletim/install-vulkan-sdk@v1.2
@@ -81,48 +41,11 @@ jobs:
     needs: windows
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    env:
-      VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
-      # vcpkg のバイナリキャッシュ（#4）。x-gha は vcpkg から削除されたため、files プロバイダーの
-      # フォルダを actions/cache で保存・復元する。run-vcpkg は、この変数が設定済みなら上書きしない
-      VCPKG_CACHE_DIR: ${{ github.workspace }}\.vcpkg-cache
-      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
-
     steps:
       - uses: actions/checkout@v7
 
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.12.1'
-          arch: 'win64_msvc2022_64'
-          cache: true
-          # Qt 6.11 以降は Windows のリポジトリ構成がコンパイラ別フォルダに変わり、
-          # aqtinstall 3.3.0（最新リリース）では Qt 6.12.1 を見つけられない（#1）。
-          # 新構成に対応済みの master のコミットに固定する。3.3.0 より新しいリリースが出たら、
-          # aqtsource を削除してリリース版に戻すこと。
-          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
-
-      - name: Set up MSVC
-        uses: ./.github/actions/setup-msvc
-
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
-
-      - name: Restore vcpkg binary cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.VCPKG_CACHE_DIR }}
-          # 依存（vcpkg.json・vcpkg のコミット・triplet の設定）が同じ間は同じキャッシュを使う。
-          # 依存が変わったら古いキャッシュを復元し、変わったポートだけを再ビルドして新しいキーで保存する
-          key: vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/**') }}
-          restore-keys: |
-            vcpkg-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-
-            vcpkg-x64-windows-static-md-
-
-      - name: Prepare vcpkg binary cache folder
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path $env:VCPKG_CACHE_DIR | Out-Null
+      - name: Set up build environment
+        uses: ./.github/actions/setup-build-env
 
       - name: Build release
         run: |
