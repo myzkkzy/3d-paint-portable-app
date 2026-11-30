@@ -1,0 +1,86 @@
+name: Release
+
+# タグ vX.Y.Z（または vX.Y.Z-rc.N）の push でポータブル zip を作り、GitHub Release に添付する（ADR-015）
+# release.yml を変更した PR と手動実行では、Release を作らずに zip の作成と検証まで行う（予行演習）
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      PKG: Paint3D
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+
+      # タグと CMakeLists.txt / vcpkg.json / P3D_VERSION_SUFFIX の一致を確認する
+      - name: Check version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = if ($env:IS_TAG -eq 'true') { '${{ github.ref_name }}' } else { '' }
+          $version = ./.github/scripts/check-version.ps1 -Tag $tag
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$($version.Contains('-'))" >> $env:GITHUB_OUTPUT
+          Write-Output "version: $version"
+
+      # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（ci.yml と共通）
+      - name: Set up build environment
+        uses: ./.github/actions/setup-build-env
+      # M1 以降: Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
+
+      - name: Build release
+        run: |
+          cmake --preset windows-msvc-release
+          cmake --build --preset windows-msvc-release
+
+      - name: Install portable package
+        run: cmake --install build/windows-msvc-release --prefix dist/${{ env.PKG }}
+
+      - name: Verify package
+        shell: pwsh
+        run: ./.github/scripts/verify-package.ps1 -Root "dist/$env:PKG"
+
+      # zip の中は Paint3D/ フォルダ1つ（展開するとそのまま起動できる）
+      - name: Zip
+        id: zip
+        shell: pwsh
+        run: |
+          $zip = "dist/$env:PKG-v${{ steps.version.outputs.version }}-windows-x64.zip"
+          Compress-Archive -Path "dist/$env:PKG" -DestinationPath $zip
+          "path=$zip" >> $env:GITHUB_OUTPUT
+
+      # 予行演習（PR・手動実行）では zip を成果物として残すだけ
+      - name: Upload zip (dry run)
+        if: env.IS_TAG != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG }}-release-dry-run
+          path: ${{ steps.zip.outputs.path }}
+
+      # リリースノートは PR のラベルから自動生成する（.github/release.yml）
+      - name: Create release
+        if: env.IS_TAG == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $flags = @('--generate-notes', '--title', '${{ github.ref_name }}', '--verify-tag')
+          if ('${{ steps.version.outputs.prerelease }}' -eq 'True') { $flags += '--prerelease' }
+          gh release create '${{ github.ref_name }}' '${{ steps.zip.outputs.path }}' @flags

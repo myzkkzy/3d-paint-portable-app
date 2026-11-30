@@ -20,6 +20,11 @@ jobs:
           $files = git ls-files '*.h' '*.hpp' '*.cpp'
           if ($files) { clang-format --dry-run --Werror $files }
 
+      # CMakeLists.txt と vcpkg.json のバージョンが一致しているか（ADR-015）
+      - name: Check version
+        shell: pwsh
+        run: ./.github/scripts/check-version.ps1
+
       # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（#9）
       - name: Set up build environment
         uses: ./.github/actions/setup-build-env
@@ -58,6 +63,11 @@ jobs:
 
       - name: Install portable package
         run: cmake --install build/windows-msvc-release --prefix dist/Paint3D
+
+      # release.yml と同じ検証（必要な DLL・licenses/ の有無、vulkan-1.dll の同梱禁止など）
+      - name: Verify package
+        shell: pwsh
+        run: ./.github/scripts/verify-package.ps1 -Root dist/Paint3D
 
       - uses: actions/upload-artifact@v7
         with:

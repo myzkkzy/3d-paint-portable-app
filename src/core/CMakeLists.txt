@@ -11,4 +11,4 @@ target_link_libraries(p3d_core
     PUBLIC glm::glm
     PRIVATE p3d_compile_options)
 target_compile_definitions(p3d_core PRIVATE
-    P3D_VERSION_STRING="${PROJECT_VERSION}")
+    P3D_VERSION_STRING="${P3D_VERSION_FULL}")

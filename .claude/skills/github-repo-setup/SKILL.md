@@ -110,21 +110,8 @@ Closes #
 ```
 
 ## 4. リリースノート設定（CHANGELOG 代わり）
-`.github/release.yml`（Workflow ではなく `--generate-notes` の分類設定）
-```yaml
-changelog:
-  categories:
-    - title: "⚠️ 破壊的変更"
-      labels: ["breaking"]
-    - title: "✨ 新機能"
-      labels: ["feat"]
-    - title: "🐛 バグ修正"
-      labels: ["fix"]
-    - title: "📝 ドキュメント"
-      labels: ["docs"]
-    - title: "🔧 その他"
-      labels: ["*"]
-```
+`.github/release.yml`（Workflow ではなく `gh release create --generate-notes` の分類設定）。
+PR の種類ラベル（breaking / feat / fix / refactor / docs、その他は「ビルド・CI・その他」）で分類する。整備済みなら内容だけ確認する。
 
 ## 5. CI（既存の ci/ci.yml を有効化）
 GitHub Actions は `.github/workflows/` の中のファイルしか実行しない。`ci/ci.yml` はこのままでは動かない。
@@ -139,65 +126,12 @@ git mv ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv ci/ci.yml .github/wo
 - `ci/` フォルダが空になったら削除してよいか確認する。
 
 ## 6. リリース: `.github/workflows/release.yml`
-タグ `v*` の push でポータブル zip を作り、GitHub Release に添付する。CMake の install で Qt の DLL・VC++ ランタイム・`licenses/` が揃う前提で、揃っていなければ失敗させる。
-```yaml
-name: Release
-on:
-  push:
-    tags: ["v*"]
-permissions:
-  contents: write
-jobs:
-  release:
-    runs-on: windows-latest
-    env:
-      PKG: Paint3D
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          lfs: true
-        with:
-          lfs: true
-
-      - name: Check tag matches project version
-        shell: pwsh
-        run: |
-          $tag = "${{ github.ref_name }}".TrimStart('v')
-          $cmake = (Select-String -Path CMakeLists.txt -Pattern 'VERSION\s+(\d+\.\d+\.\d+)' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $vcpkg = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).version
-          if ($tag -ne $cmake -or $tag -ne $vcpkg) { throw "tag=$tag CMakeLists=$cmake vcpkg.json=$vcpkg が一致しません" }
-
-      # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（ci.yml と共通）
-      - name: Set up build environment
-        uses: ./.github/actions/setup-build-env
-      # M1 以降: Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
-
-      - name: Build release
-        run: |
-          cmake --preset windows-msvc-release
-          cmake --build --preset windows-msvc-release
-          cmake --install build/windows-msvc-release --prefix dist/${{ env.PKG }}
-
-      - name: Verify package
-        shell: pwsh
-        run: |
-          $root = "dist/$env:PKG"
-          $must = @('Paint3D.exe', 'Qt6Core.dll', 'Qt6Widgets.dll', 'vcruntime140.dll')
-          foreach ($f in $must) {
-            if (-not (Get-ChildItem $root -Recurse -Filter $f)) { throw "$f が配布物にありません" }
-          }
-          if (-not (Test-Path "$root/licenses")) { throw "licenses/ が配布物にありません" }
-          if (Get-ChildItem $root -Recurse -Filter 'vulkan-1.dll') { throw "vulkan-1.dll を同梱してはいけません" }
-
-      - name: Zip
-        shell: pwsh
-        run: Compress-Archive -Path "dist/$env:PKG" -DestinationPath "dist/$env:PKG-${{ github.ref_name }}-windows-x64.zip"
-
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "dist/${{ env.PKG }}-${{ github.ref_name }}-windows-x64.zip" --title "${{ github.ref_name }}" --generate-notes
-```
+整備済み（#15）。中身はファイルを正とし、ここには要点だけを書く。
+- トリガー：タグ `v*` の push で Release を作る。`release.yml` か `.github/scripts/` を変更した PR と手動実行（workflow_dispatch）では、Release を作らずに zip の作成・検証まで行い、zip を成果物として残す（予行演習）
+- `.github/scripts/check-version.ps1`：`CMakeLists.txt` の `project(VERSION)`・`P3D_VERSION_SUFFIX` と `vcpkg.json` の `version`、タグ（`vX.Y.Z` / `vX.Y.Z-rc.N`）の一致を確認する（ADR-015）。ci.yml でも毎回実行する
+- `.github/scripts/verify-package.ps1`：`cmake --install` の出力に exe・Qt の DLL・`qwindows.dll`・VC++ ランタイム・`licenses/` があり、`vulkan-1.dll`・`settings.ini`・Debug 版 Qt DLL が無いことを確認する。ci.yml の package ジョブでも実行する
+- zip は `Paint3D-vX.Y.Z-windows-x64.zip`（中に `Paint3D/` フォルダ1つ）。`-rc.N` のタグは prerelease として公開する
+- M1 以降は、Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
 - Verify で落ちた場合は、Workflow ではなく CMake の install ルール（windeployqt / VC++ ランタイム / licenses のコピー）側を直す。ローカルの `cmake --install` と CI の結果を一致させるため。
 - `licenses/README.txt` の TODO（ライセンス全文・依存ライブラリのライセンス）が残っていれば、初回リリース前に対応するよう伝える。
 
