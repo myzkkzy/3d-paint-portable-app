@@ -117,6 +117,8 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 3. `main` にタグ `vX.Y.Z` を付けて push する
 4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/Paint3D` に配置（Qt の DLL・VC++ ランタイム・`licenses/` を同梱）、zip を GitHub Releases に添付する
    - タグとバージョンの不一致、DLL や `licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
+   - `licenses/`：Qt の LGPL / GPL 全文と Qt 同梱の第三者表記（`licenses/qt/`）はリポジトリに置き、vcpkg の依存の表記（`licenses/third-party/`）は `cmake --install` が各ポートの `copyright` から自動で集める
+   - vcpkg.json に依存を追加したら `licenses/README.txt` の一覧も更新する。Qt のバージョンを上げたら `tools/licenses/generate-qt-notices.ps1` で `licenses/qt/THIRD-PARTY-NOTICES.txt` を作り直す
    - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）
    - `vX.Y.Z-rc.N` のタグは prerelease として公開する（`CMakeLists.txt` の `P3D_VERSION_SUFFIX` を `rc.N` にしておく）
    - `release.yml` を変更する PR と手動実行では、Release を作らずに zip の作成と検証だけを行う（予行演習）
