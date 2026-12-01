@@ -3,9 +3,12 @@
 #include "app/QtLogBridge.h"
 #include "core/Log.h"
 #include "core/Version.h"
+#include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
 
 #include <QApplication>
+#include <QCommandLineOption>
+#include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
 #include <QMessageBox>
@@ -18,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -63,23 +67,76 @@ QString vulkanInitErrorText(p3d::rhi::vk::InitErrorCode code)
     case InitErrorCode::CreateFailed:
         reason = QCoreApplication::translate("Startup", "Failed to initialize Vulkan.");
         break;
+    case InitErrorCode::NoSuitableGpu:
+        reason = QCoreApplication::translate(
+            "Startup",
+            "No GPU that supports Vulkan 1.3 (dynamic rendering and synchronization2) was found.");
+        break;
+    case InitErrorCode::DeviceCreateFailed:
+        reason = QCoreApplication::translate("Startup", "Failed to initialize the GPU.");
+        break;
     }
     return reason + QStringLiteral("\n\n")
            + QCoreApplication::translate(
                "Startup", "Install or update the graphics driver. See the log file for details.");
 }
 
-/// Vulkan の instance を作る。失敗したら理由を表示して nullptr を返す
-std::unique_ptr<p3d::rhi::vk::Instance> createVulkanInstance()
+/// Vulkan の instance と device。宣言と逆の順（device → instance）に破棄される
+struct VulkanContext
+{
+    std::unique_ptr<p3d::rhi::vk::Instance> instance;
+    std::unique_ptr<p3d::rhi::vk::Device> device;
+};
+
+/// 起動オプション --gpu <番号>（使う GPU。番号はログに出す GPU の一覧の番号）
+std::optional<std::uint32_t> requestedGpuIndex()
+{
+    QCommandLineParser parser;
+    const QCommandLineOption
+        gpu_option(QStringLiteral("gpu"),
+                   QCoreApplication::translate("Startup",
+                                               "Index of the GPU to use (listed in the log)."),
+                   QStringLiteral("index"));
+    parser.addOption(gpu_option);
+    if (!parser.parse(QCoreApplication::arguments())) {
+        p3d::core::log::warning("app",
+                                "Ignoring command line: {}",
+                                parser.errorText().toStdString());
+    }
+    if (!parser.isSet(gpu_option)) {
+        return std::nullopt;
+    }
+    bool is_number = false;
+    const uint index = parser.value(gpu_option).toUInt(&is_number);
+    if (!is_number) {
+        p3d::core::log::warning("app",
+                                "Ignoring --gpu {}: not a GPU index",
+                                parser.value(gpu_option).toStdString());
+        return std::nullopt;
+    }
+    return static_cast<std::uint32_t>(index);
+}
+
+/// Vulkan の instance と device を作る。失敗したら理由を表示して false を返す
+bool createVulkan(VulkanContext& context)
 {
     try {
-        return p3d::rhi::vk::Instance::create(makeInstanceDesc());
+        context.instance = p3d::rhi::vk::Instance::create(makeInstanceDesc());
+        p3d::rhi::vk::DeviceDesc device_desc;
+        device_desc.gpuIndex = requestedGpuIndex();
+        context.device = p3d::rhi::vk::Device::create(*context.instance, device_desc);
+        return true;
     } catch (const p3d::rhi::vk::InitError& e) {
         p3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
-        QMessageBox::critical(nullptr,
-                              QApplication::applicationName(),
-                              vulkanInitErrorText(e.code()));
-        return nullptr;
+        QMessageBox box(QMessageBox::Critical,
+                        QApplication::applicationName(),
+                        vulkanInitErrorText(e.code()));
+        if (e.code() == p3d::rhi::vk::InitErrorCode::NoSuitableGpu) {
+            // GPU ごとの対応していない理由（英語）を「詳細」に出す
+            box.setDetailedText(QString::fromUtf8(e.what()));
+        }
+        box.exec();
+        return false;
     }
 }
 
@@ -113,8 +170,8 @@ int run(int argc, char** argv)
         }
 
         // Vulkan は MainWindow より先に作り、後に破棄する
-        const std::unique_ptr<p3d::rhi::vk::Instance> vulkan_instance = createVulkanInstance();
-        if (!vulkan_instance) {
+        VulkanContext vulkan;
+        if (!createVulkan(vulkan)) {
             return EXIT_FAILURE;
         }
 

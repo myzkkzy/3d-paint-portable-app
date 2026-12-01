@@ -1,0 +1,33 @@
+#pragma once
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
+namespace p3d::rhi::vk {
+
+/// 初期化の失敗の種類。app はこれを見て利用者向けの文言を選ぶ
+enum class InitErrorCode : std::uint8_t {
+    LoaderNotFound,     ///< Vulkan のローダー（vulkan-1.dll）が無い
+    ApiVersionTooOld,   ///< ローダーが Vulkan 1.3 に対応していない
+    CreateFailed,       ///< vkCreateInstance が失敗した
+    NoSuitableGpu,      ///< 必須の機能に対応した GPU が無い
+    DeviceCreateFailed, ///< vkCreateDevice が失敗した
+};
+
+/// Vulkan の初期化の失敗（回復不能なので例外で返す）。what() はログ用の英語
+class InitError : public std::runtime_error
+{
+public:
+    InitError(InitErrorCode code, const std::string& message)
+        : std::runtime_error(message)
+        , m_code(code)
+    {}
+
+    [[nodiscard]] InitErrorCode code() const noexcept { return m_code; }
+
+private:
+    InitErrorCode m_code;
+};
+
+} // namespace p3d::rhi::vk

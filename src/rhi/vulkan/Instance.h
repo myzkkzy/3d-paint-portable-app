@@ -5,36 +5,15 @@
 //   Debug ビルドでは Validation Layer と VK_EXT_debug_utils を有効にし、
 //   メッセージを core のログ（分類 "vulkan"）に出す。
 
+#include "rhi/vulkan/InitError.h"
+
 #include <volk.h>
 
 #include <cstdint>
 #include <memory>
-#include <stdexcept>
 #include <string>
 
 namespace p3d::rhi::vk {
-
-/// 初期化の失敗の種類。app はこれを見て利用者向けの文言を選ぶ
-enum class InitErrorCode : std::uint8_t {
-    LoaderNotFound,   ///< Vulkan のローダー（vulkan-1.dll）が無い
-    ApiVersionTooOld, ///< ローダーが Vulkan 1.3 に対応していない
-    CreateFailed,     ///< vkCreateInstance が失敗した
-};
-
-/// Vulkan の初期化の失敗（回復不能なので例外で返す）。what() はログ用の英語
-class InitError : public std::runtime_error
-{
-public:
-    InitError(InitErrorCode code, const std::string& message)
-        : std::runtime_error(message)
-        , m_code(code)
-    {}
-
-    [[nodiscard]] InitErrorCode code() const noexcept { return m_code; }
-
-private:
-    InitErrorCode m_code;
-};
 
 /// 要求する Vulkan のバージョン
 inline constexpr std::uint32_t kRequiredApiVersion = VK_API_VERSION_1_3;
@@ -94,5 +73,8 @@ private:
     std::uint32_t m_loaderVersion = 0;
     bool m_validationEnabled = false;
 };
+
+/// VK_MAKE_API_VERSION の形の値を "1.3.0" のような文字列にする
+[[nodiscard]] std::string apiVersionText(std::uint32_t version);
 
 } // namespace p3d::rhi::vk

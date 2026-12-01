@@ -75,11 +75,13 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 |---|---|
 | API バージョン | `VK_API_VERSION_1_3`（SDK は 1.4 だが 1.3 の機能だけを使う） |
 | 必須機能 | dynamic rendering、synchronization2 |
-| 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない） |
+| 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
 | メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先 |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
 | 補助ライブラリ | vk-bootstrap などは使わず、初期化はすべて自作 |
+| GPU の選択 | 必須：Vulkan 1.3、dynamic rendering、synchronization2、`VK_KHR_swapchain`、描画と表示を同じ queue family でできること。優先：外部 GPU → オンボード GPU → 仮想 GPU → その他（CPU など）。Dozen（D3D12 上の Vulkan）は最後。起動オプション `--gpu <番号>` で指定できる（使えなければ Warning を出して自動選択） |
+| queue | 描画と表示を兼ねる queue を 1 つだけ使う |
 
 ## 5. ペイントの仕組み
 
