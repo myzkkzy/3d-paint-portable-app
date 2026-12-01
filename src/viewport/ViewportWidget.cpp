@@ -6,6 +6,8 @@
 #include <QPlatformSurfaceEvent>
 #include <QWindow>
 
+#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <string_view>
 #include <utility>
@@ -21,6 +23,24 @@ namespace {
 namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "viewport";
+
+/// 背景色（#2b2b2b をリニアにした値。ADR-012）
+constexpr rhi::Color kBackgroundColor{.r = 0.0242F, .g = 0.0242F, .b = 0.0242F, .a = 1.0F};
+
+std::string_view frameResultName(rhi::FrameResult result) noexcept
+{
+    switch (result) {
+    case rhi::FrameResult::Presented:
+        return "presented";
+    case rhi::FrameResult::Skipped:
+        return "skipped";
+    case rhi::FrameResult::OutOfDate:
+        return "out of date";
+    case rhi::FrameResult::Failed:
+        return "failed";
+    }
+    return "unknown";
+}
 
 /// ウィンドウのハンドルを rhi に渡す形にする
 rhi::SurfaceDesc makeSurfaceDesc(WId window_id)
@@ -95,7 +115,8 @@ void ViewportWidget::showEvent(QShowEvent* event)
 
 void ViewportWidget::paintEvent(QPaintEvent* /*event*/)
 {
-    // 描画は Vulkan で行う（#24 以降）。Qt には何も描かせない
+    // Qt には何も描かせず、Vulkan で 1 フレーム描く
+    renderFrame();
 }
 
 void ViewportWidget::createSurface()
@@ -120,6 +141,26 @@ void ViewportWidget::createSurface()
 void ViewportWidget::destroySurface()
 {
     m_surface.reset();
+}
+
+void ViewportWidget::renderFrame()
+{
+    if (!m_surface) {
+        return;
+    }
+    // 大きさは物理ピクセル（高 DPI の拡大率を掛ける）
+    const qreal ratio = devicePixelRatio();
+    rhi::FrameDesc frame;
+    frame.width = static_cast<std::uint32_t>(std::max(0, qRound(width() * ratio)));
+    frame.height = static_cast<std::uint32_t>(std::max(0, qRound(height() * ratio)));
+    frame.clearColor = kBackgroundColor;
+
+    const rhi::FrameResult result = m_surface->renderFrame(frame);
+    if (result != m_lastFrameResult) {
+        // OutOfDate のときの swapchain の作り直しは #25
+        log::debug(kLogCategory, "Frame {}", frameResultName(result));
+        m_lastFrameResult = result;
+    }
 }
 
 } // namespace p3d::viewport

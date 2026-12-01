@@ -48,8 +48,13 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
   - viewport は `p3d::rhi`（抽象。`rhi/Surface.h`）だけにリンクし、Vulkan のヘッダを読めない。surface の実体（`rhi::vk::Surface`）は app が渡す生成関数（`viewport::SurfaceFactory`）が作る
   - surface は最初の表示（`showEvent`）で作る。ネイティブウィンドウが作り直されたら（`QEvent::WinIdChange`）作り直し、ウィンドウが破棄される直前（`QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed`）に破棄する
   - 作成時に `vkGetPhysicalDeviceSurfaceSupportKHR` で、選んだ queue family がそのウィンドウに表示できることを確かめる
-- `resizeEvent` で swapchain 再作成を要求する。`VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` でも再作成する
-- フレーム駆動は `QTimer`（0ms）または `requestUpdate` 相当の仕組みで行い、最小化中は止める
+- swapchain とフレームの同期は `rhi::vk::Surface` が持ち、viewport は `rhi::Surface::renderFrame` を呼ぶだけ（#24、ADR-017）
+  - swapchain は最初のフレームで、その時点のウィンドウの大きさで作る。形式は sRGB（`B8G8R8A8_SRGB` → `R8G8B8A8_SRGB`）を優先し、色はリニアで渡す（ADR-012）。表示は FIFO（垂直同期）、枚数は最小枚数 + 1
+  - frames-in-flight は 2。フレームごとに command pool / command buffer・画像取得の semaphore・fence を持つ。描画完了の semaphore は表示の完了を fence で追えないため、swapchain の画像ごとに持つ
+  - 送信は `vkQueueSubmit2`、レイアウトの移行は `vkCmdPipelineBarrier2`（UNDEFINED → COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR）、描画は dynamic rendering
+- 描くのは必要なときだけ：Qt の `paintEvent`（表示・露出・リサイズ・`update()`）で 1 フレーム描く。常時の再描画ループ（`QTimer`）は使わない
+  - 大きさが 0（最小化中など）のフレームは描かない
+- `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` を受けたら swapchain を作り直す（#25。#24 では作り直しが必要という状態を記録するだけ）
 - 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して render / core に渡す
 
 ## 4. 自作 RHI

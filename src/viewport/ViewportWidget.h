@@ -1,8 +1,9 @@
 #pragma once
 
-// Vulkan の描画先になるネイティブウィンドウ（#23。architecture.md 3 章）
+// Vulkan の描画先になるネイティブウィンドウ（#23、#24。architecture.md 3 章）
 //   Qt の描画（QPainter）は使わず、ウィンドウのハンドル（HWND）を rhi に渡して surface を作る。
 //   Vulkan のヘッダは使わない（surface の実体は app から渡された生成関数が作る）。
+//   描くのは必要なときだけ（Qt の paintEvent：表示・露出・リサイズ・update()）。
 
 #include "rhi/Surface.h"
 
@@ -46,9 +47,12 @@ protected:
 private:
     void createSurface();
     void destroySurface();
+    void renderFrame();
 
     SurfaceFactory m_surfaceFactory;
     std::unique_ptr<rhi::Surface> m_surface;
+    /// 前のフレームの結果（変わったときだけログに出す）
+    rhi::FrameResult m_lastFrameResult = rhi::FrameResult::Presented;
 };
 
 } // namespace p3d::viewport

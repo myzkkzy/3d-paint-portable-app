@@ -15,6 +15,8 @@ add_library(p3d_rhi_vulkan STATIC
     Instance.cpp
     Surface.h
     Surface.cpp
+    SwapchainConfig.h
+    SwapchainConfig.cpp
     Volk.cpp
 )
 add_library(p3d::rhi_vulkan ALIAS p3d_rhi_vulkan)

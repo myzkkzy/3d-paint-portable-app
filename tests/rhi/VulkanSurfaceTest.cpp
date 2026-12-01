@@ -1,4 +1,4 @@
-// ウィンドウの surface（#23）。実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
+// ウィンドウの surface と swapchain（#23、#24）。実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
 //   rhi のテストは Qt を使わないので、Win32 の API で直接ウィンドウを作る
 
 #include "core/Log.h"
@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <vector>
 
 #include <windows.h>
@@ -16,6 +17,9 @@
 namespace {
 
 using p3d::core::LogSession;
+using p3d::rhi::Color;
+using p3d::rhi::FrameDesc;
+using p3d::rhi::FrameResult;
 using p3d::rhi::SurfaceDesc;
 using p3d::rhi::vk::Device;
 using p3d::rhi::vk::DeviceDesc;
@@ -28,6 +32,8 @@ using p3d::test::LogCapture;
 using p3d::test::LogEntry;
 
 constexpr int kWindowSize = 256;
+/// frames-in-flight（2）を何周かさせる
+constexpr int kFrameCount = 6;
 
 /// テスト用の非表示のウィンドウ（RAII）
 class TestWindow
@@ -52,6 +58,19 @@ public:
     [[nodiscard]] SurfaceDesc desc() const
     {
         return SurfaceDesc{.window = m_window, .instance = m_instance};
+    }
+
+    /// 画面に出す（表示のテスト用。フォーカスは奪わない）
+    void show() const { ShowWindow(m_window, SW_SHOWNOACTIVATE); }
+
+    /// 描画先の大きさ（クライアント領域）
+    [[nodiscard]] FrameDesc frame(const Color& color) const
+    {
+        RECT rect{};
+        GetClientRect(m_window, &rect);
+        return FrameDesc{.width = static_cast<std::uint32_t>(rect.right - rect.left),
+                         .height = static_cast<std::uint32_t>(rect.bottom - rect.top),
+                         .clearColor = color};
     }
 
 private:
@@ -116,4 +135,41 @@ TEST(VulkanSurfaceTest, FailsWithoutWindow)
     } catch (const InitError& e) {
         EXPECT_EQ(e.code(), InitErrorCode::SurfaceCreateFailed);
     }
+}
+
+TEST(VulkanSurfaceTest, RendersFramesWithoutValidationMessages)
+{
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        const TestWindow window;
+        window.show();
+        {
+            const auto surface = Surface::create(*instance, *device, window.desc());
+            const FrameDesc frame = window.frame(Color{.r = 0.2F, .g = 0.4F, .b = 0.8F});
+            for (int i = 0; i < kFrameCount; ++i) {
+                EXPECT_EQ(surface->renderFrame(frame), FrameResult::Presented) << "frame " << i;
+            }
+            EXPECT_NE(surface->format(), VK_FORMAT_UNDEFINED);
+            EXPECT_EQ(surface->extent().width, frame.width);
+            EXPECT_EQ(surface->extent().height, frame.height);
+        }
+        // swapchain の作成・描画・表示・破棄までの Validation Layer の警告・エラーがゼロであること
+        const std::vector<LogEntry> problems = capture.vulkanProblems();
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+}
+
+TEST(VulkanSurfaceTest, SkipsFrameWithZeroSize)
+{
+    LogCapture capture;
+    const LogSession session(capture.config());
+    const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+    const auto device = Device::create(*instance, DeviceDesc{});
+    const TestWindow window;
+    const auto surface = Surface::create(*instance, *device, window.desc());
+    EXPECT_EQ(surface->renderFrame(FrameDesc{}), FrameResult::Skipped);
+    EXPECT_EQ(surface->format(), VK_FORMAT_UNDEFINED); // swapchain は作らない
 }

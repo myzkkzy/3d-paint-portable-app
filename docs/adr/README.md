@@ -24,6 +24,7 @@
 | [014](014-project-file-format.md) | プロジェクトファイルは zip（JSON＋画像）とし、モデルは相対パスで参照する | 承認 |
 | [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認 |
 | [016](016-logging.md) | ログは spdlog を使い、core の窓口に Qt のログもまとめる | 承認 |
+| [017](017-swapchain-on-demand-rendering.md) | swapchain とフレームの同期は Surface が持ち、描画は必要なときだけ行う | 承認 |
 
 ## テンプレート
 

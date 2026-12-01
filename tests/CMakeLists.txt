@@ -17,6 +17,7 @@ gtest_discover_tests(p3d_core_tests PROPERTIES LABELS "core")
 # rhi/vulkan：GPU を使わないテスト（GPU の選択の規則など）。CI でも実行する
 add_executable(p3d_rhi_vulkan_tests
     rhi/GpuSelectionTest.cpp
+    rhi/SwapchainConfigTest.cpp
 )
 target_link_libraries(p3d_rhi_vulkan_tests PRIVATE
     p3d::rhi_vulkan
