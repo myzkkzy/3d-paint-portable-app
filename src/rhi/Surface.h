@@ -1,6 +1,6 @@
 #pragma once
 
-// 画面への表示先（surface）の抽象（#23、#24）
+// 画面への表示先（surface）の抽象（#23、#24、#25）
 //   viewport は Vulkan のヘッダを見られないので、ウィンドウのハンドルは void* で渡し、
 //   バックエンド（rhi::vk::Surface）が実際の surface・swapchain・フレームの同期を持つ。
 
@@ -38,7 +38,7 @@ struct FrameDesc
 enum class FrameResult : std::uint8_t {
     Presented, ///< 表示した
     Skipped,   ///< 描画先の大きさが 0（最小化中など）なので描かなかった
-    OutOfDate, ///< ウィンドウの大きさが変わり、swapchain の作り直しが必要（#25）
+    OutOfDate, ///< 作り直してもまだ swapchain がウィンドウに合わなかった（リサイズの途中など）
     Failed,    ///< GPU のエラー（ログに理由を出す）
 };
 
@@ -54,7 +54,8 @@ public:
     Surface(Surface&&) = delete;
     Surface& operator=(Surface&&) = delete;
 
-    /// 1 フレーム描いて表示する。GPU の処理の完了は待たない（frames-in-flight）
+    /// 1 フレーム描いて表示する。GPU の処理の完了は待たない（frames-in-flight）。
+    /// 大きさが変わったときや swapchain が古くなったときは、中で作り直してから描く
     [[nodiscard]] virtual FrameResult renderFrame(const FrameDesc& frame) = 0;
 };
 
