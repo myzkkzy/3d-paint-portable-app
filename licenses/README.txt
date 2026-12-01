@@ -47,6 +47,7 @@ header-only). Their license texts are in third-party/<name>.txt.
     utfcpp                 BSL-1.0
     zlib                   Zlib
   glm                      MIT (or Happy Bunny License)
+  spdlog                   MIT
   stb                      MIT / Public Domain
   volk                     MIT
   Vulkan-Headers           Apache-2.0 / MIT  (third-party/vulkan-headers.txt)

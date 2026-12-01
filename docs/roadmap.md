@@ -38,7 +38,7 @@ Issue はそのマイルストーンに入るときに作る（先のマイル�
 
 ## M1 Vulkan 初期化
 
-- **M1a**：instance / physical device 選択 / device / queue の作成。Validation Layer と debug utils。GPU 名をステータスバーに表示。非対応時のエラー表示（N-06）
+- **M1a**：ログの仕組み（spdlog、Qt のログも集約。ADR-016）。instance / physical device 選択 / device / queue の作成。Validation Layer と debug utils。GPU 名をステータスバーに表示。非対応時のエラー表示（N-06）
 - **M1b**：Win32 surface と swapchain。画面を単色でクリア。リサイズ・最小化で破綻しない
 - **M1c**：三角形の描画。glslc によるシェーダービルド、パイプライン、frames-in-flight の同期。オフスクリーン描画テストの仕組み
 

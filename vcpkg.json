@@ -8,6 +8,10 @@
         "assimp",
         "glm",
         "gtest",
+        {
+            "name": "spdlog",
+            "default-features": false
+        },
         "stb",
         "volk",
         "vulkan-memory-allocator"

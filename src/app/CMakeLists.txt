@@ -4,6 +4,8 @@ qt_add_executable(paint3d
     MainWindow.cpp
     PortableSettings.h
     PortableSettings.cpp
+    QtLogBridge.h
+    QtLogBridge.cpp
 )
 
 set_target_properties(paint3d PROPERTIES

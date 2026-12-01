@@ -23,7 +23,8 @@ foreach ($f in $must) {
 $licenseFiles = @(
     'licenses/README.txt',
     'licenses/qt/LGPL-3.0.txt', 'licenses/qt/GPL-3.0.txt', 'licenses/qt/THIRD-PARTY-NOTICES.txt',
-    'licenses/third-party/assimp.txt', 'licenses/third-party/glm.txt', 'licenses/third-party/zlib.txt'
+    'licenses/third-party/assimp.txt', 'licenses/third-party/glm.txt', 'licenses/third-party/zlib.txt',
+    'licenses/third-party/spdlog.txt'
 )
 foreach ($f in $licenseFiles) {
     if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }
@@ -36,7 +37,7 @@ if (Test-Path (Join-Path $Root 'licenses/third-party/gtest.txt')) { throw 'gtest
 
 # 同梱してはいけないもの
 #   vulkan-1.dll：GPU ドライバが入れるもの（CLAUDE.md「やってはいけないこと」）
-#   settings.ini：実行時に生成される個人の設定
+#   settings.ini・logs/：実行時に生成される個人の設定とログ
 #   その他：Paint3D が使わない Qt の付属物（src/app/CMakeLists.txt の P3D_WINDEPLOYQT_OPTIONS、#43）
 $forbidden = @(
     'vulkan-1.dll', 'settings.ini',
@@ -51,6 +52,7 @@ foreach ($f in $forbidden) {
 foreach ($d in @('tls', 'networkinformation', 'generic', 'iconengines')) {
     if (Test-Path (Join-Path $Root $d)) { throw "プラグイン $d/ を同梱してはいけません" }
 }
+if (Test-Path (Join-Path $Root 'logs')) { throw 'logs/ を同梱してはいけません（実行時に作られるログ）' }
 
 # Debug 版の Qt DLL が混ざっていないこと
 if (Get-ChildItem $Root -Recurse -Filter 'Qt6*d.dll' | Where-Object { $_.BaseName -match '^Qt6\w+d$' }) {

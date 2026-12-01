@@ -7,3 +7,11 @@ set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_PROVIDED_FORTRAN ON)
 
 set(VCPKG_PLATFORM_TOOLSET v143)
+
+# spdlog のファイル名を wchar_t にする（#46、ADR-016）。
+#   ポータブル版は日本語を含むフォルダにも展開されるため、exe の隣の logs/ を
+#   ANSI コードページの fopen ではなく _wfopen で開く必要がある。
+#   この設定は機能（feature）ではなく triplet でしか指定できない（spdlog の portfile）。
+if(PORT STREQUAL "spdlog")
+    set(SPDLOG_WCHAR_FILENAMES ON)
+endif()

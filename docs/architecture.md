@@ -15,7 +15,7 @@ src/
 ├─ render/     Renderer、PaintPass、マテリアル、カメラ。rhi/ だけに依存
 ├─ rhi/        自作 RHI インターフェース
 │  └─ vulkan/  Vulkan バックエンド（vulkan.h / volk / VMA に依存するのはここだけ）
-├─ core/       Scene、Mesh、Material、Document / TextureSet / Layer / Channel、Brush、StrokeSample、Undo、BVH
+├─ core/       Scene、Mesh、Material、Document / TextureSet / Layer / Channel、Brush、StrokeSample、Undo、BVH、ログの窓口（Log）
 └─ io/         IImporter（glTF / OBJ / FBX）、画像の入出力、プロジェクトファイル、プリセット
 shaders/       GLSL ソース（ビルド時に glslc で SPIR-V へ変換）
 tests/         core / io の単体テスト、オフスクリーン描画テスト
@@ -33,7 +33,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 
 | モジュール | 依存してよいもの | 依存してはいけないもの |
 |---|---|---|
-| core | 標準ライブラリ、glm | Qt、Vulkan、その他すべて |
+| core | 標準ライブラリ、glm（ログの窓口の実装 `Log.cpp` だけ spdlog） | Qt、Vulkan、その他すべて |
 | io | core、assimp、stb_image(_write) | Qt、Vulkan |
 | rhi | core（数学型のみ） | Qt、Vulkan のヘッダ |
 | rhi/vulkan | rhi、volk、VMA、Vulkan ヘッダ | Qt |
@@ -113,7 +113,14 @@ Document
 
 コンピュートシェーダーは使わず、ラスタライズとフラグメントシェーダーだけで実装する（オンボード GPU 対策）。
 
-## 6. 入力データ
+## 6. ログ（ADR-016）
+
+- すべてのモジュールは `core/Log.h` の窓口（`core::log::info("vulkan", "...{}", x)` など）からログを出す。実装は spdlog だが、`core/Log.cpp` の外には見せない
+- 出力先は app が `core::LogSession` で決める：デバッガ出力、exe の隣の `logs/paint3d.log`（5MB×3 世代）、コールバック
+- Qt のログ（`qDebug`〜`qFatal`）は `app/QtLogBridge` が `qInstallMessageHandler` で同じ窓口に流す
+- Release は Info 以上、Debug は Debug 以上。Warning 以上はすぐにファイルへ書き出す
+
+## 7. 入力データ
 
 ```cpp
 struct StrokeSample {
@@ -124,7 +131,7 @@ struct StrokeSample {
 };
 ```
 
-## 7. 依存ライブラリ
+## 8. 依存ライブラリ
 
 | ライブラリ | 用途 | ライセンス | 取得元 |
 |---|---|---|---|
@@ -135,6 +142,7 @@ struct StrokeSample {
 | glm | 数学 | MIT | vcpkg |
 | assimp 6.x | glTF / OBJ / FBX 読込 | BSD-3（依存含め BSD / MIT / ISC） | vcpkg |
 | stb (image / image_write) | 画像入出力 | MIT / Public Domain | vcpkg |
+| spdlog | ログ（`core/Log.cpp` の中だけ。ADR-016） | MIT | vcpkg |
 | GoogleTest | 単体テスト | BSD-3 | vcpkg |
 
 vcpkg の依存は triplet `x64-windows-static-md` で**静的リンク**する（CRT は動的）。
