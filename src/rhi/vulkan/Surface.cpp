@@ -3,16 +3,79 @@
 #include "core/Log.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
+#include "rhi/vulkan/SwapchainConfig.h"
 
+#include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string_view>
+#include <vector>
 
 namespace p3d::rhi::vk {
 
 namespace {
 
+namespace log = core::log;
+
 constexpr std::string_view kLogCategory = "vulkan";
+
+/// GPU の処理や画像の取得を待つ上限（無制限）
+constexpr std::uint64_t kNoTimeout = std::numeric_limits<std::uint64_t>::max();
+
+/// Vulkan の呼び出しが失敗したらログに出す（フレーム中の失敗は戻り値で返すため）
+bool succeeded(VkResult result, std::string_view what)
+{
+    if (result == VK_SUCCESS) {
+        return true;
+    }
+    log::error(kLogCategory, "{} failed (VkResult {})", what, static_cast<int>(result));
+    return false;
+}
+
+/// 初期化中の Vulkan の呼び出しが失敗したら InitError を投げる
+void require(VkResult result, std::string_view what)
+{
+    if (result != VK_SUCCESS) {
+        throw InitError(InitErrorCode::SurfaceCreateFailed,
+                        std::format("{} failed (VkResult {})", what, static_cast<int>(result)));
+    }
+}
+
+VkSemaphore createSemaphore(VkDevice device)
+{
+    VkSemaphoreCreateInfo create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    if (vkCreateSemaphore(device, &create_info, nullptr, &semaphore) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return semaphore;
+}
+
+/// 色の画像全体（mip 1 段、レイヤー 1 枚）の barrier（synchronization2）。レイアウトと段階は呼び出し側で決める
+VkImageMemoryBarrier2 colorImageBarrier(VkImage image)
+{
+    VkImageMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+    return barrier;
+}
+
+void pipelineBarrier(VkCommandBuffer command_buffer, const VkImageMemoryBarrier2& barrier)
+{
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.imageMemoryBarrierCount = 1;
+    dependency.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(command_buffer, &dependency);
+}
 
 } // namespace
 
@@ -26,6 +89,7 @@ std::unique_ptr<Surface> Surface::create(const Instance& instance,
 
     // ここから先で例外が出ても、作ったものはデストラクタで破棄される
     auto surface = std::make_unique<Surface>(Key{});
+    surface->m_device = &device;
     surface->m_instance = instance.handle();
 
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -62,16 +126,388 @@ std::unique_ptr<Surface> Surface::create(const Instance& instance,
     }
 
     device.setObjectName(VK_OBJECT_TYPE_SURFACE_KHR, surface->m_surface, "Viewport surface");
-    core::log::debug(kLogCategory, "Window surface created");
+    surface->createFrames();
+    log::debug(kLogCategory, "Window surface created");
     return surface;
 }
 
 Surface::~Surface()
 {
+    if (m_device != nullptr) {
+        // GPU がまだ使っているかもしれないので、処理の完了を待ってから破棄する
+        static_cast<void>(vkDeviceWaitIdle(m_device->handle()));
+        const VkDevice device = m_device->handle();
+        for (Frame& frame : m_frames) {
+            vkDestroyFence(device, frame.inFlight, nullptr);
+            vkDestroySemaphore(device, frame.imageAvailable, nullptr);
+            vkDestroyCommandPool(device, frame.commandPool, nullptr); // command buffer も解放される
+        }
+        destroySwapchain();
+    }
+    // swapchain より後に surface を破棄する
     if (m_surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
-        core::log::debug(kLogCategory, "Window surface destroyed");
+        log::debug(kLogCategory, "Window surface destroyed");
     }
+}
+
+void Surface::createFrames()
+{
+    const VkDevice device = m_device->handle();
+    for (std::uint32_t i = 0; i < kFramesInFlight; ++i) {
+        Frame& frame = m_frames.at(i);
+
+        VkCommandPoolCreateInfo pool_info{};
+        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT; // 毎フレーム記録し直す
+        pool_info.queueFamilyIndex = m_device->queueFamily();
+        require(vkCreateCommandPool(device, &pool_info, nullptr, &frame.commandPool),
+                "vkCreateCommandPool");
+
+        VkCommandBufferAllocateInfo allocate_info{};
+        allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocate_info.commandPool = frame.commandPool;
+        allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate_info.commandBufferCount = 1;
+        require(vkAllocateCommandBuffers(device, &allocate_info, &frame.commandBuffer),
+                "vkAllocateCommandBuffers");
+
+        frame.imageAvailable = createSemaphore(device);
+        if (frame.imageAvailable == VK_NULL_HANDLE) {
+            require(VK_ERROR_INITIALIZATION_FAILED, "vkCreateSemaphore");
+        }
+
+        // 最初のフレームで待たずに済むよう、signal 済みで作る
+        VkFenceCreateInfo fence_info{};
+        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+        require(vkCreateFence(device, &fence_info, nullptr, &frame.inFlight), "vkCreateFence");
+
+        m_device->setObjectName(VK_OBJECT_TYPE_COMMAND_POOL,
+                                frame.commandPool,
+                                std::format("Frame {} command pool", i));
+        m_device->setObjectName(VK_OBJECT_TYPE_COMMAND_BUFFER,
+                                frame.commandBuffer,
+                                std::format("Frame {} command buffer", i));
+        m_device->setObjectName(VK_OBJECT_TYPE_SEMAPHORE,
+                                frame.imageAvailable,
+                                std::format("Frame {} image available", i));
+        m_device->setObjectName(VK_OBJECT_TYPE_FENCE,
+                                frame.inFlight,
+                                std::format("Frame {} in flight", i));
+    }
+}
+
+Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame)
+{
+    const VkPhysicalDevice physical_device = m_device->physicalDevice();
+    const VkDevice device = m_device->handle();
+
+    VkSurfaceCapabilitiesKHR caps{};
+    if (!succeeded(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, m_surface, &caps),
+                   "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) {
+        return SwapchainStatus::Failed;
+    }
+    const VkExtent2D extent = chooseExtent(caps, VkExtent2D{frame.width, frame.height});
+    if (extent.width == 0 || extent.height == 0) {
+        return SwapchainStatus::ZeroSize; // 最小化中など。描かずに次の機会を待つ
+    }
+
+    std::uint32_t format_count = 0;
+    if (!succeeded(vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device,
+                                                        m_surface,
+                                                        &format_count,
+                                                        nullptr),
+                   "vkGetPhysicalDeviceSurfaceFormatsKHR")) {
+        return SwapchainStatus::Failed;
+    }
+    std::vector<VkSurfaceFormatKHR> formats(format_count);
+    if (!succeeded(vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device,
+                                                        m_surface,
+                                                        &format_count,
+                                                        formats.data()),
+                   "vkGetPhysicalDeviceSurfaceFormatsKHR")) {
+        return SwapchainStatus::Failed;
+    }
+    formats.resize(format_count);
+    const std::optional<VkSurfaceFormatKHR> surface_format = chooseSurfaceFormat(formats);
+    if (!surface_format) {
+        log::error(kLogCategory, "The surface reports no formats");
+        return SwapchainStatus::Failed;
+    }
+    if (!isSrgbFormat(surface_format->format)) {
+        log::warning(kLogCategory,
+                     "No sRGB swapchain format; colors will look darker (VkFormat {})",
+                     static_cast<int>(surface_format->format));
+    }
+
+    VkSwapchainCreateInfoKHR create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    create_info.surface = m_surface;
+    create_info.minImageCount = chooseImageCount(caps);
+    create_info.imageFormat = surface_format->format;
+    create_info.imageColorSpace = surface_format->colorSpace;
+    create_info.imageExtent = extent;
+    create_info.imageArrayLayers = 1;
+    create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; // 描画と表示は同じ queue
+    create_info.preTransform = caps.currentTransform;
+    create_info.compositeAlpha = chooseCompositeAlpha(caps.supportedCompositeAlpha);
+    create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR; // 垂直同期。どの GPU でも使える
+    create_info.clipped = VK_TRUE;
+    if (!succeeded(vkCreateSwapchainKHR(device, &create_info, nullptr, &m_swapchain),
+                   "vkCreateSwapchainKHR")) {
+        m_swapchain = VK_NULL_HANDLE;
+        return SwapchainStatus::Failed;
+    }
+    m_format = surface_format->format;
+    m_extent = extent;
+    m_device->setObjectName(VK_OBJECT_TYPE_SWAPCHAIN_KHR, m_swapchain, "Viewport swapchain");
+
+    std::uint32_t image_count = 0;
+    if (!succeeded(vkGetSwapchainImagesKHR(device, m_swapchain, &image_count, nullptr),
+                   "vkGetSwapchainImagesKHR")) {
+        destroySwapchain();
+        return SwapchainStatus::Failed;
+    }
+    m_images.resize(image_count);
+    if (!succeeded(vkGetSwapchainImagesKHR(device, m_swapchain, &image_count, m_images.data()),
+                   "vkGetSwapchainImagesKHR")) {
+        destroySwapchain();
+        return SwapchainStatus::Failed;
+    }
+    m_images.resize(image_count);
+
+    for (std::uint32_t i = 0; i < image_count; ++i) {
+        const VkImage image = m_images.at(i);
+        m_device->setObjectName(VK_OBJECT_TYPE_IMAGE, image, std::format("Swapchain image {}", i));
+
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = image;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.format = m_format;
+        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.levelCount = 1;
+        view_info.subresourceRange.layerCount = 1;
+        VkImageView view = VK_NULL_HANDLE;
+        if (!succeeded(vkCreateImageView(device, &view_info, nullptr, &view), "vkCreateImageView")) {
+            destroySwapchain();
+            return SwapchainStatus::Failed;
+        }
+        m_imageViews.push_back(view);
+        m_device->setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW,
+                                view,
+                                std::format("Swapchain image view {}", i));
+
+        const VkSemaphore render_finished = createSemaphore(device);
+        if (render_finished == VK_NULL_HANDLE) {
+            log::error(kLogCategory, "vkCreateSemaphore failed");
+            destroySwapchain();
+            return SwapchainStatus::Failed;
+        }
+        m_renderFinished.push_back(render_finished);
+        m_device->setObjectName(VK_OBJECT_TYPE_SEMAPHORE,
+                                render_finished,
+                                std::format("Swapchain image {} render finished", i));
+    }
+
+    log::info(kLogCategory,
+              "Swapchain created: {}x{}, {} images, VkFormat {}, FIFO",
+              m_extent.width,
+              m_extent.height,
+              image_count,
+              static_cast<int>(m_format));
+    return SwapchainStatus::Ready;
+}
+
+void Surface::destroySwapchain() noexcept
+{
+    const VkDevice device = m_device->handle();
+    for (const VkSemaphore semaphore : m_renderFinished) {
+        vkDestroySemaphore(device, semaphore, nullptr);
+    }
+    m_renderFinished.clear();
+    for (const VkImageView view : m_imageViews) {
+        vkDestroyImageView(device, view, nullptr);
+    }
+    m_imageViews.clear();
+    m_images.clear(); // swapchain の画像は swapchain と一緒に破棄される
+    if (m_swapchain != VK_NULL_HANDLE) {
+        vkDestroySwapchainKHR(device, m_swapchain, nullptr);
+        m_swapchain = VK_NULL_HANDLE;
+    }
+    m_format = VK_FORMAT_UNDEFINED;
+    m_extent = VkExtent2D{};
+}
+
+rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
+{
+    if (m_outOfDate) {
+        return rhi::FrameResult::OutOfDate;
+    }
+    if (frame.width == 0 || frame.height == 0) {
+        return rhi::FrameResult::Skipped;
+    }
+    if (m_swapchain == VK_NULL_HANDLE) {
+        switch (createSwapchain(frame)) {
+        case SwapchainStatus::Ready:
+            break;
+        case SwapchainStatus::ZeroSize:
+            return rhi::FrameResult::Skipped;
+        case SwapchainStatus::Failed:
+            return rhi::FrameResult::Failed; // 理由はログに出ている
+        }
+    }
+
+    const VkDevice device = m_device->handle();
+    const Frame& current = m_frames.at(m_frameIndex);
+
+    // 2 フレーム前に同じ Frame で送った処理が終わるのを待つ（それまで command buffer を使い回せない）
+    if (!succeeded(vkWaitForFences(device, 1, &current.inFlight, VK_TRUE, kNoTimeout),
+                   "vkWaitForFences")) {
+        return rhi::FrameResult::Failed;
+    }
+
+    std::uint32_t image_index = 0;
+    const VkResult acquired = vkAcquireNextImageKHR(device,
+                                                    m_swapchain,
+                                                    kNoTimeout,
+                                                    current.imageAvailable,
+                                                    VK_NULL_HANDLE,
+                                                    &image_index);
+    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+        m_outOfDate = true;
+        log::debug(kLogCategory, "Swapchain is out of date");
+        return rhi::FrameResult::OutOfDate;
+    }
+    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
+        static_cast<void>(succeeded(acquired, "vkAcquireNextImageKHR"));
+        return rhi::FrameResult::Failed;
+    }
+
+    if (!succeeded(vkResetCommandPool(device, current.commandPool, 0), "vkResetCommandPool")) {
+        return rhi::FrameResult::Failed;
+    }
+    VkCommandBufferBeginInfo begin_info{};
+    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (!succeeded(vkBeginCommandBuffer(current.commandBuffer, &begin_info),
+                   "vkBeginCommandBuffer")) {
+        return rhi::FrameResult::Failed;
+    }
+    recordClear(current.commandBuffer, image_index, frame.clearColor);
+    if (!succeeded(vkEndCommandBuffer(current.commandBuffer), "vkEndCommandBuffer")) {
+        return rhi::FrameResult::Failed;
+    }
+
+    const VkSemaphore render_finished = m_renderFinished.at(image_index);
+
+    VkSemaphoreSubmitInfo wait_info{};
+    wait_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    wait_info.semaphore = current.imageAvailable;
+    // 画像への書き込み（クリア）の前に、取得の完了を待つ
+    wait_info.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+
+    VkSemaphoreSubmitInfo signal_info{};
+    signal_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    signal_info.semaphore = render_finished;
+    signal_info.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+
+    VkCommandBufferSubmitInfo command_info{};
+    command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    command_info.commandBuffer = current.commandBuffer;
+
+    VkSubmitInfo2 submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit.waitSemaphoreInfoCount = 1;
+    submit.pWaitSemaphoreInfos = &wait_info;
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &command_info;
+    submit.signalSemaphoreInfoCount = 1;
+    submit.pSignalSemaphoreInfos = &signal_info;
+
+    // fence は送信の直前に戻す（途中で失敗して送らなかったとき、次のフレームで待ち続けないように）
+    if (!succeeded(vkResetFences(device, 1, &current.inFlight), "vkResetFences")
+        || !succeeded(vkQueueSubmit2(m_device->queue(), 1, &submit, current.inFlight),
+                      "vkQueueSubmit2")) {
+        return rhi::FrameResult::Failed;
+    }
+    m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
+
+    VkPresentInfoKHR present{};
+    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &render_finished;
+    present.swapchainCount = 1;
+    present.pSwapchains = &m_swapchain;
+    present.pImageIndices = &image_index;
+    const VkResult presented = vkQueuePresentKHR(m_device->queue(), &present);
+
+    if (presented == VK_ERROR_OUT_OF_DATE_KHR) {
+        m_outOfDate = true;
+        log::debug(kLogCategory, "Swapchain is out of date");
+        return rhi::FrameResult::OutOfDate;
+    }
+    if (presented != VK_SUCCESS && presented != VK_SUBOPTIMAL_KHR) {
+        static_cast<void>(succeeded(presented, "vkQueuePresentKHR"));
+        return rhi::FrameResult::Failed;
+    }
+    if (acquired == VK_SUBOPTIMAL_KHR || presented == VK_SUBOPTIMAL_KHR) {
+        // 表示はできたが、ウィンドウに合っていない。次のフレームから作り直しを求める
+        m_outOfDate = true;
+        log::debug(kLogCategory, "Swapchain is suboptimal");
+    }
+    return rhi::FrameResult::Presented;
+}
+
+void Surface::recordClear(VkCommandBuffer command_buffer,
+                          std::uint32_t image_index,
+                          const rhi::Color& color) const
+{
+    const VkImage image = m_images.at(image_index);
+
+    // 前の内容は要らない（全体をクリアする）ので UNDEFINED から移す。
+    // 待つ段階を取得の semaphore の待ち（COLOR_ATTACHMENT_OUTPUT）とそろえ、取得の完了後に移す
+    VkImageMemoryBarrier2 to_attachment = colorImageBarrier(image);
+    to_attachment.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    to_attachment.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    to_attachment.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    to_attachment.srcAccessMask = VK_ACCESS_2_NONE;
+    to_attachment.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    to_attachment.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    pipelineBarrier(command_buffer, to_attachment);
+
+    VkRenderingAttachmentInfo attachment{};
+    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    attachment.imageView = m_imageViews.at(image_index);
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    // 色はリニアで渡す。sRGB の形式なので書き込み時に sRGB に変換される（ADR-012）
+    attachment.clearValue.color.float32[0] = color.r;
+    attachment.clearValue.color.float32[1] = color.g;
+    attachment.clearValue.color.float32[2] = color.b;
+    attachment.clearValue.color.float32[3] = color.a;
+
+    VkRenderingInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering.renderArea.extent = m_extent;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &attachment;
+    vkCmdBeginRendering(command_buffer, &rendering);
+    vkCmdEndRendering(command_buffer);
+
+    // 表示に渡す。表示側の待ちは render finished の semaphore が担うので、後ろの段階は無し
+    VkImageMemoryBarrier2 to_present = colorImageBarrier(image);
+    to_present.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    to_present.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    to_present.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    to_present.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+    to_present.dstAccessMask = VK_ACCESS_2_NONE;
+    pipelineBarrier(command_buffer, to_present);
 }
 
 } // namespace p3d::rhi::vk
