@@ -25,15 +25,9 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/check-version.ps1
 
-      # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（#9）
+      # Qt・MSVC v143・Vulkan SDK（glslc）・vcpkg・vcpkg バイナリキャッシュの準備（#9、#26）
       - name: Set up build environment
         uses: ./.github/actions/setup-build-env
-
-      # M1 以降: Vulkan SDK（glslc）をインストールする
-      # - uses: humbletim/install-vulkan-sdk@v1.2
-      #   with:
-      #     version: 1.4.357.0
-      #     cache: true
 
       # windows-msvc-ci = Debug＋警告をエラーにする（P3D_WARNINGS_AS_ERRORS）
       - name: Configure

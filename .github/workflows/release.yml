@@ -40,10 +40,9 @@ jobs:
           "prerelease=$($version.Contains('-'))" >> $env:GITHUB_OUTPUT
           Write-Output "version: $version"
 
-      # Qt・MSVC v143・vcpkg・vcpkg バイナリキャッシュの準備（ci.yml と共通）
+      # Qt・MSVC v143・Vulkan SDK（glslc）・vcpkg・vcpkg バイナリキャッシュの準備（ci.yml と共通）
       - name: Set up build environment
         uses: ./.github/actions/setup-build-env
-      # M1 以降: Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
 
       - name: Build release
         run: |

@@ -1,6 +1,6 @@
 name: Set up build environment
 description: >
-  CI のビルド環境（Qt・MSVC・vcpkg・vcpkg バイナリキャッシュ）をまとめて準備する（#9）。
+  CI のビルド環境（Qt・MSVC・Vulkan SDK・vcpkg・vcpkg バイナリキャッシュ）をまとめて準備する（#9、#26）。
   actions/checkout の後に呼ぶこと。この後は cmake --preset ... をそのまま実行できる。
   vcpkg のコミットは vcpkg.json の builtin-baseline から読む（ここが唯一の正）。
 
@@ -14,6 +14,9 @@ inputs:
   vcpkg-triplet:
     description: vcpkg の triplet（CMakePresets.json と合わせる。キャッシュのキーに使う）
     default: 'x64-windows-static-md'
+  vulkan-sdk-version:
+    description: Vulkan SDK のバージョン（CLAUDE.md の開発環境と合わせる）
+    default: '1.4.357.0'
 
 outputs:
   vcpkg-commit:
@@ -60,13 +63,21 @@ runs:
     - name: Set up MSVC
       uses: ./.github/actions/setup-msvc
 
-    # 4. vcpkg（VCPKG_ROOT が設定される。ライブラリのビルドは cmake の configure で行われる）
+    # 4. Vulkan SDK（VULKAN_SDK が設定される）。使うのはシェーダーをビルドする glslc だけ（#26）。
+    #    ヘッダと関数の読み込みは vcpkg の volk、ローダーは実行時に OS のものを使う
+    - name: Install Vulkan SDK
+      uses: humbletim/install-vulkan-sdk@v1.2
+      with:
+        version: ${{ inputs.vulkan-sdk-version }}
+        cache: true
+
+    # 5. vcpkg（VCPKG_ROOT が設定される。ライブラリのビルドは cmake の configure で行われる）
     - name: Set up vcpkg
       uses: lukka/run-vcpkg@v11
       with:
         vcpkgGitCommitId: ${{ steps.vcpkg-config.outputs.commit }}
 
-    # 5. vcpkg のバイナリキャッシュ。依存（vcpkg.json・vcpkg のコミット・triplet の設定）が
+    # 6. vcpkg のバイナリキャッシュ。依存（vcpkg.json・vcpkg のコミット・triplet の設定）が
     #    同じ間は同じキャッシュを使う。依存が変わったら古いキャッシュを復元し、
     #    変わったポートだけを再ビルドして新しいキーで保存する（保存はジョブ成功後に自動）
     - name: Restore vcpkg binary cache

@@ -19,6 +19,12 @@ foreach ($f in $must) {
     if (-not (Get-ChildItem $Root -Recurse -Filter $f)) { throw "$f が配布物にありません" }
 }
 
+# シェーダー（glslc で作った SPIR-V。実行ファイルの隣の shaders/。#26）
+$shaders = @('shaders/triangle.vert.spv', 'shaders/triangle.frag.spv')
+foreach ($f in $shaders) {
+    if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }
+}
+
 # ライセンス表記（Qt の LGPL の義務と、依存ライブラリの表記）
 $licenseFiles = @(
     'licenses/README.txt',
