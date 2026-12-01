@@ -75,13 +75,15 @@ endif()
 # 依存ライブラリ
 #   Qt     : CMAKE_PREFIX_PATH（プリセットで QT_ROOT_DIR を設定）
 #   その他 : vcpkg manifest（vcpkg.json）
-#   Vulkan : M1 で find_package(Vulkan REQUIRED COMPONENTS glslc) を追加する
+#   Vulkan : ヘッダと関数の読み込みは volk（vcpkg）。ローダー（vulkan-1.dll）は実行時に読み込む
+#            glslc は M1c で find_package(Vulkan REQUIRED COMPONENTS glslc) を追加する
 # ---------------------------------------------------------------------------
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
 
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016）
+find_package(volk CONFIG REQUIRED)    # rhi/vulkan だけが使う
 
 add_subdirectory(src)
 
