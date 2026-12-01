@@ -77,8 +77,7 @@ endif()
 #   Qt     : CMAKE_PREFIX_PATH（プリセットで QT_ROOT_DIR を設定）
 #   その他 : vcpkg manifest（vcpkg.json）
 #   Vulkan : ヘッダと関数の読み込みは volk（vcpkg）。ローダー（vulkan-1.dll）は実行時に読み込む
-#            Vulkan SDK（環境変数 VULKAN_SDK）からは glslc だけを使う（#26）。
-#            Vulkan::Vulkan（vulkan-1.lib）にはリンクしない
+#            Vulkan SDK（環境変数 VULKAN_SDK）からは glslc だけを使う（#26。cmake/P3dShaders.cmake で探す）
 # ---------------------------------------------------------------------------
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
@@ -86,7 +85,6 @@ qt_standard_project_setup()
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016）
 find_package(volk CONFIG REQUIRED)    # rhi/vulkan だけが使う
-find_package(Vulkan REQUIRED COMPONENTS glslc) # shaders/ のビルドに使う
 
 # ビルド用のフォルダは shaders-build にする（shaders/ は実行ファイルの隣の .spv の置き場所なので混ぜない）
 add_subdirectory(shaders shaders-build)

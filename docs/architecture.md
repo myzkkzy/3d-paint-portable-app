@@ -90,7 +90,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | 必須機能 | dynamic rendering、synchronization2 |
 | 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
 | メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先 |
-| シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/P3dShaders.cmake` の `p3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_package(Vulkan COMPONENTS glslc)` で探す。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
+| シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/P3dShaders.cmake` の `p3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
 | 補助ライブラリ | vk-bootstrap などは使わず、初期化はすべて自作 |
 | GPU の選択 | 必須：Vulkan 1.3、dynamic rendering、synchronization2、`VK_KHR_swapchain`、描画と表示を同じ queue family でできること。優先：外部 GPU → オンボード GPU → 仮想 GPU → その他（CPU など）。Dozen（D3D12 上の Vulkan）は最後。起動オプション `--gpu <番号>` で指定できる（使えなければ Warning を出して自動選択） |

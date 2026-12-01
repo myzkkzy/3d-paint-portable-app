@@ -72,7 +72,24 @@ runs:
         cache: true
 
     # 5. vcpkg（VCPKG_ROOT が設定される。ライブラリのビルドは cmake の configure で行われる）
+    #    vcpkg.exe のダウンロード（GitHub Releases）が一時的に失敗することがある（HTTP 618。#26）ので、
+    #    失敗したら少し待って 1 回だけやり直す
     - name: Set up vcpkg
+      id: vcpkg-setup
+      continue-on-error: true
+      uses: lukka/run-vcpkg@v11
+      with:
+        vcpkgGitCommitId: ${{ steps.vcpkg-config.outputs.commit }}
+
+    - name: Wait before retrying vcpkg setup
+      if: steps.vcpkg-setup.outcome == 'failure'
+      shell: pwsh
+      run: |
+        Write-Host '::warning title=vcpkg setup failed::vcpkg の準備に失敗したので 30 秒後にやり直します'
+        Start-Sleep -Seconds 30
+
+    - name: Set up vcpkg (retry)
+      if: steps.vcpkg-setup.outcome == 'failure'
       uses: lukka/run-vcpkg@v11
       with:
         vcpkgGitCommitId: ${{ steps.vcpkg-config.outputs.commit }}
