@@ -119,6 +119,8 @@ Document
 - 出力先は app が `core::LogSession` で決める：デバッガ出力、exe の隣の `logs/paint3d.log`（5MB×3 世代）、コールバック
 - Qt のログ（`qDebug`〜`qFatal`）は `app/QtLogBridge` が `qInstallMessageHandler` で同じ窓口に流す
 - Release は Info 以上、Debug は Debug 以上。Warning 以上はすぐにファイルへ書き出す
+- Vulkan の debug utils のメッセージ（Validation Layer・ローダー）は分類 `vulkan` で出す。重大度は ERROR→Error、WARNING→Warning、INFO / VERBOSE→Trace（ローダーの INFO は 1 回の起動で 100 行を超えるため、既定では出さない）
+  - Validation Layer が入っていない環境では、Warning を出して Validation なしで起動を続ける
 
 ## 7. 入力データ
 
