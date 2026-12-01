@@ -37,6 +37,11 @@ enum class LogLevel : std::uint8_t {
 using LogCallback
     = std::function<void(LogLevel level, std::string_view category, std::string_view message)>;
 
+/// ログファイルの既定の上限（これを超えたら次のファイルに切り替える）
+inline constexpr std::size_t kDefaultLogFileSize = std::size_t{5} * 1024 * 1024;
+/// 残す古いログファイルの既定の数
+inline constexpr std::size_t kDefaultLogFileCount = 3;
+
 /// ログの出力先と出力レベル
 struct LogConfig
 {
@@ -47,9 +52,9 @@ struct LogConfig
     /// 開けない場合（書き込み禁止の場所など）はファイル出力だけを諦める（LogSession::fileEnabled）
     std::filesystem::path file;
     /// ファイルがこの大きさを超えたら、paint3d.1.log のように番号を付けて残す
-    std::size_t maxFileSize = std::size_t{5} * 1024 * 1024;
+    std::size_t maxFileSize = kDefaultLogFileSize;
     /// 残す古いファイルの数
-    std::size_t maxFiles = 3;
+    std::size_t maxFiles = kDefaultLogFileCount;
 
     /// デバッガの出力ウィンドウ（OutputDebugString）に出す。デバッガが無いときは何もしない
     bool debuggerOutput = true;

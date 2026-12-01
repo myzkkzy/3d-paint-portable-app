@@ -73,8 +73,8 @@ spdlog::filename_t toSpdlogFilename(const std::filesystem::path& path)
 
 std::string toUtf8(const std::filesystem::path& path)
 {
-    const std::u8string u8 = path.u8string();
-    return {u8.begin(), u8.end()};
+    const std::u8string utf8 = path.u8string();
+    return {utf8.begin(), utf8.end()};
 }
 
 } // namespace
@@ -84,7 +84,7 @@ LogSession::LogSession(const LogConfig& config)
     LogState& state = logState();
     std::string file_error;
     {
-        const std::lock_guard lock(state.mutex);
+        const std::scoped_lock lock(state.mutex);
         if (state.active) {
             throw std::logic_error("LogSession already exists");
         }
@@ -135,7 +135,7 @@ LogSession::~LogSession()
     LogState& state = logState();
     std::shared_ptr<spdlog::logger> logger;
     {
-        const std::lock_guard lock(state.mutex);
+        const std::scoped_lock lock(state.mutex);
         state.level.store(LogLevel::Off, std::memory_order_release);
         logger = std::move(state.logger);
         state.callback = nullptr;
@@ -158,7 +158,7 @@ void writeLog(LogLevel level, std::string_view category, std::string_view messag
         return;
     }
     LogState& state = logState();
-    const std::lock_guard lock(state.mutex);
+    const std::scoped_lock lock(state.mutex);
     if (!state.active) {
         return;
     }

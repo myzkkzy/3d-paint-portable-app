@@ -30,9 +30,12 @@ LogConfig callbackConfig(std::vector<Entry>& entries, LogLevel level)
     LogConfig config;
     config.level = level;
     config.debuggerOutput = false;
-    config.callback = [&entries](LogLevel lv, std::string_view category, std::string_view message) {
-        entries.push_back({lv, std::string(category), std::string(message)});
-    };
+    config.callback =
+        [&entries](LogLevel entry_level, std::string_view category, std::string_view message) {
+            entries.push_back(Entry{.level = entry_level,
+                                    .category = std::string(category),
+                                    .message = std::string(message)});
+        };
     return config;
 }
 
@@ -44,13 +47,13 @@ public:
         : m_path(std::filesystem::temp_directory_path() / std::filesystem::path(u8"p3d-ログテスト")
                  / ::testing::UnitTest::GetInstance()->current_test_info()->name())
     {
-        std::error_code ec;
-        std::filesystem::remove_all(m_path, ec);
+        std::error_code error;
+        std::filesystem::remove_all(m_path, error);
     }
     ~TempDir()
     {
-        std::error_code ec;
-        std::filesystem::remove_all(m_path.parent_path(), ec);
+        std::error_code error;
+        std::filesystem::remove_all(m_path.parent_path(), error);
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
@@ -65,8 +68,8 @@ private:
 
 std::string readFile(const std::filesystem::path& path)
 {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 } // namespace
@@ -151,13 +154,13 @@ TEST(Log, WritesFileUnderNonAsciiPath)
         config.file = file;
         const LogSession session(config);
         EXPECT_TRUE(session.fileEnabled());
-        corelog::info("test", "hello {}", 42);
+        corelog::info("test", "hello {}", "world");
     }
     ASSERT_TRUE(std::filesystem::exists(file));
     const std::string text = readFile(file);
     // 形式：[日時] [レベル] [tid スレッド] [分類] メッセージ
     EXPECT_NE(text.find("[info] "), std::string::npos) << text;
-    EXPECT_NE(text.find("[test] hello 42"), std::string::npos) << text;
+    EXPECT_NE(text.find("[test] hello world"), std::string::npos) << text;
 }
 
 TEST(Log, ContinuesWhenFileCannotBeOpened)
