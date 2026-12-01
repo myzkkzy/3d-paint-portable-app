@@ -1,5 +1,7 @@
 #pragma once
 
+#include "viewport/ViewportWidget.h"
+
 #include <QMainWindow>
 #include <QString>
 
@@ -25,7 +27,9 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit MainWindow(GpuDisplayInfo gpu, QWidget* parent = nullptr);
+    MainWindow(GpuDisplayInfo gpu,
+               viewport::SurfaceFactory surface_factory,
+               QWidget* parent = nullptr);
     ~MainWindow() override;
 
     MainWindow(const MainWindow&) = delete;

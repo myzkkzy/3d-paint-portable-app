@@ -15,6 +15,7 @@ set_target_properties(paint3d PROPERTIES
 target_link_libraries(paint3d PRIVATE
     p3d::core
     p3d::rhi_vulkan
+    p3d::viewport
     Qt6::Widgets
     p3d_compile_options)
 

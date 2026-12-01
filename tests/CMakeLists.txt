@@ -29,6 +29,7 @@ add_executable(p3d_rhi_vulkan_gpu_tests
     rhi/VulkanTestSupport.h
     rhi/VulkanInstanceTest.cpp
     rhi/VulkanDeviceTest.cpp
+    rhi/VulkanSurfaceTest.cpp
 )
 target_include_directories(p3d_rhi_vulkan_gpu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(p3d_rhi_vulkan_gpu_tests PRIVATE

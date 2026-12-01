@@ -13,6 +13,8 @@ add_library(p3d_rhi_vulkan STATIC
     InitError.h
     Instance.h
     Instance.cpp
+    Surface.h
+    Surface.cpp
     Volk.cpp
 )
 add_library(p3d::rhi_vulkan ALIAS p3d_rhi_vulkan)
@@ -23,5 +25,5 @@ if(WIN32)
     target_compile_definitions(p3d_rhi_vulkan PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 endif()
 target_link_libraries(p3d_rhi_vulkan
-    PUBLIC p3d::core volk::volk_headers
+    PUBLIC p3d::rhi volk::volk_headers
     PRIVATE p3d_compile_options)
