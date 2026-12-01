@@ -1,0 +1,34 @@
+{
+    "version": 6,
+    "configurePresets": [
+        {
+            "name": "local-debug",
+            "displayName": "Local Debug (IDE)",
+            "description": "IDE（VS Code の CMake Tools など）用。このファイルを CMakeUserPresets.json にコピーし、QT_ROOT_DIR を自分の端末の Qt のパスに書き換える（CMakeUserPresets.json は Git 管理外）。ビルド先は windows-msvc-debug と同じ",
+            "inherits": "windows-msvc-debug",
+            "binaryDir": "${sourceDir}/build/windows-msvc-debug",
+            "environment": {
+                "QT_ROOT_DIR": "<Qt のインストール先>/6.12.1/msvc2022_64"
+            },
+            "toolset": {
+                "value": "v143,host=x64,version=14.44",
+                "strategy": "external"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "local-debug",
+            "configurePreset": "local-debug"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "local-debug",
+            "configurePreset": "local-debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        }
+    ]
+}

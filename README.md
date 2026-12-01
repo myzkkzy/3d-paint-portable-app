@@ -32,6 +32,8 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
+VS Code などの IDE からビルドする場合は、`CMakeUserPresets.example.json` を `CMakeUserPresets.json` にコピーし、Qt のパスを書き換えてください（Git 管理外）。手順は [開発ワークフロー](docs/development-workflow.md) の「IDE（VS Code）からビルドする」にあります。
+
 ポータブル版の作成：
 
 ```bat
