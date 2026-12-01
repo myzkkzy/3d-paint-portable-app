@@ -84,6 +84,10 @@ qt_standard_project_setup()
 
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016）
+# volk の設定ファイルは既定で find_package(Vulkan) を呼び、見つからないと $ENV{VULKAN_SDK}/include を
+# インクルードパスに足す。CI で入れる Vulkan SDK には include/ が無く configure が失敗するうえ、
+# Vulkan のヘッダは vcpkg の vulkan-headers にそろえたいので、SDK を見に行かせない（#26）
+set(VOLK_PULL_IN_VULKAN OFF)
 find_package(volk CONFIG REQUIRED)    # rhi/vulkan だけが使う
 
 # ビルド用のフォルダは shaders-build にする（shaders/ は実行ファイルの隣の .spv の置き場所なので混ぜない）
