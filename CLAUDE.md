@@ -60,7 +60,7 @@ src/viewport  ネイティブ窓     → render, rhi, Qt（Vulkan ヘッダ禁�
 src/render    レンダラー       → rhi, core（Qt・Vulkan ヘッダ禁止）
 src/rhi       RHI 抽象         → core（Qt・Vulkan ヘッダ禁止）
 src/rhi/vulkan Vulkan 実装     → rhi, volk, VMA（Qt 禁止）
-src/core      ドメイン         → 標準ライブラリ, glm のみ
+src/core      ドメイン         → 標準ライブラリ, glm のみ（例外：ログの窓口 Log.cpp だけが spdlog を使う。ADR-016）
 src/io        読み書き         → core, assimp, stb（Qt・Vulkan 禁止）
 shaders/      GLSL（glslc で SPIR-V に変換）
 tests/        GoogleTest
@@ -84,6 +84,7 @@ third_party/  vcpkg にない依存（原則使わない。追加時は ADR を�
   - 例外：親を渡して Qt の親子関係に所有させる QObject（`new QLabel(text, this)` など）は `new` で作ってよい
 - Vulkan のハンドルは RAII で包み、破棄順序を明示する
 - エラー：初期化失敗など回復不能なものは例外、フレーム中の処理は戻り値で扱う
+- ログは `core/Log.h` の `core::log::info("分類", "書式 {}", 値)` などで出す（ADR-016）。`qDebug` や spdlog を直接使わない。ログは英語で書く
 - ソースは UTF-8（`/utf-8` でビルド）。コメントは日本語でよい
 - UI に表示する文字列はすべて `tr()` で書き、元の文字列は英語にする（ADR-011）。core / io / render からはエラーコードで返し、app で文字列にする
 

@@ -11,4 +11,9 @@ std::unique_ptr<QSettings> createPortableSettings()
     return std::make_unique<QSettings>(path, QSettings::IniFormat);
 }
 
+QString portableLogFilePath()
+{
+    return QDir(QCoreApplication::applicationDirPath()).filePath("logs/paint3d.log");
+}
+
 } // namespace p3d::app

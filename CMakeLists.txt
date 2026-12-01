@@ -81,6 +81,7 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
 
 find_package(glm CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016）
 
 add_subdirectory(src)
 

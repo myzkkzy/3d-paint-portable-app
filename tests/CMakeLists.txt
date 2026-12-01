@@ -2,6 +2,7 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
 add_executable(p3d_core_tests
+    core/LogTest.cpp
     core/VersionTest.cpp
     core/StrokeSampleTest.cpp
 )
