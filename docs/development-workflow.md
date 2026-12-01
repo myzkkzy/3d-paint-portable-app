@@ -72,6 +72,40 @@ ctest --preset windows-msvc-ci   # gpu ラベルのテストを除く
 
 vcpkg・Qt のヘッダは SYSTEM インクルード（`/external:I`、`/external:W0`）なので、外部ヘッダの警告では失敗しない。
 
+### IDE（VS Code）からビルドする
+
+IDE から configure すると、`QT_ROOT_DIR` が無いため Qt が見つからない。また CMake Tools は既定で最新の MSVC を読み込むので、v143 の確認で configure が失敗する。
+そこで、端末ごとのユーザープリセット `CMakeUserPresets.json`（Git 管理外）を使う。
+
+1. `CMakeUserPresets.example.json` を `CMakeUserPresets.json` にコピーし、`QT_ROOT_DIR` を自分の Qt のパスに書き換える
+   - プリセット `local-debug` は `windows-msvc-debug` を継承し、ビルド先も同じ `build/windows-msvc-debug` を使う（コマンドラインのビルドと共有する）
+   - `toolset` の `version=14.44` により、CMake Tools が `VsDevCmd.bat -vcvars_ver=14.44` 相当の環境を読み込む
+2. `.vscode/settings.json`（Git 管理外）に次を書く。`<...>` は自分の Qt のパス
+
+   ```jsonc
+   {
+       "cmake.useCMakePresets": "always",
+       // IntelliSense の include パスは CMake Tools（configure の結果）から受け取る
+       "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+       // configure 前などで受け取れないときは、configure の出力を使う
+       "C_Cpp.default.compileCommands": "${workspaceFolder}/build/windows-msvc-debug/compile_commands.json",
+       // デバッグ実行時に Qt の DLL を見つけられるようにする
+       "cmake.debugConfig": {
+           "environment": [
+               { "name": "PATH", "value": "<Qt のインストール先>/6.12.1/msvc2022_64/bin;${env:PATH}" }
+           ]
+       }
+   }
+   ```
+
+3. VS Code で「CMake: Select Configure Preset」から **Local Debug (IDE)** を選び、「CMake: Configure」を実行する。出力に `MSVC toolset: v143 (19.44...)` と出れば成功
+4. 以降は「CMake: Build」（F7）でビルド、「CMake: Run Tests」でテストを実行する
+
+configure するまで include のエラーは消えない（Qt・vcpkg のヘッダの場所は configure で決まり、vcpkg のヘッダは configure 中にインストールされる）。
+ファイルの追加や CMakeLists.txt・`vcpkg.json` の変更の後も、configure し直すと IntelliSense に反映される。
+
+`build/` に常に置くのは `windows-msvc-debug` だけでよい。`windows-msvc-ci`・`windows-msvc-release` は確認や配布物の作成のときだけ作り、終わったら消してよい（どれも configure し直せば作り直せる）。
+
 ### 整形と静的解析の実行方法
 
 CI でも同じ確認をする（clang-format はビルドの前、clang-tidy は Debug ビルドの後）。どちらも警告が1件でもあれば CI は失敗する。

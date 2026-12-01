@@ -28,6 +28,7 @@
 **端末固有の値（インストール先のパスなど）はこのファイルに書かない。**
 それらは Git 管理外の `CLAUDE.local.md` に書かれている（Claude Code が CLAUDE.md の後に自動で読み込む）。
 雛形は `CLAUDE.local.md.example`。`CLAUDE.local.md` が無い場合は、作業前にユーザーに作成を依頼すること。
+IDE 用のユーザープリセットも同じく Git 管理外の `CMakeUserPresets.json` に書く（雛形は `CMakeUserPresets.example.json`。手順は `docs/development-workflow.md`）。
 
 システムに設定済みの環境変数（`CMakePresets.json` が `$env{...}` で参照するもの）は、必要なときに実行時に値を確認する。ドキュメントには書かない。
 
