@@ -40,3 +40,15 @@ target_link_libraries(p3d_rhi_vulkan_gpu_tests PRIVATE
 # ラベルは 1 つだけにする。PROPERTIES に "rhi;gpu" のようなリストを渡すと ; で分かれ、
 # gpu が別のプロパティ名として扱われてラベルが付かない（CI で gpu を除外できなくなる）
 gtest_discover_tests(p3d_rhi_vulkan_gpu_tests PROPERTIES LABELS "gpu")
+
+# shaders：glslc で作った .spv がそろっているか（#26）。GPU は使わないので CI でも実行する
+add_executable(p3d_shader_tests
+    shaders/ShaderBuildTest.cpp
+)
+target_link_libraries(p3d_shader_tests PRIVATE
+    GTest::gtest_main
+    p3d_compile_options)
+target_compile_definitions(p3d_shader_tests PRIVATE
+    P3D_SHADER_DIR="${P3D_SHADER_OUTPUT_DIR}")
+add_dependencies(p3d_shader_tests p3d_shaders)
+gtest_discover_tests(p3d_shader_tests PROPERTIES LABELS "shaders")

@@ -19,6 +19,9 @@ target_link_libraries(paint3d PRIVATE
     Qt6::Widgets
     p3d_compile_options)
 
+# 実行ファイルの隣の shaders/ に .spv を作る（#26）
+add_dependencies(paint3d p3d_shaders)
+
 # ---------------------------------------------------------------------------
 # ポータブル配布: cmake --install <build> --prefix dist/paint3d
 #   exe と同じフォルダに Qt の DLL / プラグインを配置する（windeployqt 相当）
