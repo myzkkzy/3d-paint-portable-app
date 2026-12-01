@@ -130,7 +130,8 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 | Vulkan Validation Layer | API の誤用・同期ミスの検出（Debug で常時有効） |
 | debug utils | Vulkan オブジェクトに名前を付け、ラベルでパスを区切る |
 | RenderDoc | フレームキャプチャ、パイプライン状態・テクスチャの確認 |
-| `--gpu <index>` 起動オプション | GPU を指定して起動（オンボード GPU での確認用） |
+| `--gpu <index>` 起動オプション | GPU を指定して起動（オンボード GPU での確認用）。番号はログの `GPU 0: ...` の一覧の番号。使えない GPU なら Warning を出して自動で選ぶ |
+| `VK_LOADER_DRIVERS_SELECT` 環境変数 | Vulkan ローダーが読み込むドライバを絞る（例：`*dzn*` で Dozen だけにし、対応 GPU が無いときのエラー表示を確かめる） |
 
 ## 7. テスト方針
 

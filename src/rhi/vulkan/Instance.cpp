@@ -21,14 +21,6 @@ constexpr std::string_view kLogCategory = "vulkan";
 constexpr const char* kValidationLayerName = "VK_LAYER_KHRONOS_validation";
 constexpr const char* kEngineName = "p3d";
 
-std::string versionText(std::uint32_t version)
-{
-    return std::format("{}.{}.{}",
-                       VK_API_VERSION_MAJOR(version),
-                       VK_API_VERSION_MINOR(version),
-                       VK_API_VERSION_PATCH(version));
-}
-
 std::vector<VkLayerProperties> availableLayers()
 {
     std::uint32_t count = 0;
@@ -155,6 +147,14 @@ bool validationAvailable()
 
 } // namespace
 
+std::string apiVersionText(std::uint32_t version)
+{
+    return std::format("{}.{}.{}",
+                       VK_API_VERSION_MAJOR(version),
+                       VK_API_VERSION_MINOR(version),
+                       VK_API_VERSION_PATCH(version));
+}
+
 std::unique_ptr<Instance> Instance::create(const InstanceDesc& desc)
 {
     // ローダーを読み込む（vulkan-1.dll。配布物には入れず、ドライバが入れたものを使う）
@@ -163,18 +163,22 @@ std::unique_ptr<Instance> Instance::create(const InstanceDesc& desc)
     }
 
     const std::uint32_t loader_version = volkGetInstanceVersion();
-    log::info(kLogCategory, "Loader supports Vulkan {}", versionText(loader_version));
+    log::info(kLogCategory, "Loader supports Vulkan {}", apiVersionText(loader_version));
     if (loader_version < kRequiredApiVersion) {
         throw InitError(InitErrorCode::ApiVersionTooOld,
                         std::format("Vulkan {} is required but the loader supports only {}",
-                                    versionText(kRequiredApiVersion),
-                                    versionText(loader_version)));
+                                    apiVersionText(kRequiredApiVersion),
+                                    apiVersionText(loader_version)));
     }
 
     const bool validation = desc.enableValidation && validationAvailable();
 
     std::vector<const char*> layers;
-    std::vector<const char*> extensions;
+    // 画面への表示（surface）に使う拡張。Win32 の表示対応の確認（GPU の選択）にも使う
+    std::vector<const char*> extensions{VK_KHR_SURFACE_EXTENSION_NAME};
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#endif
     if (validation) {
         layers.push_back(kValidationLayerName);
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -228,7 +232,7 @@ std::unique_ptr<Instance> Instance::create(const InstanceDesc& desc)
 
     log::info(kLogCategory,
               "Instance created (API {}, validation {})",
-              versionText(kRequiredApiVersion),
+              apiVersionText(kRequiredApiVersion),
               instance->m_validationEnabled ? "on" : "off");
     return instance;
 }

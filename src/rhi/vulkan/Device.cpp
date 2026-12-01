@@ -1,0 +1,320 @@
+#include "rhi/vulkan/Device.h"
+
+#include "core/Log.h"
+#include "rhi/vulkan/GpuSelection.h"
+#include "rhi/vulkan/Instance.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace p3d::rhi::vk {
+
+namespace {
+
+namespace log = core::log;
+
+constexpr std::string_view kLogCategory = "vulkan";
+
+/// device に必ず有効にする拡張
+constexpr std::array<const char*, 1> kRequiredDeviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+
+/// GPU 1 つ分の調査結果
+struct PhysicalDeviceReport
+{
+    VkPhysicalDevice handle = VK_NULL_HANDLE;
+    GpuCandidate candidate;
+    GpuInfo info;
+    std::uint32_t queueFamily = 0;
+};
+
+std::vector<VkPhysicalDevice> enumeratePhysicalDevices(VkInstance instance)
+{
+    std::uint32_t count = 0;
+    if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS) {
+        return {};
+    }
+    std::vector<VkPhysicalDevice> devices(count);
+    if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) != VK_SUCCESS) {
+        return {};
+    }
+    devices.resize(count);
+    return devices;
+}
+
+bool hasDeviceExtension(VkPhysicalDevice device, std::string_view name)
+{
+    std::uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS) {
+        return false;
+    }
+    std::vector<VkExtensionProperties> extensions(count);
+    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data())
+        != VK_SUCCESS) {
+        return false;
+    }
+    extensions.resize(count);
+    return std::ranges::any_of(extensions, [name](const VkExtensionProperties& extension) {
+        return std::string_view(static_cast<const char*>(extension.extensionName)) == name;
+    });
+}
+
+bool supportsPresentation([[maybe_unused]] VkPhysicalDevice device,
+                          [[maybe_unused]] std::uint32_t family)
+{
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    return vkGetPhysicalDeviceWin32PresentationSupportKHR(device, family) == VK_TRUE;
+#else
+    return true; // Windows 以外は surface を作るときに確認する（現状は対象外。ADR-004）
+#endif
+}
+
+/// 描画と表示の両方ができる queue family
+std::optional<std::uint32_t> findQueueFamily(VkPhysicalDevice device)
+{
+    std::uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families.data());
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0
+            && supportsPresentation(device, i)) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+/// 必須の機能を確かめる。足りないものがあれば理由（英語）を返す
+std::string unsupportedReason(VkPhysicalDevice device,
+                              std::uint32_t api_version,
+                              const std::optional<std::uint32_t>& queue_family)
+{
+    if (api_version < kRequiredApiVersion) {
+        return std::format("supports only Vulkan {} ({} required)",
+                           apiVersionText(api_version),
+                           apiVersionText(kRequiredApiVersion));
+    }
+
+    VkPhysicalDeviceVulkan13Features features13{};
+    features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &features13;
+    vkGetPhysicalDeviceFeatures2(device, &features);
+    if (features13.dynamicRendering != VK_TRUE) {
+        return "dynamicRendering is not supported";
+    }
+    if (features13.synchronization2 != VK_TRUE) {
+        return "synchronization2 is not supported";
+    }
+
+    for (const char* extension : kRequiredDeviceExtensions) {
+        if (!hasDeviceExtension(device, extension)) {
+            return std::format("{} is not supported", extension);
+        }
+    }
+
+    if (!queue_family) {
+        return "no queue family supports both graphics and presentation";
+    }
+    return {};
+}
+
+PhysicalDeviceReport inspect(VkPhysicalDevice device, std::uint32_t index)
+{
+    PhysicalDeviceReport report;
+    report.handle = device;
+
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    report.info.index = index;
+    report.info.name = static_cast<const char*>(properties.deviceName);
+    report.info.type = properties.deviceType;
+    report.info.apiVersion = properties.apiVersion;
+
+    // ドライバの名前と版（Vulkan 1.2 で core）。ドライバの版の数値はベンダーごとに形式が違うため、文字列を使う
+    if (properties.apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceDriverProperties driver{};
+        driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties2{};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties2.pNext = &driver;
+        vkGetPhysicalDeviceProperties2(device, &properties2);
+        report.info.driverName = static_cast<const char*>(driver.driverName);
+        report.info.driverInfo = static_cast<const char*>(driver.driverInfo);
+        report.candidate.driverId = driver.driverID;
+    }
+
+    const std::optional<std::uint32_t> queue_family = findQueueFamily(device);
+    report.queueFamily = queue_family.value_or(0);
+
+    report.candidate.index = index;
+    report.candidate.name = report.info.name;
+    report.candidate.type = properties.deviceType;
+    report.candidate.unsupportedReason = unsupportedReason(device,
+                                                           properties.apiVersion,
+                                                           queue_family);
+    return report;
+}
+
+std::string describe(const GpuInfo& info)
+{
+    return std::format("{} ({}, Vulkan {}, driver {} {})",
+                       info.name,
+                       gpuTypeName(info.type),
+                       apiVersionText(info.apiVersion),
+                       info.driverName.empty() ? "unknown" : info.driverName,
+                       info.driverInfo);
+}
+
+} // namespace
+
+std::string_view gpuTypeName(VkPhysicalDeviceType type) noexcept
+{
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        return "discrete";
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        return "integrated";
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+        return "virtual";
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:
+        return "cpu";
+    default:
+        return "other";
+    }
+}
+
+std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDesc& desc)
+{
+    const std::vector<VkPhysicalDevice> devices = enumeratePhysicalDevices(instance.handle());
+    if (devices.empty()) {
+        throw InitError(InitErrorCode::NoSuitableGpu, "No GPU with Vulkan support was found");
+    }
+
+    std::vector<PhysicalDeviceReport> reports;
+    std::vector<GpuCandidate> candidates;
+    reports.reserve(devices.size());
+    candidates.reserve(devices.size());
+    for (std::uint32_t i = 0; i < devices.size(); ++i) {
+        PhysicalDeviceReport report = inspect(devices[i], i);
+        if (report.candidate.suitable()) {
+            log::info(kLogCategory, "GPU {}: {}", i, describe(report.info));
+        } else {
+            log::info(kLogCategory,
+                      "GPU {}: {} - unsupported: {}",
+                      i,
+                      describe(report.info),
+                      report.candidate.unsupportedReason);
+        }
+        candidates.push_back(report.candidate);
+        reports.push_back(std::move(report));
+    }
+
+    const std::optional<std::size_t> chosen = chooseGpu(candidates, desc.gpuIndex);
+    if (!chosen) {
+        std::string reasons;
+        for (const GpuCandidate& candidate : candidates) {
+            reasons += std::format("\n- {}: {}", candidate.name, candidate.unsupportedReason);
+        }
+        throw InitError(
+            InitErrorCode::NoSuitableGpu,
+            std::format("No GPU supports the required features (Vulkan {}, dynamic rendering, "
+                        "synchronization2, swapchain):{}",
+                        apiVersionText(kRequiredApiVersion),
+                        reasons));
+    }
+    const PhysicalDeviceReport& report = reports[*chosen];
+    if (desc.gpuIndex && *desc.gpuIndex != report.info.index) {
+        log::warning(kLogCategory,
+                     "GPU {} cannot be used; using GPU {} instead",
+                     *desc.gpuIndex,
+                     report.info.index);
+    }
+
+    const float queue_priority = 1.0F;
+    VkDeviceQueueCreateInfo queue_info{};
+    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queue_info.queueFamilyIndex = report.queueFamily;
+    queue_info.queueCount = 1;
+    queue_info.pQueuePriorities = &queue_priority;
+
+    VkPhysicalDeviceVulkan13Features features13{};
+    features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    features13.dynamicRendering = VK_TRUE;
+    features13.synchronization2 = VK_TRUE;
+
+    VkDeviceCreateInfo create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    create_info.pNext = &features13;
+    create_info.queueCreateInfoCount = 1;
+    create_info.pQueueCreateInfos = &queue_info;
+    create_info.enabledExtensionCount = static_cast<std::uint32_t>(kRequiredDeviceExtensions.size());
+    create_info.ppEnabledExtensionNames = kRequiredDeviceExtensions.data();
+
+    // ここから先で例外が出ても、作ったものはデストラクタで破棄される
+    auto device = std::make_unique<Device>(Key{});
+    device->m_physicalDevice = report.handle;
+    device->m_queueFamily = report.queueFamily;
+    device->m_gpu = report.info;
+    device->m_debugUtils = instance.validationEnabled();
+
+    const VkResult result = vkCreateDevice(report.handle, &create_info, nullptr, &device->m_device);
+    if (result != VK_SUCCESS) {
+        device->m_device = VK_NULL_HANDLE;
+        throw InitError(InitErrorCode::DeviceCreateFailed,
+                        std::format("vkCreateDevice failed for {} (VkResult {})",
+                                    report.info.name,
+                                    static_cast<int>(result)));
+    }
+    // device の関数をこの device 専用の入口で読み込む（ローダーの振り分けを省く）。device は 1 つだけ作る
+    volkLoadDevice(device->m_device);
+    vkGetDeviceQueue(device->m_device, report.queueFamily, 0, &device->m_queue);
+
+    device->setObjectName(VK_OBJECT_TYPE_INSTANCE, instance.handle(), "Instance");
+    device->setObjectName(VK_OBJECT_TYPE_PHYSICAL_DEVICE, report.handle, report.info.name);
+    device->setObjectName(VK_OBJECT_TYPE_DEVICE, device->m_device, "Device");
+    device->setObjectName(VK_OBJECT_TYPE_QUEUE, device->m_queue, "Graphics/present queue");
+
+    log::info(kLogCategory,
+              "Using GPU {}: {} (queue family {})",
+              report.info.index,
+              report.info.name,
+              report.queueFamily);
+    return device;
+}
+
+Device::~Device()
+{
+    if (m_device != VK_NULL_HANDLE) {
+        // GPU の処理が残っていると破棄できないので、完了を待つ
+        vkDeviceWaitIdle(m_device);
+        vkDestroyDevice(m_device, nullptr);
+    }
+}
+
+void Device::setObjectName(VkObjectType type, std::uint64_t handle, std::string_view name) const
+{
+    if (!m_debugUtils || vkSetDebugUtilsObjectNameEXT == nullptr || m_device == VK_NULL_HANDLE) {
+        return;
+    }
+    const std::string terminated(name); // Vulkan には null 終端の文字列を渡す
+    VkDebugUtilsObjectNameInfoEXT info{};
+    info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    info.objectType = type;
+    info.objectHandle = handle;
+    info.pObjectName = terminated.c_str();
+    vkSetDebugUtilsObjectNameEXT(m_device, &info);
+}
+
+} // namespace p3d::rhi::vk
