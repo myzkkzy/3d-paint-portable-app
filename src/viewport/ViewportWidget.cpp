@@ -155,10 +155,15 @@ void ViewportWidget::renderFrame()
     frame.height = static_cast<std::uint32_t>(std::max(0, qRound(height() * ratio)));
     frame.clearColor = kBackgroundColor;
 
+    // swapchain の作り直し（リサイズ・OUT_OF_DATE・SUBOPTIMAL）は Surface の中で行う
     const rhi::FrameResult result = m_surface->renderFrame(frame);
     if (result != m_lastFrameResult) {
-        // OutOfDate のときの swapchain の作り直しは #25
         log::debug(kLogCategory, "Frame {}", frameResultName(result));
+        if (result == rhi::FrameResult::OutOfDate) {
+            // 作り直してもまだ古かった（リサイズの途中など）。もう 1 回だけ描き直しを頼む。
+            // 続けて OutOfDate なら頼まない（描き続けるループにしない）
+            update();
+        }
         m_lastFrameResult = result;
     }
 }

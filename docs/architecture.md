@@ -54,7 +54,12 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
   - 送信は `vkQueueSubmit2`、レイアウトの移行は `vkCmdPipelineBarrier2`（UNDEFINED → COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR）、描画は dynamic rendering
 - 描くのは必要なときだけ：Qt の `paintEvent`（表示・露出・リサイズ・`update()`）で 1 フレーム描く。常時の再描画ループ（`QTimer`）は使わない
   - 大きさが 0（最小化中など）のフレームは描かない
-- `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` を受けたら swapchain を作り直す（#25。#24 では作り直しが必要という状態を記録するだけ）
+- swapchain の作り直し（#25）
+  - 次のフレームの前に作り直す条件：`FrameDesc` の大きさが前回の作成時と違う（リサイズ）、`VK_ERROR_OUT_OF_DATE_KHR`、`VK_SUBOPTIMAL_KHR`
+  - 作り直しは `vkDeviceWaitIdle` のあと、古い swapchain を `oldSwapchain` に渡して作り、古いほうを破棄する。画像の view と描画完了の semaphore も作り直す
+  - 取得（acquire）や表示（present）で OUT_OF_DATE を受けたら、その場で作り直して 1 回だけ描き直す（必要なときだけ描くので、描けなかったフレームを放っておけない）
+  - 最小化中は surface の大きさが 0 になるので swapchain を破棄したまま描かない。元に戻ったときの `paintEvent` で作り直す
+- 画像を取得した後に記録や送信で失敗したら、取得の semaphore を待つだけの空の送信で semaphore を消費して fence を signal させ、swapchain を作り直して画像を手放す。その送信もできない（device lost など）なら描画を止める
 - 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して render / core に渡す
 
 ## 4. 自作 RHI

@@ -1,6 +1,6 @@
 #pragma once
 
-// ウィンドウの Vulkan surface と swapchain、フレームの同期（#23、#24）
+// ウィンドウの Vulkan surface と swapchain、フレームの同期（#23、#24、#25）
 
 #include "rhi/Surface.h"
 #include "rhi/vulkan/InitError.h"
@@ -52,6 +52,8 @@ public:
     [[nodiscard]] VkFormat format() const noexcept { return m_format; }
     /// swapchain の大きさ（まだ作っていなければ 0×0）
     [[nodiscard]] VkExtent2D extent() const noexcept { return m_extent; }
+    /// swapchain を作った回数（作り直しの確認用）
+    [[nodiscard]] std::uint32_t swapchainGeneration() const noexcept { return m_generation; }
 
 private:
     /// 1 フレーム分の記録・同期のオブジェクト
@@ -72,8 +74,16 @@ private:
     };
 
     void createFrames();
-    [[nodiscard]] SwapchainStatus createSwapchain(const rhi::FrameDesc& frame);
+    /// 今の swapchain を破棄して作り直す（無ければ作る）。大きさが 0 なら作らずに ZeroSize
+    [[nodiscard]] SwapchainStatus recreateSwapchain(const rhi::FrameDesc& frame);
+    [[nodiscard]] SwapchainStatus createSwapchain(const rhi::FrameDesc& frame,
+                                                  VkSwapchainKHR old_swapchain);
     void destroySwapchain() noexcept;
+    /// 1 フレーム描く。swapchain が古ければ先に作り直す
+    [[nodiscard]] rhi::FrameResult renderOnce(const rhi::FrameDesc& frame);
+    /// 画像を取得した後に描けなかったときの後始末。取得の semaphore を空の送信で消費して fence を
+    /// signal させ、取得したままの画像は swapchain の作り直しで手放す
+    [[nodiscard]] rhi::FrameResult abandonFrame(const Frame& frame, bool fence_reset);
     void recordClear(VkCommandBuffer command_buffer,
                      std::uint32_t image_index,
                      const rhi::Color& color) const;
@@ -90,8 +100,13 @@ private:
     /// 描画が終わったら signal され、表示がそれを待つ。表示の完了は fence で分からないため、
     /// フレームごとではなく swapchain の画像ごとに持つ（同じ画像をもう一度取得できた時点で、前の表示は終わっている）
     std::vector<VkSemaphore> m_renderFinished;
-    /// ウィンドウの大きさが変わり、swapchain を作り直す必要がある（作り直しは #25）
-    bool m_outOfDate = false;
+    /// swapchain を作ったときに求められた大きさ（FrameDesc）。変わったら作り直す
+    VkExtent2D m_requestedExtent{};
+    std::uint32_t m_generation = 0;
+    /// OUT_OF_DATE / SUBOPTIMAL を受けたなど、次のフレームの前に swapchain を作り直す
+    bool m_needsRecreate = false;
+    /// 後始末もできないほど GPU が使えなくなった（device lost など）。以降は描かない
+    bool m_broken = false;
 
     std::array<Frame, kFramesInFlight> m_frames{};
     std::uint32_t m_frameIndex = 0;

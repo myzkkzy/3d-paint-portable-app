@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace p3d::rhi::vk {
@@ -198,7 +199,8 @@ void Surface::createFrames()
     }
 }
 
-Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame)
+Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame,
+                                                  VkSwapchainKHR old_swapchain)
 {
     const VkPhysicalDevice physical_device = m_device->physicalDevice();
     const VkDevice device = m_device->handle();
@@ -255,6 +257,8 @@ Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame)
     create_info.compositeAlpha = chooseCompositeAlpha(caps.supportedCompositeAlpha);
     create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR; // 垂直同期。どの GPU でも使える
     create_info.clipped = VK_TRUE;
+    // 古い swapchain を渡すと、ドライバが資源を引き継げる（古いほうは呼び出し側で破棄する）
+    create_info.oldSwapchain = old_swapchain;
     if (!succeeded(vkCreateSwapchainKHR(device, &create_info, nullptr, &m_swapchain),
                    "vkCreateSwapchainKHR")) {
         m_swapchain = VK_NULL_HANDLE;
@@ -312,13 +316,47 @@ Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame)
                                 std::format("Swapchain image {} render finished", i));
     }
 
-    log::info(kLogCategory,
-              "Swapchain created: {}x{}, {} images, VkFormat {}, FIFO",
-              m_extent.width,
-              m_extent.height,
-              image_count,
-              static_cast<int>(m_format));
+    m_requestedExtent = VkExtent2D{frame.width, frame.height};
+    ++m_generation;
+    if (m_generation == 1) {
+        log::info(kLogCategory,
+                  "Swapchain created: {}x{}, {} images, VkFormat {}, FIFO",
+                  m_extent.width,
+                  m_extent.height,
+                  image_count,
+                  static_cast<int>(m_format));
+    } else {
+        // リサイズ中は何度も作り直すので Debug にする
+        log::debug(kLogCategory,
+                   "Swapchain recreated: {}x{}, {} images",
+                   m_extent.width,
+                   m_extent.height,
+                   image_count);
+    }
     return SwapchainStatus::Ready;
+}
+
+Surface::SwapchainStatus Surface::recreateSwapchain(const rhi::FrameDesc& frame)
+{
+    if (m_swapchain != VK_NULL_HANDLE) {
+        // 送った処理が今の swapchain の画像と semaphore を使い終わるまで待つ。
+        // 作り直しはリサイズのときだけなので、フレームごとの fence ではなく device 全体で待つ
+        if (!succeeded(vkDeviceWaitIdle(m_device->handle()), "vkDeviceWaitIdle")) {
+            return SwapchainStatus::Failed;
+        }
+    }
+    // 画像の view と semaphore は作り直す。swapchain 本体は新しいものに引き継いでから破棄する
+    const VkSwapchainKHR old_swapchain = std::exchange(m_swapchain, VK_NULL_HANDLE);
+    destroySwapchain();
+    const SwapchainStatus status = createSwapchain(frame, old_swapchain);
+    if (old_swapchain != VK_NULL_HANDLE) {
+        vkDestroySwapchainKHR(m_device->handle(), old_swapchain, nullptr);
+    }
+    if (status == SwapchainStatus::Ready) {
+        m_needsRecreate = false;
+    }
+    // 大きさが 0（最小化中）なら swapchain を持たないまま。元に戻ったときに作る
+    return status;
 }
 
 void Surface::destroySwapchain() noexcept
@@ -343,14 +381,27 @@ void Surface::destroySwapchain() noexcept
 
 rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
 {
-    if (m_outOfDate) {
-        return rhi::FrameResult::OutOfDate;
+    if (m_broken) {
+        return rhi::FrameResult::Failed;
     }
     if (frame.width == 0 || frame.height == 0) {
-        return rhi::FrameResult::Skipped;
+        return rhi::FrameResult::Skipped; // 最小化中など。元に戻ったら描く
     }
-    if (m_swapchain == VK_NULL_HANDLE) {
-        switch (createSwapchain(frame)) {
+    // 描くのは必要なときだけなので、描けなかったフレームを次のフレームまで放っておけない。
+    // swapchain が古くなっていたら、作り直して 1 回だけやり直す
+    rhi::FrameResult result = renderOnce(frame);
+    if (result == rhi::FrameResult::OutOfDate) {
+        result = renderOnce(frame);
+    }
+    return result;
+}
+
+rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
+{
+    const bool size_changed = frame.width != m_requestedExtent.width
+                              || frame.height != m_requestedExtent.height;
+    if (m_swapchain == VK_NULL_HANDLE || m_needsRecreate || size_changed) {
+        switch (recreateSwapchain(frame)) {
         case SwapchainStatus::Ready:
             break;
         case SwapchainStatus::ZeroSize:
@@ -377,8 +428,9 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
                                                     VK_NULL_HANDLE,
                                                     &image_index);
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
-        m_outOfDate = true;
-        log::debug(kLogCategory, "Swapchain is out of date");
+        // semaphore は signal されないので、そのまま作り直してよい
+        m_needsRecreate = true;
+        log::debug(kLogCategory, "Swapchain is out of date (acquire)");
         return rhi::FrameResult::OutOfDate;
     }
     if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
@@ -386,19 +438,20 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
         return rhi::FrameResult::Failed;
     }
 
+    // ここから先で失敗したら、取得した画像と semaphore を abandonFrame で後始末する
     if (!succeeded(vkResetCommandPool(device, current.commandPool, 0), "vkResetCommandPool")) {
-        return rhi::FrameResult::Failed;
+        return abandonFrame(current, false);
     }
     VkCommandBufferBeginInfo begin_info{};
     begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!succeeded(vkBeginCommandBuffer(current.commandBuffer, &begin_info),
                    "vkBeginCommandBuffer")) {
-        return rhi::FrameResult::Failed;
+        return abandonFrame(current, false);
     }
     recordClear(current.commandBuffer, image_index, frame.clearColor);
     if (!succeeded(vkEndCommandBuffer(current.commandBuffer), "vkEndCommandBuffer")) {
-        return rhi::FrameResult::Failed;
+        return abandonFrame(current, false);
     }
 
     const VkSemaphore render_finished = m_renderFinished.at(image_index);
@@ -427,11 +480,13 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
     submit.signalSemaphoreInfoCount = 1;
     submit.pSignalSemaphoreInfos = &signal_info;
 
-    // fence は送信の直前に戻す（途中で失敗して送らなかったとき、次のフレームで待ち続けないように）
-    if (!succeeded(vkResetFences(device, 1, &current.inFlight), "vkResetFences")
-        || !succeeded(vkQueueSubmit2(m_device->queue(), 1, &submit, current.inFlight),
-                      "vkQueueSubmit2")) {
-        return rhi::FrameResult::Failed;
+    // fence は送信の直前に戻す
+    if (!succeeded(vkResetFences(device, 1, &current.inFlight), "vkResetFences")) {
+        return abandonFrame(current, false);
+    }
+    if (!succeeded(vkQueueSubmit2(m_device->queue(), 1, &submit, current.inFlight),
+                   "vkQueueSubmit2")) {
+        return abandonFrame(current, true);
     }
     m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
 
@@ -445,8 +500,9 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
     const VkResult presented = vkQueuePresentKHR(m_device->queue(), &present);
 
     if (presented == VK_ERROR_OUT_OF_DATE_KHR) {
-        m_outOfDate = true;
-        log::debug(kLogCategory, "Swapchain is out of date");
+        // render finished の semaphore が signal されたまま残ることがあるが、作り直しで破棄する
+        m_needsRecreate = true;
+        log::debug(kLogCategory, "Swapchain is out of date (present)");
         return rhi::FrameResult::OutOfDate;
     }
     if (presented != VK_SUCCESS && presented != VK_SUBOPTIMAL_KHR) {
@@ -454,11 +510,44 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
         return rhi::FrameResult::Failed;
     }
     if (acquired == VK_SUBOPTIMAL_KHR || presented == VK_SUBOPTIMAL_KHR) {
-        // 表示はできたが、ウィンドウに合っていない。次のフレームから作り直しを求める
-        m_outOfDate = true;
+        // 表示はできたが、ウィンドウに合っていない。次のフレームの前に作り直す
+        m_needsRecreate = true;
         log::debug(kLogCategory, "Swapchain is suboptimal");
     }
     return rhi::FrameResult::Presented;
+}
+
+rhi::FrameResult Surface::abandonFrame(const Frame& frame, bool fence_reset)
+{
+    // 取得したままの画像は表示できないので、swapchain を作り直して手放す
+    m_needsRecreate = true;
+
+    const VkDevice device = m_device->handle();
+    if (!fence_reset && !succeeded(vkResetFences(device, 1, &frame.inFlight), "vkResetFences")) {
+        m_broken = true;
+    }
+    if (!m_broken) {
+        // 取得の semaphore を待つだけの空の送信。semaphore を消費し、fence を signal させる
+        // （そのままにすると、次にこの Frame で取得するときに signal 済みの semaphore を渡してしまう）
+        VkSemaphoreSubmitInfo wait_info{};
+        wait_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        wait_info.semaphore = frame.imageAvailable;
+        wait_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+        VkSubmitInfo2 submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        submit.waitSemaphoreInfoCount = 1;
+        submit.pWaitSemaphoreInfos = &wait_info;
+        if (!succeeded(vkQueueSubmit2(m_device->queue(), 1, &submit, frame.inFlight),
+                       "vkQueueSubmit2 (abandon frame)")) {
+            m_broken = true;
+        }
+    }
+    if (m_broken) {
+        // fence と semaphore を元に戻せないので、次のフレームで待ち続けないよう描画を止める
+        log::error(kLogCategory, "The GPU is not usable any more; rendering stopped");
+    }
+    return rhi::FrameResult::Failed;
 }
 
 void Surface::recordClear(VkCommandBuffer command_buffer,
