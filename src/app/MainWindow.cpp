@@ -10,6 +10,8 @@
 #include <QSettings>
 #include <QStatusBar>
 
+#include <utility>
+
 namespace p3d::app {
 
 namespace {
@@ -20,9 +22,10 @@ constexpr int kDefaultHeight = 800;
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent)
+MainWindow::MainWindow(GpuDisplayInfo gpu, QWidget* parent)
     : QMainWindow(parent)
     , m_settings(createPortableSettings())
+    , m_gpu(std::move(gpu))
 {
     setWindowTitle(QApplication::applicationName());
     resize(kDefaultWidth, kDefaultHeight);
@@ -62,7 +65,14 @@ void MainWindow::createMenus()
 
 void MainWindow::createStatusBar()
 {
-    m_gpuLabel = new QLabel(tr("GPU: not initialized"), this);
+    // 使用中の GPU と Vulkan・ドライバの版（N-06）。詳しい内容はツールチップと「バージョン情報」に出す
+    m_gpuLabel
+        = new QLabel(tr("%1 | Vulkan %2 | %3").arg(m_gpu.name, m_gpu.vulkanVersion, m_gpu.driver),
+                     this);
+    m_gpuLabel->setToolTip(
+        tr("GPU: %1 (%2)\nVulkan supported by the GPU: %3\n"
+           "Vulkan used by the application: %4\nDriver: %5")
+            .arg(m_gpu.name, m_gpu.type, m_gpu.vulkanVersion, m_gpu.apiVersion, m_gpu.driver));
     statusBar()->addPermanentWidget(m_gpuLabel);
     statusBar()->showMessage(tr("Ready"));
 }
@@ -95,10 +105,18 @@ void MainWindow::showAbout()
            "Portable 3D texture painting application<br><br>"
            "This application uses Qt %3 under the GNU LGPL v3.<br>"
            "Qt source code: <a href=\"https://download.qt.io/\">https://download.qt.io/</a><br>"
-           "See the <i>licenses</i> folder for third-party licenses.")
+           "See the <i>licenses</i> folder for third-party licenses.<br><br>"
+           "GPU: %4 (%5)<br>"
+           "Vulkan: %6 (the application uses %7)<br>"
+           "Driver: %8")
             .arg(QApplication::applicationName(),
                  QApplication::applicationVersion(),
-                 QString::fromLatin1(qVersion())));
+                 QString::fromLatin1(qVersion()),
+                 m_gpu.name.toHtmlEscaped(),
+                 m_gpu.type.toHtmlEscaped(),
+                 m_gpu.vulkanVersion.toHtmlEscaped(),
+                 m_gpu.apiVersion.toHtmlEscaped(),
+                 m_gpu.driver.toHtmlEscaped()));
 }
 
 } // namespace p3d::app

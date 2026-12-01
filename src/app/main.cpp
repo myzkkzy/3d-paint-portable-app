@@ -140,6 +140,38 @@ bool createVulkan(VulkanContext& context)
     }
 }
 
+/// 選んだ GPU の情報を、画面に出す形に整える（N-06）
+p3d::app::GpuDisplayInfo makeGpuDisplayInfo(const p3d::rhi::vk::GpuInfo& gpu)
+{
+    p3d::app::GpuDisplayInfo info;
+    info.name = QString::fromStdString(gpu.name);
+    switch (gpu.type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        info.type = QCoreApplication::translate("Startup", "Discrete GPU");
+        break;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        info.type = QCoreApplication::translate("Startup", "Integrated GPU");
+        break;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+        info.type = QCoreApplication::translate("Startup", "Virtual GPU");
+        break;
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:
+        info.type = QCoreApplication::translate("Startup", "Software (CPU)");
+        break;
+    default:
+        info.type = QCoreApplication::translate("Startup", "Other");
+        break;
+    }
+    info.vulkanVersion = QString::fromStdString(p3d::rhi::vk::apiVersionText(gpu.apiVersion));
+    info.apiVersion = QString::fromStdString(
+        p3d::rhi::vk::apiVersionText(p3d::rhi::vk::kRequiredApiVersion));
+    info.driver = QString::fromStdString(gpu.driverName + ' ' + gpu.driverInfo).trimmed();
+    if (info.driver.isEmpty()) {
+        info.driver = QCoreApplication::translate("Startup", "Unknown driver");
+    }
+    return info;
+}
+
 /// アプリ本体。main から例外を漏らさないように分けている
 int run(int argc, char** argv)
 {
@@ -177,7 +209,7 @@ int run(int argc, char** argv)
 
         int exit_code = 0;
         {
-            p3d::app::MainWindow window;
+            p3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()));
             window.show();
             exit_code = QApplication::exec();
         }
