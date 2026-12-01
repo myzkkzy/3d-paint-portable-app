@@ -22,7 +22,7 @@ constexpr int kDefaultHeight = 800;
 
 } // namespace
 
-MainWindow::MainWindow(GpuDisplayInfo gpu, QWidget* parent)
+MainWindow::MainWindow(GpuDisplayInfo gpu, viewport::SurfaceFactory surface_factory, QWidget* parent)
     : QMainWindow(parent)
     , m_settings(createPortableSettings())
     , m_gpu(std::move(gpu))
@@ -30,12 +30,9 @@ MainWindow::MainWindow(GpuDisplayInfo gpu, QWidget* parent)
     setWindowTitle(QApplication::applicationName());
     resize(kDefaultWidth, kDefaultHeight);
 
-    // M1b で ViewportWidget（Vulkan の描画先）に置き換える
+    // 中央は Vulkan の描画先（ネイティブウィンドウ）
     // UI 文字列は tr() で書き、元の文字列は英語（ADR-011）。日本語は 1.0 で翻訳ファイルから与える
-    auto* placeholder = new QLabel(tr("Viewport (replaced with Vulkan rendering in M1)"), this);
-    placeholder->setAlignment(Qt::AlignCenter);
-    placeholder->setStyleSheet("background-color: #2b2b2b; color: #888888;");
-    setCentralWidget(placeholder);
+    setCentralWidget(new viewport::ViewportWidget(std::move(surface_factory), this));
 
     createMenus();
     createStatusBar();

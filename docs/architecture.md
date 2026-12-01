@@ -45,6 +45,9 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 
 - `ViewportWidget : QWidget` に `WA_NativeWindow`、`WA_PaintOnScreen`、`WA_NoSystemBackground` を設定し、`paintEngine()` は `nullptr` を返す
 - `winId()` で得た HWND と `HINSTANCE` を `rhi::SurfaceDesc` として rhi に渡し、バックエンド側で `vkCreateWin32SurfaceKHR` を呼ぶ
+  - viewport は `p3d::rhi`（抽象。`rhi/Surface.h`）だけにリンクし、Vulkan のヘッダを読めない。surface の実体（`rhi::vk::Surface`）は app が渡す生成関数（`viewport::SurfaceFactory`）が作る
+  - surface は最初の表示（`showEvent`）で作る。ネイティブウィンドウが作り直されたら（`QEvent::WinIdChange`）作り直し、ウィンドウが破棄される直前（`QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed`）に破棄する
+  - 作成時に `vkGetPhysicalDeviceSurfaceSupportKHR` で、選んだ queue family がそのウィンドウに表示できることを確かめる
 - `resizeEvent` で swapchain 再作成を要求する。`VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` でも再作成する
 - フレーム駆動は `QTimer`（0ms）または `requestUpdate` 相当の仕組みで行い、最小化中は止める
 - 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して render / core に渡す

@@ -5,6 +5,7 @@
 #include "core/Version.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
+#include "rhi/vulkan/Surface.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -74,6 +75,9 @@ QString vulkanInitErrorText(p3d::rhi::vk::InitErrorCode code)
         break;
     case InitErrorCode::DeviceCreateFailed:
         reason = QCoreApplication::translate("Startup", "Failed to initialize the GPU.");
+        break;
+    case InitErrorCode::SurfaceCreateFailed:
+        reason = QCoreApplication::translate("Startup", "Failed to prepare the window for drawing.");
         break;
     }
     return reason + QStringLiteral("\n\n")
@@ -209,7 +213,12 @@ int run(int argc, char** argv)
 
         int exit_code = 0;
         {
-            p3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()));
+            // viewport は Vulkan のヘッダを見ないので、surface の作り方をここで渡す
+            auto surface_factory =
+                [&vulkan](const p3d::rhi::SurfaceDesc& desc) -> std::unique_ptr<p3d::rhi::Surface> {
+                return p3d::rhi::vk::Surface::create(*vulkan.instance, *vulkan.device, desc);
+            };
+            p3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
             window.show();
             exit_code = QApplication::exec();
         }
