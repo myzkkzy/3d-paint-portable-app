@@ -22,13 +22,14 @@
 | [012](012-color-space.md) | 色空間はリニアで合成し、ベースカラーは RGBA8 sRGB 形式で保持する | 承認 |
 | [013](013-normal-channel.md) | 法線は「高さから生成」と「直接編集」の両方に対応する | 承認 |
 | [014](014-project-file-format.md) | プロジェクトファイルは zip（JSON＋画像）とし、モデルは相対パスで参照する | 承認 |
-| [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認 |
+| [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認（リリースの時期は 022 で変更） |
 | [016](016-logging.md) | ログは spdlog を使い、core の窓口に Qt のログもまとめる | 承認 |
 | [017](017-swapchain-on-demand-rendering.md) | swapchain とフレームの同期は Surface が持ち、描画は必要なときだけ行う | 承認 |
 | [018](018-product-name-and-prefix.md) | 製品名を「3D Paint Portable App（3DPPA）」とし、コードの接頭辞は ppa3d にする | 承認 |
 | [019](019-frame-recorder.md) | 描く中身は FrameRecorder として Surface から分け、M2 までは rhi/vulkan に置く | 承認 |
 | [020](020-pr-screenshots-branch.md) | PR のスクリーンショットは orphan ブランチ screenshots に置き、SHA 付きの URL で参照する | 承認 |
 | [021](021-offscreen-render-test.md) | 描画テストはオフスクリーンに描いて基準画像と比べ、仕組みはテスト側に置く | 承認 |
+| [022](022-release-from-mvp.md) | リリースは MVP（M4）の完了から始める | 承認 |
 
 ## テンプレート
 

@@ -27,7 +27,10 @@ docs/architecture.md の該当節、関連 ADR
 ```
 
 - ラベル：種類（`feat` / `fix` / `refactor` / `docs` / `infra`）を1つ、モジュール名（`app`、`viewport`、`render`、`rhi`、`core`、`io`、`shaders`）、必要に応じて `breaking` / `blocked` / `priority: high`
-- Milestone（ロードマップの M0〜M6）を必ず割り当てる
+- Milestone（ロードマップの M0〜M9）を必ず割り当てる
+  - ロードマップの項目から作る Issue は、その項目の Milestone に入れる
+  - ロードマップの外の Issue（CI・docs の整備、不具合の修正など）は、作業する時点で進めている Milestone に入れる
+  - 付け忘れは `gh issue list --state all --search "no:milestone"` で見つかる（PR も同じく `gh pr list --state all --search "no:milestone"`）
 - 1 Issue＝1 ブランチ＝1 PR
 
 ## 3. ブランチとコミット
@@ -190,7 +193,14 @@ Remove-Item Env:PPA3D_UPDATE_REFERENCE_IMAGES
 
 ## 8. リリース
 
-Milestone の完了ごとにリリースする（バージョンの対応は 9 章）。
+**リリースは MVP（M4）の完了から始める**（[ADR-022](adr/022-release-from-mvp.md)）。M4 以降は Milestone の完了ごとにリリースする（バージョンの対応は 9 章）。
+
+M4 より前の Milestone（M0〜M3）の完了では、リリースしない。
+
+- Milestone の残り Issue を片付け（または次の Milestone へ移し）、完了条件を確かめてから、Milestone をクローズし、ロードマップを更新する
+- タグの push・GitHub Release・バージョンの更新はしない。配布物を作れることは CI と `release.yml` の手動実行（予行演習）で確かめる
+
+M4 以降のリリースの手順：
 
 1. Milestone の残り Issue を片付ける（または次の Milestone へ移す）
 2. `CMakeLists.txt` と `vcpkg.json` のバージョンを更新する PR をマージする
@@ -208,22 +218,23 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 
 ## 9. Milestone とバージョン
 
-詳しくは [ADR-015](adr/015-versioning.md)。
+詳しくは [ADR-015](adr/015-versioning.md)。リリースを始める時期は [ADR-022](adr/022-release-from-mvp.md)。
 
 | Milestone | バージョン |
 |---|---|
-| M0 土台 | v0.1.0 |
-| M1 Vulkan 初期化 | v0.2.0 |
-| M2 メッシュ表示 | v0.3.0 |
-| M3 読込形式の拡充 | v0.4.0 |
-| M4 ペイント（MVP） | v0.5.0 |
+| M0 土台 | v0.1.0（欠番。リリースしない） |
+| M1 Vulkan 初期化 | v0.2.0（欠番。リリースしない） |
+| M2 メッシュ表示 | v0.3.0（欠番。リリースしない） |
+| M3 読込形式の拡充 | v0.4.0（欠番。リリースしない） |
+| M4 ペイント（MVP） | v0.5.0（最初のリリース） |
 | M5 編集機能 | v0.6.0 |
 | M6 PBR | v0.7.0 |
 | M7 ツールとマテリアル | v0.8.0 |
 | M8 使い勝手 | v0.9.0 |
 | M9 1.0 仕上げ | v1.0.0-rc.N → v1.0.0 |
 
-- Milestone 途中の修正リリースは PATCH を上げる（例：v0.1.1）
+- 開発中のバージョンは `0.1.0` のまま進め、M4 のリリースの前に `0.5.0` に上げる（ADR-022）
+- Milestone 途中の修正リリースは PATCH を上げる（例：v0.5.1）
 - MVP（M4）は 1.0.0 にしない。1.0.0 は requirements.md の「1.0」フェーズをすべて満たし、プロジェクトファイル形式を固定したとき
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR、機能追加で MINOR、修正で PATCH を上げる
 - バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`（`X.Y.Z` のみ）。両方をタグと一致させる
