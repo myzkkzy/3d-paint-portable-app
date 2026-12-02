@@ -32,6 +32,7 @@ add_executable(ppa3d_rhi_vulkan_gpu_tests
     rhi/VulkanDeviceTest.cpp
     rhi/VulkanPipelineTest.cpp
     rhi/VulkanSurfaceTest.cpp
+    rhi/VulkanUploadTest.cpp
 )
 target_include_directories(ppa3d_rhi_vulkan_gpu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # 三角形のシェーダー（#27）はビルドした .spv を読む

@@ -6,6 +6,8 @@
 #   Win32 の表示対応の確認や surface の作成に使う関数を読み込めないため。
 #   VK_USE_PLATFORM_WIN32_KHR は windows.h を読み込むので、このライブラリの中だけ（PRIVATE）で定義する
 add_library(ppa3d_rhi_vulkan STATIC
+    Buffer.h
+    Buffer.cpp
     Device.h
     Device.cpp
     FrameRecorder.h
@@ -22,8 +24,12 @@ add_library(ppa3d_rhi_vulkan STATIC
     Surface.cpp
     SwapchainConfig.h
     SwapchainConfig.cpp
+    Texture.h
+    Texture.cpp
     TriangleRenderer.h
     TriangleRenderer.cpp
+    Uploader.h
+    Uploader.cpp
     Vma.h
     Vma.cpp
     Volk.cpp
