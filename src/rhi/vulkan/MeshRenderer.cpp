@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -168,13 +169,13 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(const Device& device,
 
     for (std::size_t i = 0; i < renderer->m_cameraBuffers.size(); ++i) {
         const std::string name = std::format("Camera uniform buffer {}", i);
-        renderer->m_cameraBuffers.at(
-            i) = Buffer::create(device,
-                                BufferDesc{.size = sizeof(CameraUniforms),
-                                           .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                                           .memory = BufferMemory::HostVisible,
-                                           .name = name});
-        if (!renderer->m_cameraBuffers.at(i)) {
+        const BufferDesc desc{.size = sizeof(CameraUniforms),
+                              .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                              .memory = BufferMemory::HostVisible,
+                              .name = name};
+        std::optional<Buffer>& camera_buffer = renderer->m_cameraBuffers.at(i);
+        camera_buffer = Buffer::create(device, desc);
+        if (!camera_buffer) {
             throwResourceError("camera uniform buffers");
         }
     }
