@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "rhi/vulkan/Device.h"
+#include "rhi/vulkan/FrameRecorder.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/SwapchainConfig.h"
 
@@ -82,7 +83,8 @@ void pipelineBarrier(VkCommandBuffer command_buffer, const VkImageMemoryBarrier2
 
 std::unique_ptr<Surface> Surface::create(const Instance& instance,
                                          const Device& device,
-                                         const rhi::SurfaceDesc& desc)
+                                         const rhi::SurfaceDesc& desc,
+                                         FrameRecorder* recorder)
 {
     if (desc.window == nullptr) {
         throw InitError(InitErrorCode::SurfaceCreateFailed, "No native window for the surface");
@@ -91,6 +93,7 @@ std::unique_ptr<Surface> Surface::create(const Instance& instance,
     // ここから先で例外が出ても、作ったものはデストラクタで破棄される
     auto surface = std::make_unique<Surface>(Key{});
     surface->m_device = &device;
+    surface->m_recorder = recorder;
     surface->m_instance = instance.handle();
 
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -352,10 +355,16 @@ Surface::SwapchainStatus Surface::recreateSwapchain(const rhi::FrameDesc& frame)
     if (old_swapchain != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(m_device->handle(), old_swapchain, nullptr);
     }
-    if (status == SwapchainStatus::Ready) {
-        m_needsRecreate = false;
+    if (status != SwapchainStatus::Ready) {
+        // 大きさが 0（最小化中）なら swapchain を持たないまま。元に戻ったときに作る
+        return status;
     }
-    // 大きさが 0（最小化中）なら swapchain を持たないまま。元に戻ったときに作る
+    // 形式が変わっていれば pipeline を作り直す。GPU は上で待ったので、前の pipeline は使われていない
+    if (m_recorder != nullptr && !m_recorder->prepare(m_format)) {
+        destroySwapchain(); // 描けないので次のフレームでやり直す
+        return SwapchainStatus::Failed;
+    }
+    m_needsRecreate = false;
     return status;
 }
 
@@ -449,7 +458,7 @@ rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
                    "vkBeginCommandBuffer")) {
         return abandonFrame(current, false);
     }
-    recordClear(current.commandBuffer, image_index, frame.clearColor);
+    recordFrame(current.commandBuffer, image_index, frame.clearColor);
     if (!succeeded(vkEndCommandBuffer(current.commandBuffer), "vkEndCommandBuffer")) {
         return abandonFrame(current, false);
     }
@@ -550,7 +559,7 @@ rhi::FrameResult Surface::abandonFrame(const Frame& frame, bool fence_reset)
     return rhi::FrameResult::Failed;
 }
 
-void Surface::recordClear(VkCommandBuffer command_buffer,
+void Surface::recordFrame(VkCommandBuffer command_buffer,
                           std::uint32_t image_index,
                           const rhi::Color& color) const
 {
@@ -586,6 +595,9 @@ void Surface::recordClear(VkCommandBuffer command_buffer,
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &attachment;
     vkCmdBeginRendering(command_buffer, &rendering);
+    if (m_recorder != nullptr) {
+        m_recorder->record(command_buffer, m_extent);
+    }
     vkCmdEndRendering(command_buffer);
 
     // 表示に渡す。表示側の待ちは render finished の semaphore が担うので、後ろの段階は無し

@@ -1,6 +1,7 @@
 #pragma once
 
 // ウィンドウの Vulkan surface と swapchain、フレームの同期（#23、#24、#25）
+//   描く中身は FrameRecorder に任せる（#27、ADR-019）
 
 #include "rhi/Surface.h"
 #include "rhi/vulkan/InitError.h"
@@ -15,6 +16,7 @@
 namespace ppa3d::rhi::vk {
 
 class Device;
+class FrameRecorder;
 class Instance;
 
 /// 同時に GPU で処理するフレームの数（frames-in-flight）
@@ -32,10 +34,12 @@ class Surface final : public rhi::Surface
 public:
     /// ウィンドウ（desc）の surface を作り、device の queue で表示できることを確かめる。
     /// swapchain は最初の renderFrame で作る（その時点のウィンドウの大きさで作るため）。
+    /// recorder はクリアの後に描く中身（無ければクリアだけ）。所有しないので、この Surface より長く生かすこと。
     /// 失敗したら InitError（SurfaceCreateFailed）を投げる
     [[nodiscard]] static std::unique_ptr<Surface> create(const Instance& instance,
                                                          const Device& device,
-                                                         const rhi::SurfaceDesc& desc);
+                                                         const rhi::SurfaceDesc& desc,
+                                                         FrameRecorder* recorder = nullptr);
 
     explicit Surface(Key /*key*/) {}
     ~Surface() override;
@@ -74,7 +78,8 @@ private:
     };
 
     void createFrames();
-    /// 今の swapchain を破棄して作り直す（無ければ作る）。大きさが 0 なら作らずに ZeroSize
+    /// 今の swapchain を破棄して作り直す（無ければ作る）。大きさが 0 なら作らずに ZeroSize。
+    /// 作れたら recorder を新しい形式に合わせる
     [[nodiscard]] SwapchainStatus recreateSwapchain(const rhi::FrameDesc& frame);
     [[nodiscard]] SwapchainStatus createSwapchain(const rhi::FrameDesc& frame,
                                                   VkSwapchainKHR old_swapchain);
@@ -84,11 +89,13 @@ private:
     /// 画像を取得した後に描けなかったときの後始末。取得の semaphore を空の送信で消費して fence を
     /// signal させ、取得したままの画像は swapchain の作り直しで手放す
     [[nodiscard]] rhi::FrameResult abandonFrame(const Frame& frame, bool fence_reset);
-    void recordClear(VkCommandBuffer command_buffer,
+    /// クリアして recorder の中身を描き、表示用のレイアウトに移す
+    void recordFrame(VkCommandBuffer command_buffer,
                      std::uint32_t image_index,
                      const rhi::Color& color) const;
 
     const Device* m_device = nullptr;
+    FrameRecorder* m_recorder = nullptr;
     VkInstance m_instance = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
 

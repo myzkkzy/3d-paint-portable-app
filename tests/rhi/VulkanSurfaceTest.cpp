@@ -1,4 +1,5 @@
-// ウィンドウの surface と swapchain（#23、#24、#25）。実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
+// ウィンドウの surface と swapchain（#23、#24、#25）、三角形の描画（#27）
+//   実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
 //   rhi のテストは Qt を使わないので、Win32 の API で直接ウィンドウを作る
 
 #include "core/Log.h"
@@ -6,6 +7,7 @@
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/Surface.h"
+#include "rhi/vulkan/TriangleRenderer.h"
 
 #include <gtest/gtest.h>
 
@@ -28,6 +30,7 @@ using ppa3d::rhi::vk::InitError;
 using ppa3d::rhi::vk::InitErrorCode;
 using ppa3d::rhi::vk::Instance;
 using ppa3d::rhi::vk::Surface;
+using ppa3d::rhi::vk::TriangleRenderer;
 using ppa3d::test::describe;
 using ppa3d::test::LogCapture;
 using ppa3d::test::LogEntry;
@@ -288,6 +291,39 @@ TEST(VulkanSurfaceTest, StopsWhileMinimizedAndResumes)
             EXPECT_TRUE(presentsFrames(*surface, frame, kFrameCount));
             EXPECT_TRUE(hasExtentOf(*surface, frame));
         }
+        const std::vector<LogEntry> problems = capture.vulkanProblems();
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+}
+
+TEST(VulkanSurfaceTest, RendersTriangleWhileResizingAndMinimizing)
+{
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        const auto triangle = TriangleRenderer::create(*device, PPA3D_SHADER_DIR);
+        const TestWindow window;
+        window.show();
+        {
+            // 三角形（#27）を描く。surface は renderer より先に破棄する
+            const auto surface = Surface::create(*instance, *device, window.desc(), triangle.get());
+            const Color color{.r = 0.0242F, .g = 0.0242F, .b = 0.0242F};
+            ASSERT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
+            // pipeline は swapchain の形式で作られている
+            EXPECT_EQ(triangle->colorFormat(), surface->format());
+
+            for (const WindowSize size : kResizeSteps) {
+                window.resize(size);
+                EXPECT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
+            }
+            window.minimize();
+            EXPECT_EQ(surface->renderFrame(window.frame(color)), FrameResult::Skipped);
+            window.restore();
+            EXPECT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
+        }
+        // pipeline の作成・描画・作り直し・破棄までの Validation Layer の警告・エラーがゼロであること
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);
     }
