@@ -27,6 +27,7 @@
 | [017](017-swapchain-on-demand-rendering.md) | swapchain とフレームの同期は Surface が持ち、描画は必要なときだけ行う | 承認 |
 | [018](018-product-name-and-prefix.md) | 製品名を「3D Paint Portable App（3DPPA）」とし、コードの接頭辞は ppa3d にする | 承認 |
 | [019](019-frame-recorder.md) | 描く中身は FrameRecorder として Surface から分け、M2 までは rhi/vulkan に置く | 承認 |
+| [020](020-pr-screenshots-branch.md) | PR のスクリーンショットは orphan ブランチ screenshots に置き、SHA 付きの URL で参照する | 承認 |
 
 ## テンプレート
 

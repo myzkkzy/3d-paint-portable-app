@@ -40,6 +40,25 @@ docs/architecture.md の該当節、関連 ADR
 - PR は squash マージ。**PR タイトルがそのまま main のコミットメッセージになる**ので、PR タイトルも Conventional Commits で書く
 - PR には Issue と同じラベルと Milestone を付け、本文に `Closes #<番号>` を書く（リリースノートの分類と Issue の自動クローズに使う）
 
+### PR のスクリーンショット（ADR-020）
+
+描画・UI を変える PR には、スクリーンショットを載せる。画像は orphan ブランチ `screenshots` の `issue-<番号>/` にコミットし、
+PR 本文からはコミットの SHA を含む URL で参照する。main・作業ブランチには画像を入れない（CI の LFS 転送量を増やさないため）。
+
+```powershell
+# 1. 撮る：アプリを起動し、そのウィンドウだけを PNG にする（Qt の DLL は $env:QT_ROOT_DIR から読む）
+pwsh tools/screenshots/capture-window.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -Out $env:TEMP/shots/triangle.png -Arguments '--gpu 0'
+# 2. 公開する：screenshots ブランチに commit・push し、PR 本文に貼る Markdown を出力する
+pwsh tools/screenshots/publish-screenshots.ps1 -Issue 27 -Files "$env:TEMP/shots/triangle.png,$env:TEMP/shots/dialog.png"
+```
+
+- 出力された `![名前](https://github.com/<owner>/<repo>/raw/<SHA>/issue-<番号>/<名前>.png)` を、PR 本文の「スクリーンショット」に貼る
+- ファイル名は英数字・`.`・`_`・`-` だけにする（URL にそのまま使う）。1 枚 1 MB を超えると警告が出る
+- ダイアログはそのままの大きさで撮る（`-Width 0 -Height 0`）。リサイズなどの操作を挟む撮影は、その場でスクリプトを書く
+- 写すのはアプリのウィンドウだけ。公開リポジトリなので、個人情報・ほかのアプリ・デスクトップを写さない（撮る間はほかの操作をしない）
+- `publish-screenshots.ps1` は一時フォルダの git worktree で作業するので、今の作業ツリーとブランチは変わらない。同じ画像なら新しいコミットは作らない
+- `screenshots` ブランチの画像は消さない・履歴を書き換えない（過去の PR が SHA で参照している）
+
 ## 4. Claude Code との作業ループ
 
 1. **計画**：Issue を渡し、Plan モードで実装方針を出させる。設計判断を含む場合は ADR の追加を求める
@@ -191,6 +210,7 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 - 対象：`*.png`、`*.jpg`、`*.jpeg`、`*.tga`、`*.exr`、`*.hdr`、`*.psd`、`*.ico`、`*.glb`、`*.bin`、`*.obj`、`*.fbx`、`*.blend`
   - `.gltf`・`.mtl` はテキストで小さいので通常の Git で管理する
 - `assets/test/` のモデル、描画テストの基準画像も対象。CI の checkout には `lfs: true` を付ける（ci.yml・release.yml とも）
+- PR のスクリーンショットは main に入れず、`screenshots` ブランチに置く（3 章、ADR-020）。そこでも PNG は LFS で管理する
 - シェーダーの `*.spv` はビルド生成物なのでコミットしない（`.gitignore` 済み）。ビルドすると実行ファイルの隣の `shaders/` にできる
 - 新しい PC で clone したら、最初に `git lfs install` を1回実行する（Git for Windows には Git LFS が同梱されている）
 - コミット前に `git lfs status` で、バイナリが LFS 管理下にあるか確認する
