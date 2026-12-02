@@ -30,6 +30,7 @@
 | [020](020-pr-screenshots-branch.md) | PR のスクリーンショットは orphan ブランチ screenshots に置き、SHA 付きの URL で参照する | 承認 |
 | [021](021-offscreen-render-test.md) | 描画テストはオフスクリーンに描いて基準画像と比べ、仕組みはテスト側に置く | 承認 |
 | [022](022-release-from-mvp.md) | リリースは MVP（M4）の完了から始める | 承認 |
+| [023](023-gpu-upload.md) | GPU へのデータの転送は、直接書けるメモリを優先し、読み込み時に完了を待つ | 承認 |
 
 ## テンプレート
 
