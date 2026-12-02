@@ -14,4 +14,4 @@ Closes #
 - [ ] バイナリは LFS 管理下にある
 
 ## スクリーンショット
-<!-- 描画・UI の変更は必須 -->
+<!-- 描画・UI の変更は必須。tools/screenshots/ のスクリプトで screenshots ブランチに置き、出力された Markdown を貼る（docs/development-workflow.md 3 章） -->

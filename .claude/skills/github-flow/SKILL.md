@@ -53,7 +53,13 @@ gh pr create --title "feat(rhi): swapchain の再作成に対応" \
 ```
 - **PR タイトルは Conventional Commits 形式**（squash merge で main のコミットメッセージになる）。
 - **issue と同じ種類ラベル・モジュールラベル・milestone を付ける**（リリースノートの分類に使われる）。破壊的変更なら `breaking`。
-- 本文に必ず `Closes #<番号>`、完了条件の確認結果、描画の変更ならスクリーンショット（ユーザーに依頼）。
+- 本文に必ず `Closes #<番号>`、完了条件の確認結果、描画・UI の変更ならスクリーンショット。
+- スクリーンショットは自分で撮って載せる（ADR-020、`docs/development-workflow.md` 3 章）。ユーザーに添付を頼まない。
+  1. `pwsh tools/screenshots/capture-window.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -Out <scratchpad>/<名前>.png [-Arguments '--gpu 0'] [-Width 0 -Height 0]`
+     （`$env:QT_ROOT_DIR` を設定しておく。リサイズなどの操作を挟むときは、その場でスクリプトを書く）
+  2. 撮った画像を目で確かめる（アプリのウィンドウだけが写っているか。ほかのアプリや個人情報が写っていないか）
+  3. `pwsh tools/screenshots/publish-screenshots.ps1 -Issue <番号> -Files "<a.png>,<b.png>" -CoAuthor '<Co-Authored-By に使う名前とメール>'`
+  4. 出力された Markdown を本文の「スクリーンショット」に貼る。PR 作成後に撮った場合は `gh pr edit <番号> --body-file` で差し替える
 
 ## 6. レビューと CI
 - `gh pr checks --watch` で CI を待つ。失敗したら `gh run view --log-failed` で原因を調べて修正する。
