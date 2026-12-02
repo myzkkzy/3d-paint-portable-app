@@ -92,7 +92,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | API バージョン | `VK_API_VERSION_1_3`（SDK は 1.4 だが 1.3 の機能だけを使う） |
 | 必須機能 | dynamic rendering、synchronization2 |
 | 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
-| メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先 |
+| メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先。allocator は `rhi::vk::Device` が持つ（`Device::allocator()`。device の直後に作り、device の前に破棄する）。Vulkan の関数は `vmaImportVulkanFunctionsFromVolk` で volk のものを渡し、実装（`VMA_IMPLEMENTATION`）は `rhi/vulkan/Vma.cpp` でビルドする。VMA は `rhi/vulkan/Vma.h` から読み込む（ADR-021） |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`InitErrorCode::ShaderLoadFailed`） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |

@@ -1,0 +1,66 @@
+#pragma once
+
+// オフスクリーンに 1 フレームだけ描き、CPU に読み戻す（#28、ADR-021）
+//   テスト専用。fence で GPU を待ってから読む（同期の読み戻し）ので、アプリ本体では使わない。
+//   描く中身は Surface と同じ FrameRecorder（ADR-019）で、描画先だけを画面から画像に替える。
+
+#include "render/Image.h"
+#include "rhi/Surface.h"
+#include "rhi/vulkan/Vma.h"
+
+#include <volk.h>
+
+#include <cstdint>
+
+namespace ppa3d::rhi::vk {
+class Device;
+class FrameRecorder;
+} // namespace ppa3d::rhi::vk
+
+namespace ppa3d::test {
+
+struct OffscreenDesc
+{
+    std::uint32_t width = 256;
+    std::uint32_t height = 256;
+    /// 画面（swapchain）と同じく sRGB の形式に書き込む（ADR-012）。読み戻しは RGBA8 なので 4 バイトの形式だけ
+    VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
+};
+
+/// 描画先の画像と読み戻し用のバッファを持つ（RAII）。Device より先に破棄すること
+class OffscreenRenderer
+{
+public:
+    /// 作れなかったら std::runtime_error を投げる
+    OffscreenRenderer(const rhi::vk::Device& device, const OffscreenDesc& desc);
+    ~OffscreenRenderer();
+
+    OffscreenRenderer(const OffscreenRenderer&) = delete;
+    OffscreenRenderer& operator=(const OffscreenRenderer&) = delete;
+    OffscreenRenderer(OffscreenRenderer&&) = delete;
+    OffscreenRenderer& operator=(OffscreenRenderer&&) = delete;
+
+    /// clear_color（リニア）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
+    /// recorder.prepare に描画先の形式を渡してから記録する。失敗したら std::runtime_error を投げる
+    [[nodiscard]] Image render(rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color);
+
+private:
+    void destroy() noexcept;
+    void record(const rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color) const;
+
+    const rhi::vk::Device* m_device = nullptr;
+    OffscreenDesc m_desc;
+    // 描画先
+    VkImage m_image = VK_NULL_HANDLE;
+    VmaAllocation m_imageAllocation = nullptr;
+    VkImageView m_imageView = VK_NULL_HANDLE;
+    // 読み戻し先（CPU から読める）
+    VkBuffer m_buffer = VK_NULL_HANDLE;
+    VmaAllocation m_bufferAllocation = nullptr;
+    // 記録と送信
+    VkCommandPool m_commandPool = VK_NULL_HANDLE;
+    VkCommandBuffer m_commandBuffer = VK_NULL_HANDLE;
+    VkFence m_fence = VK_NULL_HANDLE;
+};
+
+} // namespace ppa3d::test

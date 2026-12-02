@@ -28,6 +28,7 @@
 | [018](018-product-name-and-prefix.md) | 製品名を「3D Paint Portable App（3DPPA）」とし、コードの接頭辞は ppa3d にする | 承認 |
 | [019](019-frame-recorder.md) | 描く中身は FrameRecorder として Surface から分け、M2 までは rhi/vulkan に置く | 承認 |
 | [020](020-pr-screenshots-branch.md) | PR のスクリーンショットは orphan ブランチ screenshots に置き、SHA 付きの URL で参照する | 承認 |
+| [021](021-offscreen-render-test.md) | 描画テストはオフスクリーンに描いて基準画像と比べ、仕組みはテスト側に置く | 承認 |
 
 ## テンプレート
 
