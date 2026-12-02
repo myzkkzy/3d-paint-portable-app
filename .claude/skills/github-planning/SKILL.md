@@ -28,7 +28,8 @@ gh api repos/{owner}/{repo}/milestones --jq '.[] | "\(.number) \(.title) open:\(
 - rc の接尾辞は CMake の `PPA3D_VERSION_SUFFIX` で持つ（`CMakeLists.txt` と `vcpkg.json` には `X.Y.Z` だけを書く）。
 - milestone 途中の修正リリースは PATCH（`v0.5.1`）。
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR を上げる。
-- Issue はその milestone に入るときに作る（先の milestone は roadmap.md の項目のまま置いておく）。
+- Issue は全 milestone の分を先に作っておき、roadmap.md の各項目に番号を書く。先の milestone の Issue は、着手するときに受け入れ条件・触る範囲を見直す（本文の末尾にその旨を書く）。
+- roadmap.md に項目を足したときは、同時に Issue も作る。
 - バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`。両方をタグと一致させる。
 
 ## B. Issue 作成
