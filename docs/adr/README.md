@@ -26,6 +26,7 @@
 | [016](016-logging.md) | ログは spdlog を使い、core の窓口に Qt のログもまとめる | 承認 |
 | [017](017-swapchain-on-demand-rendering.md) | swapchain とフレームの同期は Surface が持ち、描画は必要なときだけ行う | 承認 |
 | [018](018-product-name-and-prefix.md) | 製品名を「3D Paint Portable App（3DPPA）」とし、コードの接頭辞は ppa3d にする | 承認 |
+| [019](019-frame-recorder.md) | 描く中身は FrameRecorder として Surface から分け、M2 までは rhi/vulkan に置く | 承認 |
 
 ## テンプレート
 

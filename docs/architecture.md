@@ -52,6 +52,9 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
   - swapchain は最初のフレームで、その時点のウィンドウの大きさで作る。形式は sRGB（`B8G8R8A8_SRGB` → `R8G8B8A8_SRGB`）を優先し、色はリニアで渡す（ADR-012）。表示は FIFO（垂直同期）、枚数は最小枚数 + 1
   - frames-in-flight は 2。フレームごとに command pool / command buffer・画像取得の semaphore・fence を持つ。描画完了の semaphore は表示の完了を fence で追えないため、swapchain の画像ごとに持つ
   - 送信は `vkQueueSubmit2`、レイアウトの移行は `vkCmdPipelineBarrier2`（UNDEFINED → COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR）、描画は dynamic rendering
+- 描く中身は `rhi::vk::FrameRecorder` に任せる（#27、ADR-019）。Surface はクリアと dynamic rendering の開始・終了の間で `record` を呼ぶ
+  - swapchain を作る・作り直すたびに `prepare(形式)` を呼び、recorder は形式に合わせてパイプラインを用意する（形式が変わったときだけ作り直す）
+  - M1 の中身は `rhi::vk::TriangleRenderer`（三角形 1 つ）。app が device と一緒に作って Surface に渡し、Surface より後に破棄する。M2 で `render::Renderer` に置き換える
 - 描くのは必要なときだけ：Qt の `paintEvent`（表示・露出・リサイズ・`update()`）で 1 フレーム描く。常時の再描画ループ（`QTimer`）は使わない
   - 大きさが 0（最小化中など）のフレームは描かない
 - swapchain の作り直し（#25）
@@ -91,6 +94,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
 | メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先 |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
+| パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`InitErrorCode::ShaderLoadFailed`） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
 | 補助ライブラリ | vk-bootstrap などは使わず、初期化はすべて自作 |
 | GPU の選択 | 必須：Vulkan 1.3、dynamic rendering、synchronization2、`VK_KHR_swapchain`、描画と表示を同じ queue family でできること。優先：外部 GPU → オンボード GPU → 仮想 GPU → その他（CPU など）。Dozen（D3D12 上の Vulkan）は最後。起動オプション `--gpu <番号>` で指定できる（使えなければ Warning を出して自動選択） |

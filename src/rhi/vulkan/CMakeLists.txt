@@ -8,15 +8,22 @@
 add_library(ppa3d_rhi_vulkan STATIC
     Device.h
     Device.cpp
+    FrameRecorder.h
     GpuSelection.h
     GpuSelection.cpp
+    GraphicsPipeline.h
+    GraphicsPipeline.cpp
     InitError.h
     Instance.h
     Instance.cpp
+    ShaderModule.h
+    ShaderModule.cpp
     Surface.h
     Surface.cpp
     SwapchainConfig.h
     SwapchainConfig.cpp
+    TriangleRenderer.h
+    TriangleRenderer.cpp
     Volk.cpp
 )
 add_library(ppa3d::rhi_vulkan ALIAS ppa3d_rhi_vulkan)

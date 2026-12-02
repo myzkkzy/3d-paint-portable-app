@@ -14,6 +14,7 @@ enum class InitErrorCode : std::uint8_t {
     NoSuitableGpu,       ///< 必須の機能に対応した GPU が無い
     DeviceCreateFailed,  ///< vkCreateDevice が失敗した
     SurfaceCreateFailed, ///< ウィンドウの surface を作れない・表示に使えない
+    ShaderLoadFailed,    ///< シェーダー（shaders/*.spv）が無い・壊れている・作れない
 };
 
 /// Vulkan の初期化の失敗（回復不能なので例外で返す）。what() はログ用の英語

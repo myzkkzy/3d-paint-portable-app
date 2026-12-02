@@ -30,9 +30,14 @@ add_executable(ppa3d_rhi_vulkan_gpu_tests
     rhi/VulkanTestSupport.h
     rhi/VulkanInstanceTest.cpp
     rhi/VulkanDeviceTest.cpp
+    rhi/VulkanPipelineTest.cpp
     rhi/VulkanSurfaceTest.cpp
 )
 target_include_directories(ppa3d_rhi_vulkan_gpu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# 三角形のシェーダー（#27）はビルドした .spv を読む
+target_compile_definitions(ppa3d_rhi_vulkan_gpu_tests PRIVATE
+    PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}")
+add_dependencies(ppa3d_rhi_vulkan_gpu_tests ppa3d_shaders)
 target_link_libraries(ppa3d_rhi_vulkan_gpu_tests PRIVATE
     ppa3d::rhi_vulkan
     GTest::gtest_main

@@ -6,6 +6,7 @@
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/Surface.h"
+#include "rhi/vulkan/TriangleRenderer.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -56,6 +57,8 @@ QString vulkanInitErrorText(ppa3d::rhi::vk::InitErrorCode code)
 {
     using ppa3d::rhi::vk::InitErrorCode;
     QString reason;
+    QString remedy = QCoreApplication::translate(
+        "Startup", "Install or update the graphics driver. See the log file for details.");
     switch (code) {
     case InitErrorCode::LoaderNotFound:
         reason = QCoreApplication::translate("Startup", "Vulkan is not available on this computer.");
@@ -79,18 +82,33 @@ QString vulkanInitErrorText(ppa3d::rhi::vk::InitErrorCode code)
     case InitErrorCode::SurfaceCreateFailed:
         reason = QCoreApplication::translate("Startup", "Failed to prepare the window for drawing.");
         break;
+    case InitErrorCode::ShaderLoadFailed:
+        // 配布物の shaders/ が欠けている（展開の失敗など）ことが多い。ドライバの問題ではない
+        reason = QCoreApplication::translate("Startup", "Failed to load the shaders.");
+        remedy
+            = QCoreApplication::translate("Startup",
+                                          "The application files may be incomplete. Extract "
+                                          "the application again. See the log file for details.");
+        break;
     }
-    return reason + QStringLiteral("\n\n")
-           + QCoreApplication::translate(
-               "Startup", "Install or update the graphics driver. See the log file for details.");
+    return reason + QStringLiteral("\n\n") + remedy;
 }
 
-/// Vulkan の instance と device。宣言と逆の順（device → instance）に破棄される
+/// Vulkan の instance と device、描く中身。宣言と逆の順（triangle → device → instance）に破棄される
 struct VulkanContext
 {
     std::unique_ptr<ppa3d::rhi::vk::Instance> instance;
     std::unique_ptr<ppa3d::rhi::vk::Device> device;
+    /// M1 の描画の確認用（#27）。M2 で render::Renderer に置き換える（ADR-019）
+    std::unique_ptr<ppa3d::rhi::vk::TriangleRenderer> triangle;
 };
+
+/// シェーダー（.spv）の置き場所：実行ファイルの隣の shaders/（architecture.md 4.3）
+std::filesystem::path shaderDirectory()
+{
+    const QDir app_dir(QCoreApplication::applicationDirPath());
+    return {QDir::toNativeSeparators(app_dir.filePath(QStringLiteral("shaders"))).toStdWString()};
+}
 
 /// 起動オプション --gpu <番号>（使う GPU。番号はログに出す GPU の一覧の番号）
 std::optional<std::uint32_t> requestedGpuIndex()
@@ -121,7 +139,7 @@ std::optional<std::uint32_t> requestedGpuIndex()
     return static_cast<std::uint32_t>(index);
 }
 
-/// Vulkan の instance と device を作る。失敗したら理由を表示して false を返す
+/// Vulkan の instance と device を作り、シェーダーを読む。失敗したら理由を表示して false を返す
 bool createVulkan(VulkanContext& context)
 {
     try {
@@ -129,6 +147,8 @@ bool createVulkan(VulkanContext& context)
         ppa3d::rhi::vk::DeviceDesc device_desc;
         device_desc.gpuIndex = requestedGpuIndex();
         context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
+        context.triangle = ppa3d::rhi::vk::TriangleRenderer::create(*context.device,
+                                                                    shaderDirectory());
         return true;
     } catch (const ppa3d::rhi::vk::InitError& e) {
         ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
@@ -217,7 +237,10 @@ int run(int argc, char** argv)
             auto surface_factory =
                 [&vulkan](
                     const ppa3d::rhi::SurfaceDesc& desc) -> std::unique_ptr<ppa3d::rhi::Surface> {
-                return ppa3d::rhi::vk::Surface::create(*vulkan.instance, *vulkan.device, desc);
+                return ppa3d::rhi::vk::Surface::create(*vulkan.instance,
+                                                       *vulkan.device,
+                                                       desc,
+                                                       vulkan.triangle.get());
             };
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
             window.show();
