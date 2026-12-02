@@ -1,0 +1,4 @@
+# PR のスクリーンショット専用のブランチ（main の ADR-020）。画像は main と同じく Git LFS で管理する
+*.png   filter=lfs diff=lfs merge=lfs -text
+*.jpg   filter=lfs diff=lfs merge=lfs -text
+*.jpeg  filter=lfs diff=lfs merge=lfs -text
