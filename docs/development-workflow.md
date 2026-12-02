@@ -158,9 +158,35 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 |---|---|---|
 | core（BVH、ブラシ、Undo など） | GoogleTest | ローカル・CI |
 | io（インポーター） | GoogleTest＋`assets/test/` の小モデル | ローカル・CI |
-| 描画 | オフスクリーンに描画し、基準画像と比較 | ローカル（GPU あり）。将来 SwiftShader で CI |
+| 描画 | オフスクリーンに描画し、基準画像と比較（`tests/render/`。ADR-021） | ローカル（GPU あり）。将来 SwiftShader で CI |
+| 描画テストの道具（画像の比較・PNG の読み書き） | GoogleTest（ラベル `render`） | ローカル・CI |
 
 GitHub の Windows ランナーには GPU がないため、CI では描画テストを除外する（`ctest -L gpu` で分類）。
+
+### 描画テスト（基準画像との比較。ADR-021）
+
+- 基準画像は `assets/test/render/<名前>.png`（LFS）。**基準のオンボード GPU（Intel UHD Graphics 730）で作る**
+- 一致しないときは、実際の画像と差分画像（違う画素が赤）がビルドフォルダの `test-output/render/` に出る。
+  失敗のメッセージにパスが出るので、差分画像で崩れた場所を確かめる
+- 描画を意図して変えたときは、環境変数 `PPA3D_UPDATE_REFERENCE_IMAGES=1` を付けてテストを実行し、基準画像を作り直す
+  （比べずに書き出し、テストはスキップになる）。書き出した画像は目で確かめてからコミットする
+
+```powershell
+$env:PPA3D_UPDATE_REFERENCE_IMAGES = '1'
+ctest --preset windows-msvc-debug -L gpu -R OffscreenTriangleTest
+Remove-Item Env:PPA3D_UPDATE_REFERENCE_IMAGES
+```
+
+### 特定の GPU でテストする
+
+テストは GPU を自動で選ぶ（外部 GPU が優先）。オンボード GPU など特定の GPU で実行するときは、
+環境変数 `VK_DRIVER_FILES` にその GPU のドライバのマニフェスト（`.json`）のパスを指定し、Vulkan のドライバをそれだけにする。
+
+- マニフェストのパスは、`VK_LOADER_DEBUG=driver` を付けて `vulkaninfo --summary` を実行すると
+  「Found ICD manifest file」の行に出る（パスは端末ごとに違うので、ここには書かない）
+- `VK_DRIVER_FILES` を付けて `vulkaninfo --summary` を実行し、目的の GPU だけが出ることを確かめてから ctest を実行する
+- `VK_LOADER_DRIVERS_SELECT` は使わない。除外したドライバについて Vulkan loader が警告を出し、
+  Validation のメッセージがゼロであることを確かめるテストが失敗する
 
 ## 8. リリース
 
