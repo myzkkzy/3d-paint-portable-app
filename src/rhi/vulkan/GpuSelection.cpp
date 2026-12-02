@@ -1,6 +1,6 @@
 #include "rhi/vulkan/GpuSelection.h"
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 namespace {
 
@@ -60,4 +60,4 @@ std::optional<std::size_t> chooseGpu(std::span<const GpuCandidate> candidates,
     return best;
 }
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

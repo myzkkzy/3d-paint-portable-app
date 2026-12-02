@@ -9,7 +9,7 @@
 #include <optional>
 #include <span>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 /// 表示に使う形式を選ぶ。sRGB の形式（B8G8R8A8_SRGB、R8G8B8A8_SRGB）を優先し（ADR-012）、
 /// 無ければ最初の形式。formats が空なら nullopt
@@ -31,4 +31,4 @@ namespace p3d::rhi::vk {
 [[nodiscard]] VkCompositeAlphaFlagBitsKHR chooseCompositeAlpha(
     VkCompositeAlphaFlagsKHR supported) noexcept;
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

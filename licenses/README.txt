@@ -1,8 +1,9 @@
-Paint3D - Third-party licenses
-==============================
+3D Paint Portable App (3DPPA) - Third-party licenses
+====================================================
 
-Paint3D uses the third-party software listed below. This folder is copied into
-the portable distribution (next to Paint3D.exe) by "cmake --install".
+3D Paint Portable App uses the third-party software listed below. This folder
+is copied into the portable distribution (next to 3DPPA.exe) by
+"cmake --install".
 
   licenses/
     README.txt                  this file
@@ -15,12 +16,12 @@ the portable distribution (next to Paint3D.exe) by "cmake --install".
 
 Qt 6.12.1
 ---------
-Paint3D uses the Qt framework (Qt Core, Qt Gui, Qt Widgets, and the modules and
-plugins they load) under the GNU Lesser General Public License version 3
-(LGPL v3). See qt/LGPL-3.0.txt and qt/GPL-3.0.txt.
+3D Paint Portable App uses the Qt framework (Qt Core, Qt Gui, Qt Widgets, and
+the modules and plugins they load) under the GNU Lesser General Public License
+version 3 (LGPL v3). See qt/LGPL-3.0.txt and qt/GPL-3.0.txt.
 
   - Qt is dynamically linked. The Qt DLLs and plugins shipped next to
-    Paint3D.exe are unmodified binaries of the official Qt 6.12.1 release
+    3DPPA.exe are unmodified binaries of the official Qt 6.12.1 release
     (MSVC 2022 64-bit) and may be replaced by the user with compatible builds.
   - Qt source code:
       https://download.qt.io/official_releases/qt/6.12/6.12.1/
@@ -33,7 +34,7 @@ Qt is Copyright (C) The Qt Company Ltd. and other contributors.
 
 Libraries linked through vcpkg
 ------------------------------
-The following libraries are statically linked into Paint3D.exe (or are
+The following libraries are statically linked into 3DPPA.exe (or are
 header-only). Their license texts are in third-party/<name>.txt.
 
   assimp                   BSD-3-Clause
@@ -69,5 +70,5 @@ not included in this distribution.
 
 Vulkan
 ------
-Paint3D uses the Vulkan loader (vulkan-1.dll) installed by the GPU driver.
-It is not included in this distribution.
+3D Paint Portable App uses the Vulkan loader (vulkan-1.dll) installed by the
+GPU driver. It is not included in this distribution.

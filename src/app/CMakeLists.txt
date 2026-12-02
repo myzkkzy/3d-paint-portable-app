@@ -1,4 +1,4 @@
-qt_add_executable(paint3d
+qt_add_executable(ppa3d_app
     main.cpp
     MainWindow.h
     MainWindow.cpp
@@ -8,31 +8,31 @@ qt_add_executable(paint3d
     QtLogBridge.cpp
 )
 
-set_target_properties(paint3d PROPERTIES
+set_target_properties(ppa3d_app PROPERTIES
     WIN32_EXECUTABLE ON
-    OUTPUT_NAME "Paint3D")
+    OUTPUT_NAME "3DPPA")
 
-target_link_libraries(paint3d PRIVATE
-    p3d::core
-    p3d::rhi_vulkan
-    p3d::viewport
+target_link_libraries(ppa3d_app PRIVATE
+    ppa3d::core
+    ppa3d::rhi_vulkan
+    ppa3d::viewport
     Qt6::Widgets
-    p3d_compile_options)
+    ppa3d_compile_options)
 
 # 実行ファイルの隣の shaders/ に .spv を作る（#26）
-add_dependencies(paint3d p3d_shaders)
+add_dependencies(ppa3d_app ppa3d_shaders)
 
 # ---------------------------------------------------------------------------
-# ポータブル配布: cmake --install <build> --prefix dist/paint3d
+# ポータブル配布: cmake --install <build> --prefix dist/3DPPA
 #   exe と同じフォルダに Qt の DLL / プラグインを配置する（windeployqt 相当）
 # ---------------------------------------------------------------------------
-install(TARGETS paint3d
+install(TARGETS ppa3d_app
     RUNTIME DESTINATION .
     BUNDLE DESTINATION .)
 
 # Qt の既定（bin/ 配下）ではなく、exe と同じフォルダに DLL / プラグインを置く
 #
-# Paint3D が使わないものは配らない（配布サイズとライセンス表記の対象を減らす。#43）
+# 3DPPA が使わないものは配らない（配布サイズとライセンス表記の対象を減らす。#43）
 #   NO_COMPILER_RUNTIME     ：vc_redist.x64.exe を入れない（ランタイムの DLL は下の
 #                             InstallRequiredSystemLibraries で exe の隣に置く）
 #   --no-opengl-sw          ：opengl32sw.dll（Mesa のソフトウェア OpenGL）。描画は自前の Vulkan
@@ -42,22 +42,22 @@ install(TARGETS paint3d
 #                             iconengines（SVG アイコン）
 #   --exclude-plugins qsvg  ：SVG 画像の読み込み。これらを外すと Qt6Network・Qt6Svg も入らない
 # 外したものが再び入ったら .github/scripts/verify-package.ps1 が失敗する
-set(P3D_WINDEPLOYQT_OPTIONS
+set(PPA3D_WINDEPLOYQT_OPTIONS
     "--no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types tls,networkinformation,generic,iconengines --exclude-plugins qsvg")
 qt_generate_deploy_script(
-    TARGET paint3d
-    OUTPUT_SCRIPT p3d_deploy_script
+    TARGET ppa3d_app
+    OUTPUT_SCRIPT ppa3d_deploy_script
     CONTENT "
 qt_deploy_runtime_dependencies(
-    EXECUTABLE \"$<TARGET_FILE_NAME:paint3d>\"
+    EXECUTABLE \"$<TARGET_FILE_NAME:ppa3d_app>\"
     BIN_DIR .
     LIB_DIR .
     PLUGINS_DIR .
     NO_TRANSLATIONS
     NO_COMPILER_RUNTIME
-    DEPLOY_TOOL_OPTIONS ${P3D_WINDEPLOYQT_OPTIONS}
+    DEPLOY_TOOL_OPTIONS ${PPA3D_WINDEPLOYQT_OPTIONS}
 )")
-install(SCRIPT ${p3d_deploy_script})
+install(SCRIPT ${ppa3d_deploy_script})
 
 # VC++ ランタイムをアプリと同じフォルダに置く（インストール不要にするため）
 #   UCRT（ucrtbase.dll・api-ms-win-*.dll）は Windows 10 以降の OS に含まれ、OS の版が優先して使われるので配らない
@@ -70,13 +70,13 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/licenses/ DESTINATION licenses)
 # vcpkg の依存ライブラリのライセンス：各ポートの share/<port>/copyright を licenses/third-party/<port>.txt に置く
 #   vcpkg は configure の最初（toolchain）でインストールするので、ここで一覧を取れる
 #   テストだけで使うポートは配布物に入らないので除く
-set(P3D_LICENSE_EXCLUDED_PORTS gtest)
+set(PPA3D_LICENSE_EXCLUDED_PORTS gtest)
 if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
-    file(GLOB _p3d_copyrights "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/*/copyright")
-    foreach(_copyright IN LISTS _p3d_copyrights)
+    file(GLOB _ppa3d_copyrights "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/*/copyright")
+    foreach(_copyright IN LISTS _ppa3d_copyrights)
         get_filename_component(_port_dir "${_copyright}" DIRECTORY)
         get_filename_component(_port "${_port_dir}" NAME)
-        if(NOT _port IN_LIST P3D_LICENSE_EXCLUDED_PORTS)
+        if(NOT _port IN_LIST PPA3D_LICENSE_EXCLUDED_PORTS)
             install(FILES "${_copyright}" DESTINATION licenses/third-party RENAME "${_port}.txt")
         endif()
     endforeach()

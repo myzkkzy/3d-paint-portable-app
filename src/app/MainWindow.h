@@ -10,7 +10,7 @@
 class QSettings;
 class QLabel;
 
-namespace p3d::app {
+namespace ppa3d::app {
 
 /// 使用中の GPU の表示用の情報（N-06）。文字列は表示する形に整えたもの
 struct GpuDisplayInfo
@@ -52,4 +52,4 @@ private:
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
 };
 
-} // namespace p3d::app
+} // namespace ppa3d::app

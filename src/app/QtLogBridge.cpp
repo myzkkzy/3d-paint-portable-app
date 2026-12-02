@@ -8,7 +8,7 @@
 #include <cstring>
 #include <string_view>
 
-namespace p3d::app {
+namespace ppa3d::app {
 
 namespace {
 
@@ -58,4 +58,4 @@ QtLogBridge::~QtLogBridge()
     qInstallMessageHandler(m_previous);
 }
 
-} // namespace p3d::app
+} // namespace ppa3d::app

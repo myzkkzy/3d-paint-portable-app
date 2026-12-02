@@ -12,7 +12,7 @@
 #include <memory>
 #include <vector>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 class Device;
 class Instance;
@@ -112,4 +112,4 @@ private:
     std::uint32_t m_frameIndex = 0;
 };
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

@@ -61,7 +61,7 @@ docs/architecture.md の該当節、関連 ADR
 
 ### CI でのビルド
 
-CI は `windows-msvc-ci` プリセット（Debug＋`P3D_WARNINGS_AS_ERRORS=ON`）でビルドし、MSVC の警告を `/WX` でエラーにする。
+CI は `windows-msvc-ci` プリセット（Debug＋`PPA3D_WARNINGS_AS_ERRORS=ON`）でビルドし、MSVC の警告を `/WX` でエラーにする。
 ローカルの `windows-msvc-debug` では警告のままなので、PR の前に警告ゼロを確認する。CI と同じ条件で確かめたいときは次を使う。
 
 ```powershell
@@ -150,13 +150,13 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 1. Milestone の残り Issue を片付ける（または次の Milestone へ移す）
 2. `CMakeLists.txt` と `vcpkg.json` のバージョンを更新する PR をマージする
 3. `main` にタグ `vX.Y.Z` を付けて push する
-4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/Paint3D` に配置（Qt の DLL・VC++ ランタイム・`shaders/*.spv`・`licenses/` を同梱）、zip を GitHub Releases に添付する
+4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/3DPPA` に配置（Qt の DLL・VC++ ランタイム・`shaders/*.spv`・`licenses/` を同梱）、zip を GitHub Releases に添付する
    - タグとバージョンの不一致、DLL・シェーダー・`licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
-   - Paint3D が使わない Qt の付属物（ソフトウェア OpenGL、D3D のシェーダーコンパイラ、ネットワーク・SVG のプラグインなど）と UCRT は配らない（`src/app/CMakeLists.txt` の `P3D_WINDEPLOYQT_OPTIONS`）。再び入ると `.github/scripts/verify-package.ps1` が失敗する
+   - 3DPPA が使わない Qt の付属物（ソフトウェア OpenGL、D3D のシェーダーコンパイラ、ネットワーク・SVG のプラグインなど）と UCRT は配らない（`src/app/CMakeLists.txt` の `PPA3D_WINDEPLOYQT_OPTIONS`）。再び入ると `.github/scripts/verify-package.ps1` が失敗する
    - `licenses/`：Qt の LGPL / GPL 全文と Qt 同梱の第三者表記（`licenses/qt/`）はリポジトリに置き、vcpkg の依存の表記（`licenses/third-party/`）は `cmake --install` が各ポートの `copyright` から自動で集める
    - vcpkg.json に依存を追加したら `licenses/README.txt` の一覧も更新する。Qt のバージョンを上げたら `tools/licenses/generate-qt-notices.ps1` で `licenses/qt/THIRD-PARTY-NOTICES.txt` を作り直す
    - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）
-   - `vX.Y.Z-rc.N` のタグは prerelease として公開する（`CMakeLists.txt` の `P3D_VERSION_SUFFIX` を `rc.N` にしておく）
+   - `vX.Y.Z-rc.N` のタグは prerelease として公開する（`CMakeLists.txt` の `PPA3D_VERSION_SUFFIX` を `rc.N` にしておく）
    - `release.yml` を変更する PR と手動実行では、Release を作らずに zip の作成と検証だけを行う（予行演習）
 5. 別 PC（できればオンボード GPU 機）で zip を展開・起動を確認する
 6. Milestone をクローズし、ロードマップのチェックを更新する
@@ -182,7 +182,7 @@ Milestone の完了ごとにリリースする（バージョンの対応は 9 �
 - MVP（M4）は 1.0.0 にしない。1.0.0 は requirements.md の「1.0」フェーズをすべて満たし、プロジェクトファイル形式を固定したとき
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR、機能追加で MINOR、修正で PATCH を上げる
 - バージョンの正は `CMakeLists.txt` の `project(... VERSION)` と `vcpkg.json` の `version`（`X.Y.Z` のみ）。両方をタグと一致させる
-- rc の接尾辞（`-rc.N`）は CMake の変数 `P3D_VERSION_SUFFIX` で持つ
+- rc の接尾辞（`-rc.N`）は CMake の変数 `PPA3D_VERSION_SUFFIX` で持つ
 
 ## 10. Git LFS
 

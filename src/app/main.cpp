@@ -26,21 +26,21 @@
 
 namespace {
 
-p3d::core::LogConfig makeLogConfig()
+ppa3d::core::LogConfig makeLogConfig()
 {
-    p3d::core::LogConfig config;
+    ppa3d::core::LogConfig config;
 #ifdef NDEBUG
-    config.level = p3d::core::LogLevel::Info;
+    config.level = ppa3d::core::LogLevel::Info;
 #else
-    config.level = p3d::core::LogLevel::Debug;
+    config.level = ppa3d::core::LogLevel::Debug;
 #endif
-    config.file = std::filesystem::path(p3d::app::portableLogFilePath().toStdWString());
+    config.file = std::filesystem::path(ppa3d::app::portableLogFilePath().toStdWString());
     return config;
 }
 
-p3d::rhi::vk::InstanceDesc makeInstanceDesc()
+ppa3d::rhi::vk::InstanceDesc makeInstanceDesc()
 {
-    p3d::rhi::vk::InstanceDesc desc;
+    ppa3d::rhi::vk::InstanceDesc desc;
     desc.applicationName = QApplication::applicationName().toStdString();
     const QVersionNumber version = QVersionNumber::fromString(QApplication::applicationVersion());
     desc.applicationVersion
@@ -52,9 +52,9 @@ p3d::rhi::vk::InstanceDesc makeInstanceDesc()
 }
 
 /// Vulkan を初期化できなかったときに利用者へ見せる文言（N-06）
-QString vulkanInitErrorText(p3d::rhi::vk::InitErrorCode code)
+QString vulkanInitErrorText(ppa3d::rhi::vk::InitErrorCode code)
 {
-    using p3d::rhi::vk::InitErrorCode;
+    using ppa3d::rhi::vk::InitErrorCode;
     QString reason;
     switch (code) {
     case InitErrorCode::LoaderNotFound:
@@ -88,8 +88,8 @@ QString vulkanInitErrorText(p3d::rhi::vk::InitErrorCode code)
 /// Vulkan の instance と device。宣言と逆の順（device → instance）に破棄される
 struct VulkanContext
 {
-    std::unique_ptr<p3d::rhi::vk::Instance> instance;
-    std::unique_ptr<p3d::rhi::vk::Device> device;
+    std::unique_ptr<ppa3d::rhi::vk::Instance> instance;
+    std::unique_ptr<ppa3d::rhi::vk::Device> device;
 };
 
 /// 起動オプション --gpu <番号>（使う GPU。番号はログに出す GPU の一覧の番号）
@@ -103,9 +103,9 @@ std::optional<std::uint32_t> requestedGpuIndex()
                    QStringLiteral("index"));
     parser.addOption(gpu_option);
     if (!parser.parse(QCoreApplication::arguments())) {
-        p3d::core::log::warning("app",
-                                "Ignoring command line: {}",
-                                parser.errorText().toStdString());
+        ppa3d::core::log::warning("app",
+                                  "Ignoring command line: {}",
+                                  parser.errorText().toStdString());
     }
     if (!parser.isSet(gpu_option)) {
         return std::nullopt;
@@ -113,9 +113,9 @@ std::optional<std::uint32_t> requestedGpuIndex()
     bool is_number = false;
     const uint index = parser.value(gpu_option).toUInt(&is_number);
     if (!is_number) {
-        p3d::core::log::warning("app",
-                                "Ignoring --gpu {}: not a GPU index",
-                                parser.value(gpu_option).toStdString());
+        ppa3d::core::log::warning("app",
+                                  "Ignoring --gpu {}: not a GPU index",
+                                  parser.value(gpu_option).toStdString());
         return std::nullopt;
     }
     return static_cast<std::uint32_t>(index);
@@ -125,17 +125,17 @@ std::optional<std::uint32_t> requestedGpuIndex()
 bool createVulkan(VulkanContext& context)
 {
     try {
-        context.instance = p3d::rhi::vk::Instance::create(makeInstanceDesc());
-        p3d::rhi::vk::DeviceDesc device_desc;
+        context.instance = ppa3d::rhi::vk::Instance::create(makeInstanceDesc());
+        ppa3d::rhi::vk::DeviceDesc device_desc;
         device_desc.gpuIndex = requestedGpuIndex();
-        context.device = p3d::rhi::vk::Device::create(*context.instance, device_desc);
+        context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
         return true;
-    } catch (const p3d::rhi::vk::InitError& e) {
-        p3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
+    } catch (const ppa3d::rhi::vk::InitError& e) {
+        ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
         QMessageBox box(QMessageBox::Critical,
                         QApplication::applicationName(),
                         vulkanInitErrorText(e.code()));
-        if (e.code() == p3d::rhi::vk::InitErrorCode::NoSuitableGpu) {
+        if (e.code() == ppa3d::rhi::vk::InitErrorCode::NoSuitableGpu) {
             // GPU ごとの対応していない理由（英語）を「詳細」に出す
             box.setDetailedText(QString::fromUtf8(e.what()));
         }
@@ -145,9 +145,9 @@ bool createVulkan(VulkanContext& context)
 }
 
 /// 選んだ GPU の情報を、画面に出す形に整える（N-06）
-p3d::app::GpuDisplayInfo makeGpuDisplayInfo(const p3d::rhi::vk::GpuInfo& gpu)
+ppa3d::app::GpuDisplayInfo makeGpuDisplayInfo(const ppa3d::rhi::vk::GpuInfo& gpu)
 {
-    p3d::app::GpuDisplayInfo info;
+    ppa3d::app::GpuDisplayInfo info;
     info.name = QString::fromStdString(gpu.name);
     switch (gpu.type) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
@@ -166,9 +166,9 @@ p3d::app::GpuDisplayInfo makeGpuDisplayInfo(const p3d::rhi::vk::GpuInfo& gpu)
         info.type = QCoreApplication::translate("Startup", "Other");
         break;
     }
-    info.vulkanVersion = QString::fromStdString(p3d::rhi::vk::apiVersionText(gpu.apiVersion));
+    info.vulkanVersion = QString::fromStdString(ppa3d::rhi::vk::apiVersionText(gpu.apiVersion));
     info.apiVersion = QString::fromStdString(
-        p3d::rhi::vk::apiVersionText(p3d::rhi::vk::kRequiredApiVersion));
+        ppa3d::rhi::vk::apiVersionText(ppa3d::rhi::vk::kRequiredApiVersion));
     info.driver = QString::fromStdString(gpu.driverName + ' ' + gpu.driverInfo).trimmed();
     if (info.driver.isEmpty()) {
         info.driver = QCoreApplication::translate("Startup", "Unknown driver");
@@ -181,19 +181,19 @@ int run(int argc, char** argv)
 {
     QApplication app(argc, argv);
     QApplication::setApplicationName(
-        QString::fromUtf8(p3d::core::kAppName.data(),
-                          static_cast<qsizetype>(p3d::core::kAppName.size())));
+        QString::fromUtf8(ppa3d::core::kAppName.data(),
+                          static_cast<qsizetype>(ppa3d::core::kAppName.size())));
     QApplication::setApplicationVersion(
-        QString::fromUtf8(p3d::core::versionString().data(),
-                          static_cast<qsizetype>(p3d::core::versionString().size())));
+        QString::fromUtf8(ppa3d::core::versionString().data(),
+                          static_cast<qsizetype>(ppa3d::core::versionString().size())));
 
     // ログ（ADR-016）：Qt のログもここに流す。破棄は逆順（ブリッジ → セッション）
-    const p3d::core::LogSession log_session(makeLogConfig());
-    const p3d::app::QtLogBridge qt_log_bridge;
+    const ppa3d::core::LogSession log_session(makeLogConfig());
+    const ppa3d::app::QtLogBridge qt_log_bridge;
 
-    namespace log = p3d::core::log;
+    namespace log = ppa3d::core::log;
     try {
-        log::info("app", "{} {} started", p3d::core::kAppName, p3d::core::versionString());
+        log::info("app", "{} {} started", ppa3d::core::kAppName, ppa3d::core::versionString());
         log::info("app", "Qt {} ({})", qVersion(), QSysInfo::buildAbi().toStdString());
         log::info("app",
                   "OS {} ({})",
@@ -202,7 +202,7 @@ int run(int argc, char** argv)
         if (log_session.fileEnabled()) {
             log::info("app",
                       "Log file: {}",
-                      QDir::toNativeSeparators(p3d::app::portableLogFilePath()).toStdString());
+                      QDir::toNativeSeparators(ppa3d::app::portableLogFilePath()).toStdString());
         }
 
         // Vulkan は MainWindow より先に作り、後に破棄する
@@ -215,10 +215,11 @@ int run(int argc, char** argv)
         {
             // viewport は Vulkan のヘッダを見ないので、surface の作り方をここで渡す
             auto surface_factory =
-                [&vulkan](const p3d::rhi::SurfaceDesc& desc) -> std::unique_ptr<p3d::rhi::Surface> {
-                return p3d::rhi::vk::Surface::create(*vulkan.instance, *vulkan.device, desc);
+                [&vulkan](
+                    const ppa3d::rhi::SurfaceDesc& desc) -> std::unique_ptr<ppa3d::rhi::Surface> {
+                return ppa3d::rhi::vk::Surface::create(*vulkan.instance, *vulkan.device, desc);
             };
-            p3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
+            ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
             window.show();
             exit_code = QApplication::exec();
         }

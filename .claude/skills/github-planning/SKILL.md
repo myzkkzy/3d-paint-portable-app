@@ -22,7 +22,7 @@ gh api repos/{owner}/{repo}/milestones --jq '.[] | "\(.number) \(.title) open:\(
 - 正は docs/adr/015-versioning.md と docs/development-workflow.md 9 章。
 - milestone の完了ごとに MINOR を上げてリリースする: M0 → `v0.1.0`、M1 → `v0.2.0`、… M4（MVP）→ `v0.5.0`、… M8 → `v0.9.0`。
 - M9（1.0 仕上げ）は `v1.0.0-rc.1`、`rc.2`… を出し、基準のオンボード GPU の PC で確認できたら `v1.0.0`。MVP を 1.0.0 にしない。
-- rc の接尾辞は CMake の `P3D_VERSION_SUFFIX` で持つ（`CMakeLists.txt` と `vcpkg.json` には `X.Y.Z` だけを書く）。
+- rc の接尾辞は CMake の `PPA3D_VERSION_SUFFIX` で持つ（`CMakeLists.txt` と `vcpkg.json` には `X.Y.Z` だけを書く）。
 - milestone 途中の修正リリースは PATCH（`v0.1.1`）。
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR を上げる。
 - Issue はその milestone に入るときに作る（先の milestone は roadmap.md の項目のまま置いておく）。
@@ -69,7 +69,7 @@ git tag -a v0.1.0 -m "v0.1.0 (M0 土台)"
 git push origin v0.1.0
 ```
 7. `.github/workflows/release.yml` がタグ push で zip をビルドし Release を作る。`gh run watch` で完了を待ち、
-   `gh release view v0.1.0` で `Paint3D-v0.1.0-windows-x64.zip` が添付されているか確認。
+   `gh release view v0.1.0` で `3DPPA-v0.1.0-windows-x64.zip` が添付されているか確認。
    タイトルを合わせる: `gh release edit v0.1.0 --title "v0.1.0 — M0 土台"`
    - 失敗時は `gh run view --log-failed`。タグの付け直し（削除して再 push）はユーザーの承認を得てから。
    - 必要ならリリースノート冒頭に、ハイライトと動作要件（Windows 10/11 x64、Vulkan 1.3 対応 GPU）を追記する提案をする。

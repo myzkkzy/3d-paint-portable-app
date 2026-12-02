@@ -10,16 +10,16 @@
 
 namespace {
 
-using p3d::core::LogLevel;
-using p3d::core::LogSession;
-using p3d::rhi::vk::Instance;
-using p3d::test::describe;
-using p3d::test::LogCapture;
-using p3d::test::LogEntry;
+using ppa3d::core::LogLevel;
+using ppa3d::core::LogSession;
+using ppa3d::rhi::vk::Instance;
+using ppa3d::test::describe;
+using ppa3d::test::LogCapture;
+using ppa3d::test::LogEntry;
 
 auto testDesc(bool validation)
 {
-    return p3d::test::testInstanceDesc(validation);
+    return ppa3d::test::testInstanceDesc(validation);
 }
 
 } // namespace
@@ -33,7 +33,7 @@ TEST(VulkanInstanceTest, CreatesVulkan13InstanceWithoutValidationMessages)
             const auto instance = Instance::create(testDesc(true));
             ASSERT_NE(instance, nullptr);
             EXPECT_NE(instance->handle(), VK_NULL_HANDLE);
-            EXPECT_GE(instance->loaderVersion(), p3d::rhi::vk::kRequiredApiVersion);
+            EXPECT_GE(instance->loaderVersion(), ppa3d::rhi::vk::kRequiredApiVersion);
             EXPECT_TRUE(instance->validationEnabled())
                 << "VK_LAYER_KHRONOS_validation is required to run this test";
         }
@@ -55,7 +55,7 @@ TEST(VulkanInstanceTest, RoutesDebugUtilsMessagesToLog)
     // messenger にメッセージを直接送り、ログに届くことを確かめる
     VkDebugUtilsMessengerCallbackDataEXT data{};
     data.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT;
-    data.pMessageIdName = "p3d-test-id";
+    data.pMessageIdName = "ppa3d-test-id";
     data.pMessage = "injected message";
     vkSubmitDebugUtilsMessageEXT(instance->handle(),
                                  VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
@@ -65,7 +65,7 @@ TEST(VulkanInstanceTest, RoutesDebugUtilsMessagesToLog)
     const std::vector<LogEntry> problems = capture.vulkanProblems();
     ASSERT_EQ(problems.size(), 1U) << describe(problems);
     EXPECT_EQ(problems[0].level, LogLevel::Warning);
-    EXPECT_EQ(problems[0].message, "[validation] p3d-test-id: injected message");
+    EXPECT_EQ(problems[0].message, "[validation] ppa3d-test-id: injected message");
 }
 
 TEST(VulkanInstanceTest, CreatesInstanceWithoutValidation)

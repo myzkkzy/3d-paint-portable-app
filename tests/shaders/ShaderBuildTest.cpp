@@ -47,7 +47,7 @@ testing::AssertionResult isSpirvFile(const std::filesystem::path& path)
 
 TEST(ShaderBuildTest, ProducesSpirvForEachShader)
 {
-    const std::filesystem::path dir{P3D_SHADER_DIR};
+    const std::filesystem::path dir{PPA3D_SHADER_DIR};
     for (const std::string_view name : kShaders) {
         EXPECT_TRUE(isSpirvFile(dir / name));
     }

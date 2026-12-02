@@ -45,7 +45,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 
 - `ViewportWidget : QWidget` に `WA_NativeWindow`、`WA_PaintOnScreen`、`WA_NoSystemBackground` を設定し、`paintEngine()` は `nullptr` を返す
 - `winId()` で得た HWND と `HINSTANCE` を `rhi::SurfaceDesc` として rhi に渡し、バックエンド側で `vkCreateWin32SurfaceKHR` を呼ぶ
-  - viewport は `p3d::rhi`（抽象。`rhi/Surface.h`）だけにリンクし、Vulkan のヘッダを読めない。surface の実体（`rhi::vk::Surface`）は app が渡す生成関数（`viewport::SurfaceFactory`）が作る
+  - viewport は `ppa3d::rhi`（抽象。`rhi/Surface.h`）だけにリンクし、Vulkan のヘッダを読めない。surface の実体（`rhi::vk::Surface`）は app が渡す生成関数（`viewport::SurfaceFactory`）が作る
   - surface は最初の表示（`showEvent`）で作る。ネイティブウィンドウが作り直されたら（`QEvent::WinIdChange`）作り直し、ウィンドウが破棄される直前（`QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed`）に破棄する
   - 作成時に `vkGetPhysicalDeviceSurfaceSupportKHR` で、選んだ queue family がそのウィンドウに表示できることを確かめる
 - swapchain とフレームの同期は `rhi::vk::Surface` が持ち、viewport は `rhi::Surface::renderFrame` を呼ぶだけ（#24、ADR-017）
@@ -90,7 +90,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | 必須機能 | dynamic rendering、synchronization2 |
 | 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
 | メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先 |
-| シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/P3dShaders.cmake` の `p3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
+| シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
 | 補助ライブラリ | vk-bootstrap などは使わず、初期化はすべて自作 |
 | GPU の選択 | 必須：Vulkan 1.3、dynamic rendering、synchronization2、`VK_KHR_swapchain`、描画と表示を同じ queue family でできること。優先：外部 GPU → オンボード GPU → 仮想 GPU → その他（CPU など）。Dozen（D3D12 上の Vulkan）は最後。起動オプション `--gpu <番号>` で指定できる（使えなければ Warning を出して自動選択） |
@@ -131,7 +131,7 @@ Document
 ## 6. ログ（ADR-016）
 
 - すべてのモジュールは `core/Log.h` の窓口（`core::log::info("vulkan", "...{}", x)` など）からログを出す。実装は spdlog だが、`core/Log.cpp` の外には見せない
-- 出力先は app が `core::LogSession` で決める：デバッガ出力、exe の隣の `logs/paint3d.log`（5MB×3 世代）、コールバック
+- 出力先は app が `core::LogSession` で決める：デバッガ出力、exe の隣の `logs/3DPPA.log`（5MB×3 世代）、コールバック
 - Qt のログ（`qDebug`〜`qFatal`）は `app/QtLogBridge` が `qInstallMessageHandler` で同じ窓口に流す
 - Release は Info 以上、Debug は Debug 以上。Warning 以上はすぐにファイルへ書き出す
 - Vulkan の debug utils のメッセージ（Validation Layer・ローダー）は分類 `vulkan` で出す。重大度は ERROR→Error、WARNING→Warning、INFO / VERBOSE→Trace（ローダーの INFO は 1 回の起動で 100 行を超えるため、既定では出さない）

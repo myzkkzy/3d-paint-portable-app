@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 namespace {
 
@@ -89,4 +89,4 @@ VkCompositeAlphaFlagBitsKHR chooseCompositeAlpha(VkCompositeAlphaFlagsKHR suppor
     return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; // 仕様上、少なくとも 1 つは対応している
 }
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-namespace p3d::rhi {
+namespace ppa3d::rhi {
 
 /// 描画先のウィンドウ（ネイティブのハンドル）
 struct SurfaceDesc
@@ -59,4 +59,4 @@ public:
     [[nodiscard]] virtual FrameResult renderFrame(const FrameDesc& frame) = 0;
 };
 
-} // namespace p3d::rhi
+} // namespace ppa3d::rhi

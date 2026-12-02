@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 namespace {
 
@@ -19,7 +19,7 @@ namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "vulkan";
 constexpr const char* kValidationLayerName = "VK_LAYER_KHRONOS_validation";
-constexpr const char* kEngineName = "p3d";
+constexpr const char* kEngineName = "ppa3d";
 
 std::vector<VkLayerProperties> availableLayers()
 {
@@ -248,4 +248,4 @@ Instance::~Instance()
     }
 }
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

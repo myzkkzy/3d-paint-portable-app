@@ -14,7 +14,7 @@
 
 class QPaintEngine;
 
-namespace p3d::viewport {
+namespace ppa3d::viewport {
 
 /// ウィンドウのハンドルから surface を作る関数。失敗したら例外を投げる
 using SurfaceFactory = std::function<std::unique_ptr<rhi::Surface>(const rhi::SurfaceDesc&)>;
@@ -55,4 +55,4 @@ private:
     rhi::FrameResult m_lastFrameResult = rhi::FrameResult::Presented;
 };
 
-} // namespace p3d::viewport
+} // namespace ppa3d::viewport

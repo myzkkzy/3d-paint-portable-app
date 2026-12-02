@@ -128,9 +128,9 @@ git mv ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv ci/ci.yml .github/wo
 ## 6. リリース: `.github/workflows/release.yml`
 整備済み（#15）。中身はファイルを正とし、ここには要点だけを書く。
 - トリガー：タグ `v*` の push で Release を作る。`release.yml` か `.github/scripts/` を変更した PR と手動実行（workflow_dispatch）では、Release を作らずに zip の作成・検証まで行い、zip を成果物として残す（予行演習）
-- `.github/scripts/check-version.ps1`：`CMakeLists.txt` の `project(VERSION)`・`P3D_VERSION_SUFFIX` と `vcpkg.json` の `version`、タグ（`vX.Y.Z` / `vX.Y.Z-rc.N`）の一致を確認する（ADR-015）。ci.yml でも毎回実行する
+- `.github/scripts/check-version.ps1`：`CMakeLists.txt` の `project(VERSION)`・`PPA3D_VERSION_SUFFIX` と `vcpkg.json` の `version`、タグ（`vX.Y.Z` / `vX.Y.Z-rc.N`）の一致を確認する（ADR-015）。ci.yml でも毎回実行する
 - `.github/scripts/verify-package.ps1`：`cmake --install` の出力に exe・Qt の DLL・`qwindows.dll`・VC++ ランタイム・`licenses/` があり、`vulkan-1.dll`・`settings.ini`・Debug 版 Qt DLL が無いことを確認する。ci.yml の package ジョブでも実行する
-- zip は `Paint3D-vX.Y.Z-windows-x64.zip`（中に `Paint3D/` フォルダ1つ）。`-rc.N` のタグは prerelease として公開する
+- zip は `3DPPA-vX.Y.Z-windows-x64.zip`（中に `3DPPA/` フォルダ1つ）。`-rc.N` のタグは prerelease として公開する
 - M1 以降は、Vulkan SDK（glslc）のインストールを ci.yml と同様に追加する
 - Verify で落ちた場合は、Workflow ではなく CMake の install ルール（windeployqt / VC++ ランタイム / licenses のコピー）側を直す。ローカルの `cmake --install` と CI の結果を一致させるため。
 - `licenses/README.txt` の TODO（ライセンス全文・依存ライブラリのライセンス）が残っていれば、初回リリース前に対応するよう伝える。

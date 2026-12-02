@@ -6,6 +6,7 @@
 ## プロジェクト概要
 
 インストール不要（ポータブル）な 3D テクスチャペイントアプリ。3D メッシュの表面に直接描画し、UV テクスチャとして保存する。
+名前は「3D Paint Portable App」、ファイル名（exe・配布物・ログ）は `3DPPA`（ADR-018）。
 
 - Qt は **ウィンドウ・UI・入力の管理だけ**に使う
 - 描画は **自作 RHI＋Vulkan 1.3** でスクラッチ実装する（QRhi / QVulkanInstance / Qt Quick / Qt 3D は使わない）
@@ -50,7 +51,7 @@ ctest --preset windows-msvc-debug
 rem ポータブル版の作成（dist/ に Qt の DLL ごと配置）
 cmake --preset windows-msvc-release
 cmake --build --preset windows-msvc-release
-cmake --install build/windows-msvc-release --prefix dist/Paint3D
+cmake --install build/windows-msvc-release --prefix dist/3DPPA
 ```
 
 ## ディレクトリと依存方向
@@ -79,7 +80,9 @@ third_party/  vcpkg にない依存（原則使わない。追加時は ADR を�
   - 変数：`lower_case`
   - constexpr の定数：`k` 接頭辞＋CamelCase（例：`kAppName`）
   - private メンバ：`m_` 接頭辞＋camelBack（例：`m_swapchain`）
-- 名前空間：`p3d::core`、`p3d::io`、`p3d::rhi`、`p3d::rhi::vk`、`p3d::render`、`p3d::app`
+- 名前空間：`ppa3d::core`、`ppa3d::io`、`ppa3d::rhi`、`ppa3d::rhi::vk`、`ppa3d::render`、`ppa3d::app`
+- 接頭辞は `ppa3d`（CMake のターゲット・関数は `ppa3d_`、マクロ・CMake のオプションは `PPA3D_`）。
+  C++ の識別子は数字で始められないので、ファイル名の `3DPPA` とは並びが逆になる（ADR-018）
 - ヘッダは `#pragma once`
 - 所有権は `std::unique_ptr` / 値で表す。`new` / `delete` を直接書かない
   - 例外：親を渡して Qt の親子関係に所有させる QObject（`new QLabel(text, this)` など）は `new` で作ってよい

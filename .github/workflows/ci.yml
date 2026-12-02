@@ -29,7 +29,7 @@ jobs:
       - name: Set up build environment
         uses: ./.github/actions/setup-build-env
 
-      # windows-msvc-ci = Debug＋警告をエラーにする（P3D_WARNINGS_AS_ERRORS）
+      # windows-msvc-ci = Debug＋警告をエラーにする（PPA3D_WARNINGS_AS_ERRORS）
       - name: Configure
         run: cmake --preset windows-msvc-ci
 
@@ -64,14 +64,14 @@ jobs:
           cmake --build --preset windows-msvc-release
 
       - name: Install portable package
-        run: cmake --install build/windows-msvc-release --prefix dist/Paint3D
+        run: cmake --install build/windows-msvc-release --prefix dist/3DPPA
 
       # release.yml と同じ検証（必要な DLL・licenses/ の有無、vulkan-1.dll の同梱禁止など）
       - name: Verify package
         shell: pwsh
-        run: ./.github/scripts/verify-package.ps1 -Root dist/Paint3D
+        run: ./.github/scripts/verify-package.ps1 -Root dist/3DPPA
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Paint3D-windows-x64-portable
-          path: dist/Paint3D
+          name: 3DPPA-windows-x64-portable
+          path: dist/3DPPA
