@@ -13,13 +13,13 @@
 
 namespace {
 
-using p3d::core::LogSession;
-using p3d::rhi::vk::Device;
-using p3d::rhi::vk::DeviceDesc;
-using p3d::rhi::vk::Instance;
-using p3d::test::describe;
-using p3d::test::LogCapture;
-using p3d::test::LogEntry;
+using ppa3d::core::LogSession;
+using ppa3d::rhi::vk::Device;
+using ppa3d::rhi::vk::DeviceDesc;
+using ppa3d::rhi::vk::Instance;
+using ppa3d::test::describe;
+using ppa3d::test::LogCapture;
+using ppa3d::test::LogEntry;
 
 } // namespace
 
@@ -28,7 +28,7 @@ TEST(VulkanDeviceTest, CreatesDeviceWithoutValidationMessages)
     LogCapture capture;
     {
         const LogSession session(capture.config());
-        const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         {
             const auto device = Device::create(*instance, DeviceDesc{});
             ASSERT_NE(device, nullptr);
@@ -36,7 +36,7 @@ TEST(VulkanDeviceTest, CreatesDeviceWithoutValidationMessages)
             EXPECT_NE(device->physicalDevice(), VK_NULL_HANDLE);
             EXPECT_NE(device->queue(), VK_NULL_HANDLE);
             EXPECT_FALSE(device->gpu().name.empty());
-            EXPECT_GE(device->gpu().apiVersion, p3d::rhi::vk::kRequiredApiVersion);
+            EXPECT_GE(device->gpu().apiVersion, ppa3d::rhi::vk::kRequiredApiVersion);
         }
         // 作成から破棄までの Validation Layer の警告・エラーがゼロであること
         const std::vector<LogEntry> problems = capture.vulkanProblems();
@@ -48,7 +48,7 @@ TEST(VulkanDeviceTest, UsesRequestedGpu)
 {
     LogCapture capture;
     const LogSession session(capture.config());
-    const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+    const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
     const std::uint32_t chosen = Device::create(*instance, DeviceDesc{})->gpu().index;
 
     DeviceDesc desc;
@@ -62,7 +62,7 @@ TEST(VulkanDeviceTest, FallsBackWhenRequestedGpuDoesNotExist)
 {
     LogCapture capture;
     const LogSession session(capture.config());
-    const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+    const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
 
     DeviceDesc desc;
     desc.gpuIndex = std::numeric_limits<std::uint32_t>::max();

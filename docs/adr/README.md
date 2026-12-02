@@ -25,6 +25,7 @@
 | [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認 |
 | [016](016-logging.md) | ログは spdlog を使い、core の窓口に Qt のログもまとめる | 承認 |
 | [017](017-swapchain-on-demand-rendering.md) | swapchain とフレームの同期は Surface が持ち、描画は必要なときだけ行う | 承認 |
+| [018](018-product-name-and-prefix.md) | 製品名を「3D Paint Portable App（3DPPA）」とし、コードの接頭辞は ppa3d にする | 承認 |
 
 ## テンプレート
 

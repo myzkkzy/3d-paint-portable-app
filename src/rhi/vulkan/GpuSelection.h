@@ -11,7 +11,7 @@
 #include <span>
 #include <string>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 /// GPU の候補。Device が vkEnumeratePhysicalDevices の結果から作る
 struct GpuCandidate
@@ -37,4 +37,4 @@ struct GpuCandidate
 [[nodiscard]] std::optional<std::size_t> chooseGpu(std::span<const GpuCandidate> candidates,
                                                    std::optional<std::uint32_t> requested_index);
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

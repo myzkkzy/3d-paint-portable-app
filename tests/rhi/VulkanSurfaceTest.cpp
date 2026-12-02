@@ -17,20 +17,20 @@
 
 namespace {
 
-using p3d::core::LogSession;
-using p3d::rhi::Color;
-using p3d::rhi::FrameDesc;
-using p3d::rhi::FrameResult;
-using p3d::rhi::SurfaceDesc;
-using p3d::rhi::vk::Device;
-using p3d::rhi::vk::DeviceDesc;
-using p3d::rhi::vk::InitError;
-using p3d::rhi::vk::InitErrorCode;
-using p3d::rhi::vk::Instance;
-using p3d::rhi::vk::Surface;
-using p3d::test::describe;
-using p3d::test::LogCapture;
-using p3d::test::LogEntry;
+using ppa3d::core::LogSession;
+using ppa3d::rhi::Color;
+using ppa3d::rhi::FrameDesc;
+using ppa3d::rhi::FrameResult;
+using ppa3d::rhi::SurfaceDesc;
+using ppa3d::rhi::vk::Device;
+using ppa3d::rhi::vk::DeviceDesc;
+using ppa3d::rhi::vk::InitError;
+using ppa3d::rhi::vk::InitErrorCode;
+using ppa3d::rhi::vk::Instance;
+using ppa3d::rhi::vk::Surface;
+using ppa3d::test::describe;
+using ppa3d::test::LogCapture;
+using ppa3d::test::LogEntry;
 
 constexpr int kWindowSize = 256;
 /// frames-in-flight（2）を何周かさせる
@@ -104,7 +104,7 @@ public:
     }
 
 private:
-    static constexpr const wchar_t* kClassName = L"p3d_test_window";
+    static constexpr const wchar_t* kClassName = L"ppa3d_test_window";
 
     static HWND createWindow(HINSTANCE instance)
     {
@@ -115,7 +115,7 @@ private:
         RegisterClassW(&window_class); // 2 回目以降は登録済みで失敗するが、そのまま使える
         return CreateWindowExW(0,
                                kClassName,
-                               L"p3d test",
+                               L"ppa3d test",
                                WS_OVERLAPPEDWINDOW,
                                0,
                                0,
@@ -163,7 +163,7 @@ TEST(VulkanSurfaceTest, CreatesSurfaceWithoutValidationMessages)
     LogCapture capture;
     {
         const LogSession session(capture.config());
-        const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
         const TestWindow window;
         ASSERT_NE(window.desc().window, nullptr);
@@ -182,7 +182,7 @@ TEST(VulkanSurfaceTest, FailsWithoutWindow)
 {
     LogCapture capture;
     const LogSession session(capture.config());
-    const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+    const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
     const auto device = Device::create(*instance, DeviceDesc{});
     try {
         static_cast<void>(Surface::create(*instance, *device, SurfaceDesc{}));
@@ -197,7 +197,7 @@ TEST(VulkanSurfaceTest, RendersFramesWithoutValidationMessages)
     LogCapture capture;
     {
         const LogSession session(capture.config());
-        const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
         const TestWindow window;
         window.show();
@@ -221,7 +221,7 @@ TEST(VulkanSurfaceTest, SkipsFrameWithZeroSize)
 {
     LogCapture capture;
     const LogSession session(capture.config());
-    const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+    const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
     const auto device = Device::create(*instance, DeviceDesc{});
     const TestWindow window;
     const auto surface = Surface::create(*instance, *device, window.desc());
@@ -234,7 +234,7 @@ TEST(VulkanSurfaceTest, RecreatesSwapchainOnResize)
     LogCapture capture;
     {
         const LogSession session(capture.config());
-        const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
         const TestWindow window;
         window.show();
@@ -268,7 +268,7 @@ TEST(VulkanSurfaceTest, StopsWhileMinimizedAndResumes)
     LogCapture capture;
     {
         const LogSession session(capture.config());
-        const auto instance = Instance::create(p3d::test::testInstanceDesc(true));
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
         const TestWindow window;
         window.show();

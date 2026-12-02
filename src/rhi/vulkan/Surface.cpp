@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 namespace {
 
@@ -599,4 +599,4 @@ void Surface::recordClear(VkCommandBuffer command_buffer,
     pipelineBarrier(command_buffer, to_present);
 }
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

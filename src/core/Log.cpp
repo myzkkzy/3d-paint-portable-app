@@ -20,7 +20,7 @@
 #error "spdlog must be built with SPDLOG_WCHAR_FILENAMES on Windows"
 #endif
 
-namespace p3d::core {
+namespace ppa3d::core {
 
 namespace {
 
@@ -113,7 +113,7 @@ LogSession::LogSession(const LogConfig& config)
             }
         }
 
-        auto logger = std::make_shared<spdlog::logger>("p3d", sinks.begin(), sinks.end());
+        auto logger = std::make_shared<spdlog::logger>("ppa3d", sinks.begin(), sinks.end());
         logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [tid %t] %v");
         logger->set_level(toSpdlogLevel(config.level));
         // 異常終了しても重要なログが残るように、Warning 以上はすぐに書き出す
@@ -170,4 +170,4 @@ void writeLog(LogLevel level, std::string_view category, std::string_view messag
     }
 }
 
-} // namespace p3d::core
+} // namespace ppa3d::core

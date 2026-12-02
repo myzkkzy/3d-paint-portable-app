@@ -3,7 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 
-namespace p3d::app {
+namespace ppa3d::app {
 
 std::unique_ptr<QSettings> createPortableSettings()
 {
@@ -13,7 +13,7 @@ std::unique_ptr<QSettings> createPortableSettings()
 
 QString portableLogFilePath()
 {
-    return QDir(QCoreApplication::applicationDirPath()).filePath("logs/paint3d.log");
+    return QDir(QCoreApplication::applicationDirPath()).filePath("logs/3DPPA.log");
 }
 
-} // namespace p3d::app
+} // namespace ppa3d::app

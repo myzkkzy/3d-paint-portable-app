@@ -12,10 +12,10 @@
 
 namespace {
 
-using p3d::core::LogConfig;
-using p3d::core::LogLevel;
-using p3d::core::LogSession;
-namespace corelog = p3d::core::log;
+using ppa3d::core::LogConfig;
+using ppa3d::core::LogLevel;
+using ppa3d::core::LogSession;
+namespace corelog = ppa3d::core::log;
 
 struct Entry
 {
@@ -44,7 +44,7 @@ class TempDir
 {
 public:
     TempDir()
-        : m_path(std::filesystem::temp_directory_path() / std::filesystem::path(u8"p3d-ログテスト")
+        : m_path(std::filesystem::temp_directory_path() / std::filesystem::path(u8"ppa3d-ログテスト")
                  / ::testing::UnitTest::GetInstance()->current_test_info()->name())
     {
         std::error_code error;
@@ -76,7 +76,7 @@ std::string readFile(const std::filesystem::path& path)
 
 TEST(Log, NothingIsLoggedWithoutSession)
 {
-    EXPECT_FALSE(p3d::core::shouldLog(LogLevel::Critical));
+    EXPECT_FALSE(ppa3d::core::shouldLog(LogLevel::Critical));
     corelog::info("test", "dropped {}", 1); // 落ちないこと
 }
 
@@ -85,9 +85,9 @@ TEST(Log, FiltersByLevel)
     std::vector<Entry> entries;
     const LogSession session(callbackConfig(entries, LogLevel::Info));
 
-    EXPECT_FALSE(p3d::core::shouldLog(LogLevel::Debug));
-    EXPECT_TRUE(p3d::core::shouldLog(LogLevel::Info));
-    EXPECT_FALSE(p3d::core::shouldLog(LogLevel::Off));
+    EXPECT_FALSE(ppa3d::core::shouldLog(LogLevel::Debug));
+    EXPECT_TRUE(ppa3d::core::shouldLog(LogLevel::Info));
+    EXPECT_FALSE(ppa3d::core::shouldLog(LogLevel::Off));
 
     corelog::trace("test", "trace");
     corelog::debug("test", "debug");
@@ -131,7 +131,7 @@ TEST(Log, StopsAfterSessionEnds)
         corelog::info("test", "inside");
     }
     corelog::info("test", "outside");
-    EXPECT_FALSE(p3d::core::shouldLog(LogLevel::Critical));
+    EXPECT_FALSE(ppa3d::core::shouldLog(LogLevel::Critical));
     ASSERT_EQ(entries.size(), 1U);
     EXPECT_EQ(entries[0].message, "inside");
 }
@@ -146,7 +146,7 @@ TEST(Log, OnlyOneSessionAtATime)
 TEST(Log, WritesFileUnderNonAsciiPath)
 {
     const TempDir dir;
-    const std::filesystem::path file = dir.path() / "logs" / "paint3d.log";
+    const std::filesystem::path file = dir.path() / "logs" / "3DPPA.log";
     {
         LogConfig config;
         config.level = LogLevel::Info;
@@ -172,7 +172,7 @@ TEST(Log, ContinuesWhenFileCannotBeOpened)
 
     std::vector<Entry> entries;
     LogConfig config = callbackConfig(entries, LogLevel::Info);
-    config.file = dir.path() / "logs" / "paint3d.log";
+    config.file = dir.path() / "logs" / "3DPPA.log";
     const LogSession session(config);
 
     EXPECT_FALSE(session.fileEnabled());

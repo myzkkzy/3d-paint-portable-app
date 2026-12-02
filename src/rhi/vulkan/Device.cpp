@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 namespace {
 
@@ -317,4 +317,4 @@ void Device::setObjectName(VkObjectType type, std::uint64_t handle, std::string_
     vkSetDebugUtilsObjectNameEXT(m_device, &info);
 }
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

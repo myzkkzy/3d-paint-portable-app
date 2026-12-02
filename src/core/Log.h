@@ -6,7 +6,7 @@
 //   出力先は app が LogSession で決める。Qt のログ（qDebug など）も app がここへ流す。
 //
 // 使い方：
-//   p3d::core::log::info("vulkan", "API version {}.{}", major, minor);
+//   ppa3d::core::log::info("vulkan", "API version {}.{}", major, minor);
 //   書式は std::format。出力しないレベルなら文字列を組み立てない。
 //   分類（category）は "app"・"qt"・"vulkan"・"render" のような短い英小文字。
 //   ログは翻訳しない（英語で書く。ADR-011）。
@@ -19,7 +19,7 @@
 #include <string_view>
 #include <utility>
 
-namespace p3d::core {
+namespace ppa3d::core {
 
 /// ログの重大度。数値が大きいほど重い
 enum class LogLevel : std::uint8_t {
@@ -51,7 +51,7 @@ struct LogConfig
     /// ログファイル。空ならファイルには書かない。
     /// 開けない場合（書き込み禁止の場所など）はファイル出力だけを諦める（LogSession::fileEnabled）
     std::filesystem::path file;
-    /// ファイルがこの大きさを超えたら、paint3d.1.log のように番号を付けて残す
+    /// ファイルがこの大きさを超えたら、3DPPA.1.log のように番号を付けて残す
     std::size_t maxFileSize = kDefaultLogFileSize;
     /// 残す古いファイルの数
     std::size_t maxFiles = kDefaultLogFileCount;
@@ -142,4 +142,4 @@ void critical(std::string_view category, std::format_string<Args...> fmt, Args&&
 
 } // namespace log
 
-} // namespace p3d::core
+} // namespace ppa3d::core

@@ -38,7 +38,7 @@
             "name": "windows-msvc-ci",
             "displayName": "Windows MSVC Debug (CI: warnings as errors)",
             "inherits": "windows-msvc-debug",
-            "cacheVariables": { "P3D_WARNINGS_AS_ERRORS": "ON" }
+            "cacheVariables": { "PPA3D_WARNINGS_AS_ERRORS": "ON" }
         }
     ],
     "buildPresets": [

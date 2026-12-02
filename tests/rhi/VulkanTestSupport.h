@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace p3d::test {
+namespace ppa3d::test {
 
 struct LogEntry
 {
@@ -70,7 +70,7 @@ private:
 inline rhi::vk::InstanceDesc testInstanceDesc(bool validation)
 {
     rhi::vk::InstanceDesc desc;
-    desc.applicationName = "p3d_rhi_vulkan_gpu_tests";
+    desc.applicationName = "ppa3d_rhi_vulkan_gpu_tests";
     desc.applicationVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
     desc.enableValidation = validation;
     return desc;
@@ -87,4 +87,4 @@ inline std::string describe(const std::vector<LogEntry>& entries)
     return text;
 }
 
-} // namespace p3d::test
+} // namespace ppa3d::test

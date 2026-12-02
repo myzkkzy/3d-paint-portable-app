@@ -1,8 +1,8 @@
 // 色空間の変換（ADR-012）
 //   シェーダーの中はリニアで計算し、swapchain の sRGB 形式が書き込み時に sRGB に戻す。
 //   UI の色や 16 進の色など、sRGB で決めた値をシェーダーで使うときにリニアに直す。
-#ifndef P3D_COLOR_GLSL
-#define P3D_COLOR_GLSL
+#ifndef PPA3D_COLOR_GLSL
+#define PPA3D_COLOR_GLSL
 
 // sRGB（0〜1）→ リニア（IEC 61966-2-1 の式）
 float srgbToLinear(float c)

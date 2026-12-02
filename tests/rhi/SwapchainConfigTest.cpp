@@ -10,11 +10,11 @@
 
 namespace {
 
-using p3d::rhi::vk::chooseCompositeAlpha;
-using p3d::rhi::vk::chooseExtent;
-using p3d::rhi::vk::chooseImageCount;
-using p3d::rhi::vk::chooseSurfaceFormat;
-using p3d::rhi::vk::isSrgbFormat;
+using ppa3d::rhi::vk::chooseCompositeAlpha;
+using ppa3d::rhi::vk::chooseExtent;
+using ppa3d::rhi::vk::chooseImageCount;
+using ppa3d::rhi::vk::chooseSurfaceFormat;
+using ppa3d::rhi::vk::isSrgbFormat;
 
 constexpr auto kSrgbNonlinear = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 constexpr std::uint32_t kUndefinedExtent = std::numeric_limits<std::uint32_t>::max();

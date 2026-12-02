@@ -12,8 +12,8 @@
 
 namespace {
 
-using p3d::rhi::vk::chooseGpu;
-using p3d::rhi::vk::GpuCandidate;
+using ppa3d::rhi::vk::chooseGpu;
+using ppa3d::rhi::vk::GpuCandidate;
 
 GpuCandidate gpu(std::uint32_t index, VkPhysicalDeviceType type, std::string reason = {})
 {

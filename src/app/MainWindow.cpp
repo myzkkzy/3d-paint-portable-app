@@ -12,7 +12,7 @@
 
 #include <utility>
 
-namespace p3d::app {
+namespace ppa3d::app {
 
 namespace {
 
@@ -116,4 +116,4 @@ void MainWindow::showAbout()
                  m_gpu.driver.toHtmlEscaped()));
 }
 
-} // namespace p3d::app
+} // namespace ppa3d::app

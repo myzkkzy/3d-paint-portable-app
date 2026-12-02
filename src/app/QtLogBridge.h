@@ -2,7 +2,7 @@
 
 #include <QtGlobal>
 
-namespace p3d::app {
+namespace ppa3d::app {
 
 /// Qt のログ（qDebug・qInfo・qWarning・qCritical・qFatal）を core のログの窓口に流す（ADR-016）。
 /// 生存中だけ qInstallMessageHandler で差し替え、破棄時に元のハンドラへ戻す（RAII）。
@@ -22,4 +22,4 @@ private:
     QtMessageHandler m_previous = nullptr;
 };
 
-} // namespace p3d::app
+} // namespace ppa3d::app

@@ -10,7 +10,7 @@ if (-not (Test-Path $Root)) { throw "$Root がありません" }
 
 # exe の隣に必要なもの（Qt の DLL・プラグイン、VC++ ランタイム）
 $must = @(
-    'Paint3D.exe',
+    '3DPPA.exe',
     'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll',
     'qwindows.dll',          # platforms プラグイン（無いと起動しない）
     'vcruntime140.dll', 'msvcp140.dll'
@@ -44,7 +44,7 @@ if (Test-Path (Join-Path $Root 'licenses/third-party/gtest.txt')) { throw 'gtest
 # 同梱してはいけないもの
 #   vulkan-1.dll：GPU ドライバが入れるもの（CLAUDE.md「やってはいけないこと」）
 #   settings.ini・logs/：実行時に生成される個人の設定とログ
-#   その他：Paint3D が使わない Qt の付属物（src/app/CMakeLists.txt の P3D_WINDEPLOYQT_OPTIONS、#43）
+#   その他：3DPPA が使わない Qt の付属物（src/app/CMakeLists.txt の PPA3D_WINDEPLOYQT_OPTIONS、#43）
 $forbidden = @(
     'vulkan-1.dll', 'settings.ini',
     'opengl32sw.dll', 'vc_redist*.exe',

@@ -13,7 +13,7 @@
 #include <memory>
 #include <string>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 /// 要求する Vulkan のバージョン
 inline constexpr std::uint32_t kRequiredApiVersion = VK_API_VERSION_1_3;
@@ -77,4 +77,4 @@ private:
 /// VK_MAKE_API_VERSION の形の値を "1.3.0" のような文字列にする
 [[nodiscard]] std::string apiVersionText(std::uint32_t version);
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

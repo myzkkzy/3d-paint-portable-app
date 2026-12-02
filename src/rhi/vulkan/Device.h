@@ -14,7 +14,7 @@
 #include <string>
 #include <string_view>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 class Instance;
 
@@ -93,4 +93,4 @@ private:
 /// 表示用の GPU の種類（"discrete" など。ログ用の英語）
 [[nodiscard]] std::string_view gpuTypeName(VkPhysicalDeviceType type) noexcept;
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

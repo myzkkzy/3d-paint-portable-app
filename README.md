@@ -39,7 +39,7 @@ VS Code などの IDE からビルドする場合は、`CMakeUserPresets.example
 ```bat
 cmake --preset windows-msvc-release
 cmake --build --preset windows-msvc-release
-cmake --install build/windows-msvc-release --prefix dist/Paint3D
+cmake --install build/windows-msvc-release --prefix dist/3DPPA
 ```
 
 ## ドキュメント

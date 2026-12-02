@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace p3d::rhi::vk {
+namespace ppa3d::rhi::vk {
 
 /// 初期化の失敗の種類。app はこれを見て利用者向けの文言を選ぶ
 enum class InitErrorCode : std::uint8_t {
@@ -31,4 +31,4 @@ private:
     InitErrorCode m_code;
 };
 
-} // namespace p3d::rhi::vk
+} // namespace ppa3d::rhi::vk

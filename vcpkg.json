@@ -1,6 +1,6 @@
 {
     "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-    "name": "paint3d",
+    "name": "3dppa",
     "version": "0.1.0",
     "description": "Portable 3D texture painting application",
     "builtin-baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",

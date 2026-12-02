@@ -16,7 +16,7 @@
 #include <windows.h>
 #endif
 
-namespace p3d::viewport {
+namespace ppa3d::viewport {
 
 namespace {
 
@@ -168,4 +168,4 @@ void ViewportWidget::renderFrame()
     }
 }
 
-} // namespace p3d::viewport
+} // namespace ppa3d::viewport
