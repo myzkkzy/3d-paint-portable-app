@@ -74,6 +74,13 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rasterization.lineWidth = 1.0F;
 
+    // reverse-Z（ADR-024）：深度は 0 でクリアし、手前（大きい値）を残す
+    VkPipelineDepthStencilStateCreateInfo depth_stencil{};
+    depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth_stencil.depthTestEnable = desc.depthTest ? VK_TRUE : VK_FALSE;
+    depth_stencil.depthWriteEnable = desc.depthTest ? VK_TRUE : VK_FALSE;
+    depth_stencil.depthCompareOp = VK_COMPARE_OP_GREATER;
+
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -99,6 +106,7 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachmentFormats = &desc.colorFormat;
+    rendering.depthAttachmentFormat = desc.depthFormat;
 
     VkGraphicsPipelineCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -110,6 +118,7 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     create_info.pViewportState = &viewport;
     create_info.pRasterizationState = &rasterization;
     create_info.pMultisampleState = &multisample;
+    create_info.pDepthStencilState = &depth_stencil;
     create_info.pColorBlendState = &blend;
     create_info.pDynamicState = &dynamic;
     create_info.layout = pipeline.m_layout;
@@ -130,9 +139,11 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     }
     device.setObjectName(VK_OBJECT_TYPE_PIPELINE, pipeline.m_pipeline, desc.name);
     log::debug(kLogCategory,
-               "Pipeline created: {} (VkFormat {})",
+               "Pipeline created: {} (VkFormat {}, depth VkFormat {}{})",
                desc.name,
-               static_cast<int>(desc.colorFormat));
+               static_cast<int>(desc.colorFormat),
+               static_cast<int>(desc.depthFormat),
+               desc.depthTest ? ", depth test" : "");
     return pipeline;
 }
 

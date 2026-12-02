@@ -95,6 +95,16 @@ OffscreenRenderer::OffscreenRenderer(const rhi::vk::Device& device, const Offscr
         check(vkCreateImageView(handle, &view_info, nullptr, &m_imageView), "vkCreateImageView");
         device.setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, m_imageView, "Offscreen color image view");
 
+        m_depth = rhi::vk::DepthBuffer::create(
+            device,
+            rhi::vk::DepthBufferDesc{.width = desc.width,
+                                     .height = desc.height,
+                                     .format = device.depthFormat(),
+                                     .name = "Offscreen depth buffer"});
+        if (!m_depth) {
+            throw std::runtime_error("DepthBuffer::create failed");
+        }
+
         // 読み戻し先のバッファ（CPU から読める。常に map しておく）
         VkBufferCreateInfo buffer_info{};
         buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -170,6 +180,7 @@ void OffscreenRenderer::destroy() noexcept
         m_buffer = VK_NULL_HANDLE;
         m_bufferAllocation = nullptr;
     }
+    m_depth.reset();
     if (m_imageView != VK_NULL_HANDLE) {
         vkDestroyImageView(handle, m_imageView, nullptr);
         m_imageView = VK_NULL_HANDLE;
@@ -183,7 +194,11 @@ void OffscreenRenderer::destroy() noexcept
 
 Image OffscreenRenderer::render(rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color)
 {
-    if (!recorder.prepare(m_desc.format)) {
+    if (!m_depth) {
+        throw std::runtime_error("The offscreen target has no depth buffer");
+    }
+    if (!recorder.prepare(
+            rhi::vk::RenderTargetFormats{.color = m_desc.format, .depth = m_depth->format()})) {
         throw std::runtime_error("FrameRecorder::prepare failed");
     }
     const VkDevice handle = m_device->handle();
@@ -239,6 +254,10 @@ void OffscreenRenderer::record(const rhi::vk::FrameRecorder& recorder,
     to_attachment.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     to_attachment.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     pipelineBarrier(m_commandBuffer, to_attachment);
+    // 深度バッファはコンストラクタで作るので、描くときには必ずある
+    if (m_depth) {
+        pipelineBarrier(m_commandBuffer, rhi::vk::depthAttachmentBarrier(m_depth->handle()));
+    }
 
     VkRenderingAttachmentInfo attachment{};
     attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -258,6 +277,11 @@ void OffscreenRenderer::record(const rhi::vk::FrameRecorder& recorder,
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &attachment;
+    VkRenderingAttachmentInfo depth_attachment{};
+    if (m_depth) {
+        depth_attachment = rhi::vk::depthAttachmentInfo(m_depth->view());
+        rendering.pDepthAttachment = &depth_attachment;
+    }
     vkCmdBeginRendering(m_commandBuffer, &rendering);
     recorder.record(m_commandBuffer, extent);
     vkCmdEndRendering(m_commandBuffer);

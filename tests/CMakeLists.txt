@@ -17,6 +17,7 @@ gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 # rhi/vulkan：GPU を使わないテスト（GPU の選択の規則など）。CI でも実行する
 add_executable(ppa3d_rhi_vulkan_tests
     rhi/GpuSelectionTest.cpp
+    rhi/DepthFormatTest.cpp
     rhi/SwapchainConfigTest.cpp
 )
 target_link_libraries(ppa3d_rhi_vulkan_tests PRIVATE
@@ -84,14 +85,24 @@ gtest_discover_tests(ppa3d_render_tests PROPERTIES LABELS "render")
 
 # render：オフスクリーンに描いて基準画像と比べる。gpu ラベル（CI では実行しない）
 #   基準画像は assets/test/render/（LFS）。一致しないときの画像はビルドフォルダの test-output/render/ に出す
+#   テスト専用のシェーダー（render/shaders/）は配布物に入れないので、ビルドフォルダの test-shaders/ に置く
+include(Ppa3dShaders)
+ppa3d_add_shaders(ppa3d_test_shaders
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-shaders"
+    SOURCES
+        render/shaders/overlap.vert
+        render/shaders/overlap.frag
+)
 add_executable(ppa3d_render_gpu_tests
+    render/OffscreenDepthTest.cpp
     render/OffscreenTriangleTest.cpp
 )
 target_compile_definitions(ppa3d_render_gpu_tests PRIVATE
     PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}"
+    PPA3D_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-shaders"
     PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
     PPA3D_TEST_OUTPUT_DIR="${CMAKE_BINARY_DIR}/test-output")
-add_dependencies(ppa3d_render_gpu_tests ppa3d_shaders)
+add_dependencies(ppa3d_render_gpu_tests ppa3d_shaders ppa3d_test_shaders)
 target_link_libraries(ppa3d_render_gpu_tests PRIVATE
     ppa3d_render_test_support
     GTest::gtest_main

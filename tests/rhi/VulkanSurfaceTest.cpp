@@ -312,7 +312,8 @@ TEST(VulkanSurfaceTest, RendersTriangleWhileResizingAndMinimizing)
             const Color color{.r = 0.0242F, .g = 0.0242F, .b = 0.0242F};
             ASSERT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
             // pipeline は swapchain の形式で作られている
-            EXPECT_EQ(triangle->colorFormat(), surface->format());
+            EXPECT_EQ(triangle->formats().color, surface->format());
+            EXPECT_EQ(triangle->formats().depth, device->depthFormat());
 
             for (const WindowSize size : kResizeSteps) {
                 window.resize(size);

@@ -319,6 +319,16 @@ Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame,
                                 std::format("Swapchain image {} render finished", i));
     }
 
+    m_depth = DepthBuffer::create(*m_device,
+                                  DepthBufferDesc{.width = m_extent.width,
+                                                  .height = m_extent.height,
+                                                  .format = m_device->depthFormat(),
+                                                  .name = "Viewport depth buffer"});
+    if (!m_depth) {
+        destroySwapchain(); // 理由はログに出ている
+        return SwapchainStatus::Failed;
+    }
+
     m_requestedExtent = VkExtent2D{frame.width, frame.height};
     ++m_generation;
     if (m_generation == 1) {
@@ -360,7 +370,9 @@ Surface::SwapchainStatus Surface::recreateSwapchain(const rhi::FrameDesc& frame)
         return status;
     }
     // 形式が変わっていれば pipeline を作り直す。GPU は上で待ったので、前の pipeline は使われていない
-    if (m_recorder != nullptr && !m_recorder->prepare(m_format)) {
+    const VkFormat depth_format = m_depth ? m_depth->format() : VK_FORMAT_UNDEFINED;
+    if (m_recorder != nullptr
+        && !m_recorder->prepare(RenderTargetFormats{.color = m_format, .depth = depth_format})) {
         destroySwapchain(); // 描けないので次のフレームでやり直す
         return SwapchainStatus::Failed;
     }
@@ -371,6 +383,7 @@ Surface::SwapchainStatus Surface::recreateSwapchain(const rhi::FrameDesc& frame)
 void Surface::destroySwapchain() noexcept
 {
     const VkDevice device = m_device->handle();
+    m_depth.reset();
     for (const VkSemaphore semaphore : m_renderFinished) {
         vkDestroySemaphore(device, semaphore, nullptr);
     }
@@ -592,6 +605,10 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
     to_attachment.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     to_attachment.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     pipelineBarrier(command_buffer, to_attachment);
+    // 深度バッファは swapchain と一緒に作るので、描くときには必ずある
+    if (m_depth) {
+        pipelineBarrier(command_buffer, depthAttachmentBarrier(m_depth->handle()));
+    }
 
     VkRenderingAttachmentInfo attachment{};
     attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -611,6 +628,11 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &attachment;
+    VkRenderingAttachmentInfo depth_attachment{};
+    if (m_depth) {
+        depth_attachment = depthAttachmentInfo(m_depth->view());
+        rendering.pDepthAttachment = &depth_attachment;
+    }
     vkCmdBeginRendering(command_buffer, &rendering);
     if (m_recorder != nullptr) {
         m_recorder->record(command_buffer, m_extent);

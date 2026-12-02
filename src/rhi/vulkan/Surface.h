@@ -4,6 +4,7 @@
 //   描く中身は FrameRecorder に任せる（#27、ADR-019）
 
 #include "rhi/Surface.h"
+#include "rhi/vulkan/DepthBuffer.h"
 #include "rhi/vulkan/InitError.h"
 
 #include <volk.h>
@@ -11,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace ppa3d::rhi::vk {
@@ -89,7 +91,7 @@ private:
     /// 画像を取得した後に描けなかったときの後始末。取得の semaphore を空の送信で消費して fence を
     /// signal させ、取得したままの画像は swapchain の作り直しで手放す
     [[nodiscard]] rhi::FrameResult abandonFrame(const Frame& frame, bool fence_reset);
-    /// クリアして recorder の中身を描き、表示用のレイアウトに移す
+    /// 色と深度をクリアして recorder の中身を描き、表示用のレイアウトに移す
     void recordFrame(VkCommandBuffer command_buffer,
                      std::uint32_t image_index,
                      const rhi::Color& color) const;
@@ -107,6 +109,9 @@ private:
     /// 描画が終わったら signal され、表示がそれを待つ。表示の完了は fence で分からないため、
     /// フレームごとではなく swapchain の画像ごとに持つ（同じ画像をもう一度取得できた時点で、前の表示は終わっている）
     std::vector<VkSemaphore> m_renderFinished;
+    /// swapchain と同じ大きさの深度バッファ（#30）。swapchain と一緒に作り直す。
+    /// 1 枚を frames-in-flight のフレームで使い回す（記録の最初のバリアで前のフレームの書き込みを待つ）
+    std::optional<DepthBuffer> m_depth;
     /// swapchain を作ったときに求められた大きさ（FrameDesc）。変わったら作り直す
     VkExtent2D m_requestedExtent{};
     std::uint32_t m_generation = 0;

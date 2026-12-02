@@ -19,12 +19,17 @@ struct GraphicsPipelineDesc
     VkShaderModule fragmentShader = VK_NULL_HANDLE;
     /// 色の描画先の形式（1 枚）
     VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+    /// 深度の描画先の形式。描画先に深度バッファがあれば、深度テストを使わなくても同じ形式を渡す
+    /// （dynamic rendering では pipeline と描画先の形式が一致している必要がある）
+    VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+    /// 深度テストと深度の書き込みをするか（reverse-Z：手前ほど大きい値で、GREATER で比べる。ADR-024）
+    bool depthTest = false;
     /// デバッグ用の名前（debug utils）
     std::string_view name;
 };
 
 /// VkPipeline と VkPipelineLayout（RAII。ムーブだけできる）。Device より先に破棄すること。
-/// 今は頂点入力・descriptor・深度を使わない（M2 で足す）
+/// 今は頂点入力・descriptor を使わない（M2 で足す）
 class GraphicsPipeline
 {
 public:

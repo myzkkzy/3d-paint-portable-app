@@ -6,11 +6,13 @@
 
 #include "render/Image.h"
 #include "rhi/Surface.h"
+#include "rhi/vulkan/DepthBuffer.h"
 #include "rhi/vulkan/Vma.h"
 
 #include <volk.h>
 
 #include <cstdint>
+#include <optional>
 
 namespace ppa3d::rhi::vk {
 class Device;
@@ -40,8 +42,8 @@ public:
     OffscreenRenderer(OffscreenRenderer&&) = delete;
     OffscreenRenderer& operator=(OffscreenRenderer&&) = delete;
 
-    /// clear_color（リニア）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
-    /// recorder.prepare に描画先の形式を渡してから記録する。失敗したら std::runtime_error を投げる
+    /// clear_color（リニア）と深度（reverse-Z の 0）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
+    /// recorder.prepare に描画先の形式（色と、Device::depthFormat() の深度）を渡してから記録する。失敗したら std::runtime_error を投げる
     [[nodiscard]] Image render(rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color);
 
 private:
@@ -54,6 +56,8 @@ private:
     VkImage m_image = VK_NULL_HANDLE;
     VmaAllocation m_imageAllocation = nullptr;
     VkImageView m_imageView = VK_NULL_HANDLE;
+    // 深度（画面と同じく描画先と同じ大きさ。#30）
+    std::optional<rhi::vk::DepthBuffer> m_depth;
     // 読み戻し先（CPU から読める）
     VkBuffer m_buffer = VK_NULL_HANDLE;
     VmaAllocation m_bufferAllocation = nullptr;
