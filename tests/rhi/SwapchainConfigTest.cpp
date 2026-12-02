@@ -10,11 +10,13 @@
 
 namespace {
 
+using ppa3d::rhi::vk::checkSurfaceExtent;
 using ppa3d::rhi::vk::chooseCompositeAlpha;
 using ppa3d::rhi::vk::chooseExtent;
 using ppa3d::rhi::vk::chooseImageCount;
 using ppa3d::rhi::vk::chooseSurfaceFormat;
 using ppa3d::rhi::vk::isSrgbFormat;
+using ppa3d::rhi::vk::SurfaceExtentState;
 
 constexpr auto kSrgbNonlinear = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 constexpr std::uint32_t kUndefinedExtent = std::numeric_limits<std::uint32_t>::max();
@@ -118,6 +120,48 @@ TEST(SwapchainConfigTest, ClampsRequestedExtentWhenUndefined)
     const VkExtent2D extent = chooseExtent(surface, {.width = kTooWide, .height = kRequestedHeight});
     EXPECT_EQ(extent.width, kMaxExtent);
     EXPECT_EQ(extent.height, kRequestedHeight);
+}
+
+TEST(SwapchainConfigTest, SkipsWhenSurfaceExtentIsZero)
+{
+    // 最小化中は currentExtent が 0×0 になる。swapchain と要求の大きさが前のままでも描かない（#62）
+    VkSurfaceCapabilitiesKHR surface = caps({.min = 2, .max = 0});
+    surface.currentExtent = {.width = 0, .height = 0};
+    const VkExtent2D window{.width = kWindowWidth, .height = kWindowHeight};
+    EXPECT_EQ(checkSurfaceExtent(window, surface, window), SurfaceExtentState::ZeroSize);
+}
+
+TEST(SwapchainConfigTest, KeepsSwapchainWhileSurfaceExtentIsSame)
+{
+    VkSurfaceCapabilitiesKHR surface = caps({.min = 2, .max = 0});
+    surface.currentExtent = {.width = kWindowWidth, .height = kWindowHeight};
+    const VkExtent2D window{.width = kWindowWidth, .height = kWindowHeight};
+    EXPECT_EQ(checkSurfaceExtent(window, surface, window), SurfaceExtentState::Unchanged);
+}
+
+TEST(SwapchainConfigTest, RecreatesWhenSurfaceExtentChanged)
+{
+    // 要求の大きさが前のままでも、surface の大きさが変わっていれば作り直す
+    VkSurfaceCapabilitiesKHR surface = caps({.min = 2, .max = 0});
+    surface.currentExtent = {.width = kWindowWidth, .height = kRequestedHeight};
+    const VkExtent2D window{.width = kWindowWidth, .height = kWindowHeight};
+    EXPECT_EQ(checkSurfaceExtent(window, surface, window), SurfaceExtentState::Changed);
+    // swapchain がまだ無い（大きさ 0）ときも作る
+    EXPECT_EQ(checkSurfaceExtent({}, surface, window), SurfaceExtentState::Changed);
+}
+
+TEST(SwapchainConfigTest, ComparesRequestedExtentWhenSurfaceExtentIsUndefined)
+{
+    VkSurfaceCapabilitiesKHR surface = caps({.min = 2, .max = 0});
+    surface.currentExtent = {.width = kUndefinedExtent, .height = kUndefinedExtent};
+    surface.minImageExtent = {.width = 1, .height = 1};
+    surface.maxImageExtent = {.width = kMaxExtent, .height = kMaxExtent};
+    const VkExtent2D window{.width = kWindowWidth, .height = kWindowHeight};
+    EXPECT_EQ(checkSurfaceExtent(window, surface, window), SurfaceExtentState::Unchanged);
+    EXPECT_EQ(checkSurfaceExtent(window,
+                                 surface,
+                                 {.width = kWindowWidth, .height = kRequestedHeight}),
+              SurfaceExtentState::Changed);
 }
 
 TEST(SwapchainConfigTest, PrefersOpaqueCompositeAlpha)
