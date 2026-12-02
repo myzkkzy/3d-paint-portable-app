@@ -24,6 +24,8 @@ add_library(ppa3d_rhi_vulkan STATIC
     SwapchainConfig.cpp
     TriangleRenderer.h
     TriangleRenderer.cpp
+    Vma.h
+    Vma.cpp
     Volk.cpp
 )
 add_library(ppa3d::rhi_vulkan ALIAS ppa3d_rhi_vulkan)
@@ -34,5 +36,11 @@ if(WIN32)
     target_compile_definitions(ppa3d_rhi_vulkan PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 endif()
 target_link_libraries(ppa3d_rhi_vulkan
-    PUBLIC ppa3d::rhi volk::volk_headers
+    PUBLIC ppa3d::rhi volk::volk_headers GPUOpen::VulkanMemoryAllocator
     PRIVATE ppa3d_compile_options)
+
+# GPU メモリは VMA で確保する（#28）。実装は Vma.cpp でビルドする。
+#   Vulkan の関数は Device が volk から渡す（vmaImportVulkanFunctionsFromVolk）ので、
+#   VMA 自身には読み込ませない
+set_source_files_properties(Vma.cpp PROPERTIES
+    COMPILE_DEFINITIONS "VMA_STATIC_VULKAN_FUNCTIONS=0;VMA_DYNAMIC_VULKAN_FUNCTIONS=0")

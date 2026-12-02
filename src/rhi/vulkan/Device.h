@@ -5,6 +5,7 @@
 //   描画と表示を同じ queue family でできること）を満たす GPU から 1 つ選び、device を作る。
 
 #include "rhi/vulkan/InitError.h"
+#include "rhi/vulkan/Vma.h"
 
 #include <volk.h>
 
@@ -38,8 +39,8 @@ struct DeviceDesc
     std::optional<std::uint32_t> gpuIndex;
 };
 
-/// VkDevice と描画・表示用の queue を持つ（RAII）。
-/// Instance より先に破棄すること。破棄時は GPU の処理の完了を待ってから device を破棄する
+/// VkDevice と描画・表示用の queue、GPU メモリの allocator（VMA）を持つ（RAII）。
+/// Instance より先に破棄すること。破棄時は GPU の処理の完了を待ってから allocator → device の順に破棄する
 class Device
 {
     struct Key
@@ -69,6 +70,9 @@ public:
 
     [[nodiscard]] const GpuInfo& gpu() const noexcept { return m_gpu; }
 
+    /// GPU メモリの allocator（VMA。#28）。確保したものは Device より先に解放すること
+    [[nodiscard]] VmaAllocator allocator() const noexcept { return m_allocator; }
+
     /// Vulkan のオブジェクトに名前を付ける（RenderDoc や Validation のメッセージに出る）。
     /// debug utils が無効なときは何もしない
     void setObjectName(VkObjectType type, std::uint64_t handle, std::string_view name) const;
@@ -85,6 +89,7 @@ private:
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
+    VmaAllocator m_allocator = nullptr;
     std::uint32_t m_queueFamily = 0;
     GpuInfo m_gpu;
     bool m_debugUtils = false;

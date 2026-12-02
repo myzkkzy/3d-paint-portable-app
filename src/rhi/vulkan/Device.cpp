@@ -36,6 +36,30 @@ struct PhysicalDeviceReport
     std::uint32_t queueFamily = 0;
 };
 
+/// GPU メモリの allocator（VMA）を作る。Vulkan の関数は volk で読み込んだものを渡す
+VmaAllocator createAllocator(VkInstance instance, VkPhysicalDevice physical_device, VkDevice device)
+{
+    VmaAllocatorCreateInfo create_info{};
+    create_info.instance = instance;
+    create_info.physicalDevice = physical_device;
+    create_info.device = device;
+    create_info.vulkanApiVersion = kRequiredApiVersion;
+
+    VmaVulkanFunctions functions{};
+    VkResult result = vmaImportVulkanFunctionsFromVolk(&create_info, &functions);
+    VmaAllocator allocator = nullptr;
+    if (result == VK_SUCCESS) {
+        create_info.pVulkanFunctions = &functions;
+        result = vmaCreateAllocator(&create_info, &allocator);
+    }
+    if (result != VK_SUCCESS) {
+        throw InitError(InitErrorCode::DeviceCreateFailed,
+                        std::format("Failed to create the GPU memory allocator (VkResult {})",
+                                    static_cast<int>(result)));
+    }
+    return allocator;
+}
+
 std::vector<VkPhysicalDevice> enumeratePhysicalDevices(VkInstance instance)
 {
     std::uint32_t count = 0;
@@ -280,6 +304,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     // device の関数をこの device 専用の入口で読み込む（ローダーの振り分けを省く）。device は 1 つだけ作る
     volkLoadDevice(device->m_device);
     vkGetDeviceQueue(device->m_device, report.queueFamily, 0, &device->m_queue);
+    device->m_allocator = createAllocator(instance.handle(), report.handle, device->m_device);
 
     device->setObjectName(VK_OBJECT_TYPE_INSTANCE, instance.handle(), "Instance");
     device->setObjectName(VK_OBJECT_TYPE_PHYSICAL_DEVICE, report.handle, report.info.name);
@@ -299,6 +324,9 @@ Device::~Device()
     if (m_device != VK_NULL_HANDLE) {
         // GPU の処理が残っていると破棄できないので、完了を待つ
         vkDeviceWaitIdle(m_device);
+        if (m_allocator != nullptr) {
+            vmaDestroyAllocator(m_allocator); // device より先に破棄する
+        }
         vkDestroyDevice(m_device, nullptr);
     }
 }

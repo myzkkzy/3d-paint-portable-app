@@ -89,6 +89,8 @@ find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016�
 # Vulkan のヘッダは vcpkg の vulkan-headers にそろえたいので、SDK を見に行かせない（#26）
 set(VOLK_PULL_IN_VULKAN OFF)
 find_package(volk CONFIG REQUIRED)    # rhi/vulkan だけが使う
+# VMA（GPU メモリの確保）。rhi/vulkan だけが使う。Vulkan のヘッダは volk と同じ vcpkg のものを使う（#28）
+find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 
 # ビルド用のフォルダは shaders-build にする（shaders/ は実行ファイルの隣の .spv の置き場所なので混ぜない）
 add_subdirectory(shaders shaders-build)
