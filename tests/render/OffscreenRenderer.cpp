@@ -240,8 +240,7 @@ Image OffscreenRenderer::render(rhi::vk::FrameRecorder& recorder, const rhi::Col
     return image;
 }
 
-void OffscreenRenderer::record(const rhi::vk::FrameRecorder& recorder,
-                               const rhi::Color& clear_color) const
+void OffscreenRenderer::record(rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color) const
 {
     const VkExtent2D extent{.width = m_desc.width, .height = m_desc.height};
 
@@ -283,7 +282,9 @@ void OffscreenRenderer::record(const rhi::vk::FrameRecorder& recorder,
         rendering.pDepthAttachment = &depth_attachment;
     }
     vkCmdBeginRendering(m_commandBuffer, &rendering);
-    recorder.record(m_commandBuffer, extent);
+    // 1 フレームずつ描いて完了を待つので、いつもフレーム 0 を使う
+    recorder.record(
+        rhi::vk::FrameContext{.commandBuffer = m_commandBuffer, .extent = extent, .frameIndex = 0});
     vkCmdEndRendering(m_commandBuffer);
 
     // 描き終わってから、バッファへ写せる layout に移す

@@ -61,8 +61,10 @@ bool TriangleRenderer::prepare(const RenderTargetFormats& formats)
     return true;
 }
 
-void TriangleRenderer::record(VkCommandBuffer command_buffer, VkExtent2D extent) const
+void TriangleRenderer::record(const FrameContext& frame)
 {
+    const VkCommandBuffer command_buffer = frame.commandBuffer;
+    const VkExtent2D extent = frame.extent;
     if (!m_pipeline) {
         return; // prepare に失敗した（呼び出し側が描かないので、ここには来ない）
     }

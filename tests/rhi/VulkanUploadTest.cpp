@@ -31,6 +31,7 @@ namespace {
 using ppa3d::core::LogSession;
 using ppa3d::rhi::vk::Buffer;
 using ppa3d::rhi::vk::BufferDesc;
+using ppa3d::rhi::vk::BufferMemory;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
 using ppa3d::rhi::vk::Instance;
@@ -351,7 +352,7 @@ TEST(VulkanUploadTest, UploadsBufferThroughStaging)
                                          BufferDesc{.size = kBufferBytes,
                                                     .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
                                                              | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                    .allowHostWrite = false,
+                                                    .memory = BufferMemory::DeviceOnly,
                                                     .name = "Test device-only buffer"}),
                           "Buffer::create");
             EXPECT_FALSE(buffer.hostWritable());
@@ -367,6 +368,64 @@ TEST(VulkanUploadTest, UploadsBufferThroughStaging)
         }
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+}
+
+TEST(VulkanUploadTest, WritesHostVisibleBufferDirectly)
+{
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const Gpu gpu;
+        {
+            Readback readback(*gpu.device);
+            // 毎フレーム書き換える UBO と同じ作り方（#31、ADR-025）
+            const Buffer buffer
+                = require(Buffer::create(*gpu.device,
+                                         BufferDesc{.size = kBufferBytes,
+                                                    .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
+                                                             | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                    .memory = BufferMemory::HostVisible,
+                                                    .name = "Test host-visible buffer"}),
+                          "Buffer::create");
+            EXPECT_TRUE(buffer.hostWritable());
+
+            // 全体を書いてから、途中の一部だけを書き換える（Uploader を通さない）
+            std::vector<std::byte> expected = pattern(kBufferBytes, 1);
+            ASSERT_TRUE(buffer.write(expected));
+            const std::vector<std::byte> part = pattern(kPartBytes, 2);
+            ASSERT_TRUE(buffer.write(part, kPartOffset));
+            std::memcpy(&expected[kPartOffset], part.data(), part.size());
+            EXPECT_EQ(readback.read(buffer), expected);
+
+            // 範囲外は書かない
+            EXPECT_FALSE(buffer.write(pattern(kBufferBytes + 1, 0)));
+            EXPECT_FALSE(buffer.write(part, kBufferBytes - kPartBytes + 1));
+            EXPECT_EQ(readback.read(buffer), expected);
+        }
+        // 範囲外の書き込みは Error のログだけで、Validation のメッセージは出ない
+        for (const LogEntry& entry : capture.vulkanProblems()) {
+            EXPECT_EQ(entry.message.find("Validation"), std::string::npos) << entry.message;
+        }
+    }
+}
+
+TEST(VulkanUploadTest, RefusesToWriteDeviceOnlyBuffer)
+{
+    LogCapture capture;
+    const LogSession session(capture.config());
+    const Gpu gpu;
+    const Buffer buffer
+        = require(Buffer::create(*gpu.device,
+                                 BufferDesc{.size = kChunkBytes,
+                                            .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                            .memory = BufferMemory::DeviceOnly,
+                                            .name = "Device-only"}),
+                  "Buffer::create");
+    // CPU から書けないメモリには書かない（Uploader のステージングを使う）
+    EXPECT_FALSE(buffer.write(pattern(kChunkBytes, 0)));
+    for (const LogEntry& entry : capture.vulkanProblems()) {
+        EXPECT_EQ(entry.message.find("Validation"), std::string::npos) << entry.message;
     }
 }
 

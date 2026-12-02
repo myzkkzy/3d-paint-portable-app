@@ -1,4 +1,4 @@
-// ウィンドウの surface と swapchain（#23、#24、#25）、三角形の描画（#27）
+// ウィンドウの surface と swapchain（#23、#24、#25）、三角形の描画（#27）、メッシュの描画（#31）
 //   実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
 //   rhi のテストは Qt を使わないので、Win32 の API で直接ウィンドウを作る
 
@@ -6,13 +6,16 @@
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
+#include "rhi/vulkan/MeshRenderer.h"
 #include "rhi/vulkan/Surface.h"
 #include "rhi/vulkan/TriangleRenderer.h"
+#include "rhi/vulkan/Uploader.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <windows.h>
@@ -29,8 +32,10 @@ using ppa3d::rhi::vk::DeviceDesc;
 using ppa3d::rhi::vk::InitError;
 using ppa3d::rhi::vk::InitErrorCode;
 using ppa3d::rhi::vk::Instance;
+using ppa3d::rhi::vk::MeshRenderer;
 using ppa3d::rhi::vk::Surface;
 using ppa3d::rhi::vk::TriangleRenderer;
+using ppa3d::rhi::vk::Uploader;
 using ppa3d::test::describe;
 using ppa3d::test::LogCapture;
 using ppa3d::test::LogEntry;
@@ -325,6 +330,45 @@ TEST(VulkanSurfaceTest, RendersTriangleWhileResizingAndMinimizing)
             EXPECT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
         }
         // pipeline の作成・描画・作り直し・破棄までの Validation Layer の警告・エラーがゼロであること
+        const std::vector<LogEntry> problems = capture.vulkanProblems();
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+}
+
+TEST(VulkanSurfaceTest, RendersMeshWhileResizingAndMinimizing)
+{
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        std::optional<Uploader> uploader = Uploader::create(*device);
+        if (!uploader) {
+            FAIL() << "Uploader::create failed";
+        }
+        // 立方体（#31）を、フレームごとの UBO と深度テストで描く
+        const auto mesh = MeshRenderer::create(*device,
+                                               *uploader,
+                                               PPA3D_SHADER_DIR,
+                                               ppa3d::rhi::vk::coloredCube());
+        const TestWindow window;
+        window.show();
+        {
+            // surface は renderer より先に破棄する
+            const auto surface = Surface::create(*instance, *device, window.desc(), mesh.get());
+            const Color color{.r = 0.0242F, .g = 0.0242F, .b = 0.0242F};
+            ASSERT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
+            // 縦横比が変わっても描ける（UBO はフレームごとに書き直す）
+            for (const WindowSize size : kResizeSteps) {
+                window.resize(size);
+                EXPECT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
+            }
+            window.minimize();
+            EXPECT_EQ(surface->renderFrame(window.frame(color)), FrameResult::Skipped);
+            window.restore();
+            EXPECT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
+        }
+        // バッファ・descriptor・pipeline の作成から描画・破棄までの Validation Layer の警告・エラーがゼロであること
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);
     }

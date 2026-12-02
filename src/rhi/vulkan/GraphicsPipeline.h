@@ -7,6 +7,7 @@
 #include <volk.h>
 
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace ppa3d::rhi::vk {
@@ -24,12 +25,19 @@ struct GraphicsPipelineDesc
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
     /// 深度テストと深度の書き込みをするか（reverse-Z：手前ほど大きい値で、GREATER で比べる。ADR-024）
     bool depthTest = false;
+    /// 頂点バッファの並び（空なら頂点バッファを使わない。頂点はシェーダーが gl_VertexIndex から決める）
+    std::span<const VkVertexInputBindingDescription> vertexBindings;
+    std::span<const VkVertexInputAttributeDescription> vertexAttributes;
+    /// descriptor set layout（set 0 から順に。空なら descriptor を使わない）
+    std::span<const VkDescriptorSetLayout> setLayouts;
+    /// 隠す面（VK_CULL_MODE_BACK_BIT で裏向きの面を描かない）。表は反時計回り（glTF と同じ。ADR-025）
+    VkCullModeFlags cullMode = VK_CULL_MODE_NONE;
     /// デバッグ用の名前（debug utils）
     std::string_view name;
 };
 
 /// VkPipeline と VkPipelineLayout（RAII。ムーブだけできる）。Device より先に破棄すること。
-/// 今は頂点入力・descriptor を使わない（M2 で足す）
+/// push constant はまだ使わない
 class GraphicsPipeline
 {
 public:

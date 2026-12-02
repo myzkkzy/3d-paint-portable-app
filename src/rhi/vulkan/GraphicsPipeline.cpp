@@ -25,9 +25,11 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     GraphicsPipeline pipeline;
     pipeline.m_device = device.handle();
 
-    // descriptor と push constant はまだ使わない（M2 のカメラ UBO で足す）
+    // push constant はまだ使わない
     VkPipelineLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout_info.setLayoutCount = static_cast<std::uint32_t>(desc.setLayouts.size());
+    layout_info.pSetLayouts = desc.setLayouts.data();
     VkResult result = vkCreatePipelineLayout(device.handle(),
                                              &layout_info,
                                              nullptr,
@@ -53,9 +55,14 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     stages[1].module = desc.fragmentShader;
     stages[1].pName = "main";
 
-    // 頂点バッファは使わない（頂点はシェーダーが gl_VertexIndex から決める）
     VkPipelineVertexInputStateCreateInfo vertex_input{};
     vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertex_input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(
+        desc.vertexBindings.size());
+    vertex_input.pVertexBindingDescriptions = desc.vertexBindings.data();
+    vertex_input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(
+        desc.vertexAttributes.size());
+    vertex_input.pVertexAttributeDescriptions = desc.vertexAttributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo input_assembly{};
     input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -70,7 +77,8 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     VkPipelineRasterizationStateCreateInfo rasterization{};
     rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     rasterization.polygonMode = VK_POLYGON_MODE_FILL;
-    rasterization.cullMode = VK_CULL_MODE_NONE; // 背面カリングはメッシュの表示（M2）で決める
+    rasterization.cullMode = desc.cullMode;
+    // 表は反時計回り（glTF と同じ）。投影行列で y を反転しているので、Vulkan でも反時計回りが表になる（ADR-025）
     rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rasterization.lineWidth = 1.0F;
 
