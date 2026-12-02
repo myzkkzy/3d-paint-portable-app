@@ -27,6 +27,21 @@ namespace ppa3d::rhi::vk {
 [[nodiscard]] VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& caps,
                                       VkExtent2D requested) noexcept;
 
+/// 今の swapchain のまま描けるか（フレームごとの判定。#62）
+enum class SurfaceExtentState : std::uint8_t {
+    Unchanged, ///< 今の swapchain のまま描ける
+    Changed,   ///< surface の大きさが変わった。作り直してから描く
+    ZeroSize,  ///< 大きさが 0（最小化中など）。描かない
+};
+
+/// 今の swapchain の大きさを、surface の大きさ（caps と requested から chooseExtent で決まる大きさ）
+/// と比べる。ドライバによっては最小化中も acquire / present が成功する（VK_ERROR_OUT_OF_DATE_KHR を
+/// 返さない）ので、フレームごとに surface の大きさで判断する。
+/// 大きさの引数は取り違えやすいので、間に caps を挟んでいる
+[[nodiscard]] SurfaceExtentState checkSurfaceExtent(VkExtent2D swapchain_extent,
+                                                    const VkSurfaceCapabilitiesKHR& caps,
+                                                    VkExtent2D requested) noexcept;
+
 /// ウィンドウとの合成方法。不透明（OPAQUE）を優先し、無ければ対応している最初のもの
 [[nodiscard]] VkCompositeAlphaFlagBitsKHR chooseCompositeAlpha(
     VkCompositeAlphaFlagsKHR supported) noexcept;

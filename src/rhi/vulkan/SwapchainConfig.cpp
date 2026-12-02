@@ -73,6 +73,20 @@ VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D request
     };
 }
 
+SurfaceExtentState checkSurfaceExtent(VkExtent2D swapchain_extent,
+                                      const VkSurfaceCapabilitiesKHR& caps,
+                                      VkExtent2D requested) noexcept
+{
+    const VkExtent2D extent = chooseExtent(caps, requested);
+    if (extent.width == 0 || extent.height == 0) {
+        return SurfaceExtentState::ZeroSize;
+    }
+    if (extent.width != swapchain_extent.width || extent.height != swapchain_extent.height) {
+        return SurfaceExtentState::Changed;
+    }
+    return SurfaceExtentState::Unchanged;
+}
+
 VkCompositeAlphaFlagBitsKHR chooseCompositeAlpha(VkCompositeAlphaFlagsKHR supported) noexcept
 {
     constexpr std::array<VkCompositeAlphaFlagBitsKHR, 4> kOrder{

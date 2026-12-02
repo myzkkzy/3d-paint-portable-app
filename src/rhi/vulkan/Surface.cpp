@@ -407,9 +407,26 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
 
 rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
 {
+    // surface の今の大きさを毎フレーム調べる。最小化中に acquire / present が成功する
+    // ドライバ（Intel など）もあるので、VK_ERROR_OUT_OF_DATE_KHR だけに頼らない（#62）
+    VkSurfaceCapabilitiesKHR caps{};
+    if (!succeeded(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_device->physicalDevice(),
+                                                             m_surface,
+                                                             &caps),
+                   "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) {
+        return rhi::FrameResult::Failed;
+    }
+    const VkExtent2D requested{.width = frame.width, .height = frame.height};
+    const SurfaceExtentState extent_state = checkSurfaceExtent(m_extent, caps, requested);
+    if (extent_state == SurfaceExtentState::ZeroSize) {
+        // swapchain は残しておき、元の大きさに戻ったらそのまま使う
+        return rhi::FrameResult::Skipped;
+    }
+
     const bool size_changed = frame.width != m_requestedExtent.width
                               || frame.height != m_requestedExtent.height;
-    if (m_swapchain == VK_NULL_HANDLE || m_needsRecreate || size_changed) {
+    if (m_swapchain == VK_NULL_HANDLE || m_needsRecreate || size_changed
+        || extent_state == SurfaceExtentState::Changed) {
         switch (recreateSwapchain(frame)) {
         case SwapchainStatus::Ready:
             break;
