@@ -16,6 +16,8 @@ ppa3d_add_shaders(ppa3d_shaders
     SOURCES
         triangle.vert
         triangle.frag
+        mesh.vert
+        mesh.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
 target_sources(ppa3d_shaders PRIVATE include/color.glsl)

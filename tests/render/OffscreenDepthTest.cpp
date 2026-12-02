@@ -29,6 +29,7 @@ using ppa3d::core::LogSession;
 using ppa3d::rhi::Color;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
+using ppa3d::rhi::vk::FrameContext;
 using ppa3d::rhi::vk::FrameRecorder;
 using ppa3d::rhi::vk::GraphicsPipeline;
 using ppa3d::rhi::vk::GraphicsPipelineDesc;
@@ -113,8 +114,10 @@ public:
         return m_pipeline.has_value();
     }
 
-    void record(VkCommandBuffer command_buffer, VkExtent2D extent) const override
+    void record(const FrameContext& frame) override
     {
+        const VkCommandBuffer command_buffer = frame.commandBuffer;
+        const VkExtent2D extent = frame.extent;
         if (!m_pipeline) {
             return;
         }

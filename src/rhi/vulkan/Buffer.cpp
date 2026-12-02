@@ -3,7 +3,9 @@
 #include "core/Log.h"
 #include "rhi/vulkan/Device.h"
 
+#include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,15 +34,24 @@ std::optional<Buffer> Buffer::create(const Device& device, const BufferDesc& des
     buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     VmaAllocationCreateInfo alloc_info{};
-    if (desc.allowHostWrite) {
+    switch (desc.memory) {
+    case BufferMemory::Device:
         // CPU から順に書くだけのメモリ。DEVICE_LOCAL かつ HOST_VISIBLE があれば VMA がそれを選び、
         // 無ければ（外部 GPU で Resizable BAR が無効など）GPU だけが読むメモリにして、ステージングで送る
         alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
         alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
                            | VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT
                            | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-    } else {
+        break;
+    case BufferMemory::DeviceOnly:
         alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        break;
+    case BufferMemory::HostVisible:
+        // CPU から書けることが必須（VMA は HOST_VISIBLE なメモリだけから選ぶ）
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
+        alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
+                           | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        break;
     }
 
     Buffer buffer;
@@ -66,7 +77,7 @@ std::optional<Buffer> Buffer::create(const Device& device, const BufferDesc& des
 
     VkMemoryPropertyFlags properties = 0;
     vmaGetAllocationMemoryProperties(device.allocator(), buffer.m_allocation, &properties);
-    buffer.m_hostWritable = desc.allowHostWrite
+    buffer.m_hostWritable = desc.memory != BufferMemory::DeviceOnly
                             && (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
 
     device.setObjectName(VK_OBJECT_TYPE_BUFFER, buffer.m_buffer, desc.name);
@@ -76,6 +87,37 @@ std::optional<Buffer> Buffer::create(const Device& device, const BufferDesc& des
                desc.size,
                buffer.m_hostWritable ? "host-writable" : "device-only");
     return buffer;
+}
+
+bool Buffer::write(std::span<const std::byte> data, VkDeviceSize offset) const
+{
+    if (!m_hostWritable) {
+        log::error(kLogCategory, "Buffer {} cannot be written by the CPU", m_name);
+        return false;
+    }
+    if (data.empty() || offset > m_size || data.size() > m_size - offset) {
+        log::error(kLogCategory,
+                   "Write to buffer {} is out of range ({} bytes at offset {}, buffer size {})",
+                   m_name,
+                   data.size(),
+                   offset,
+                   m_size);
+        return false;
+    }
+    // host coherent でないメモリのこともあるので、書いた後に flush する（vmaCopyMemoryToAllocation が行う）
+    const VkResult result = vmaCopyMemoryToAllocation(m_allocator,
+                                                      data.data(),
+                                                      m_allocation,
+                                                      offset,
+                                                      data.size());
+    if (result != VK_SUCCESS) {
+        log::error(kLogCategory,
+                   "Failed to write buffer {} (VkResult {})",
+                   m_name,
+                   static_cast<int>(result));
+        return false;
+    }
+    return true;
 }
 
 Buffer::~Buffer()

@@ -22,6 +22,8 @@ add_library(ppa3d_rhi_vulkan STATIC
     InitError.h
     Instance.h
     Instance.cpp
+    MeshRenderer.h
+    MeshRenderer.cpp
     ShaderModule.h
     ShaderModule.cpp
     Surface.h

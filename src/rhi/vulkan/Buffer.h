@@ -8,7 +8,10 @@
 
 #include <volk.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -16,15 +19,25 @@ namespace ppa3d::rhi::vk {
 
 class Device;
 
+/// バッファのメモリの種類（ADR-023、ADR-025）
+enum class BufferMemory : std::uint8_t {
+    /// GPU のメモリ。CPU から直接書けるメモリ（DEVICE_LOCAL かつ HOST_VISIBLE）があればそれを選び、
+    /// Uploader はステージングを省く。無ければステージングで送る（頂点・インデックスなど）
+    Device,
+    /// GPU だけが読むメモリ。いつもステージングで送る（ステージングの経路のテストにも使う）
+    DeviceOnly,
+    /// CPU からいつでも書けるメモリ（常に map しておく）。毎フレーム書き換える UBO など。
+    /// Buffer::write で書く
+    HostVisible,
+};
+
 struct BufferDesc
 {
     /// バイト数（0 は不可）
     VkDeviceSize size = 0;
     /// 使い道（VK_BUFFER_USAGE_VERTEX_BUFFER_BIT など）。転送先（TRANSFER_DST）は自動で足す
     VkBufferUsageFlags usage = 0;
-    /// CPU から直接書けるメモリを選んでよいか。false ならいつもステージングを通して送る
-    /// （GPU だけが読むメモリに置く。ステージングの経路のテストにも使う）
-    bool allowHostWrite = true;
+    BufferMemory memory = BufferMemory::Device;
     /// デバッグ用の名前（debug utils とログ）
     std::string_view name;
 };
@@ -49,8 +62,12 @@ public:
     [[nodiscard]] VkDeviceSize size() const noexcept { return m_size; }
     [[nodiscard]] const std::string& name() const noexcept { return m_name; }
 
-    /// CPU から直接書けるメモリに確保されたか（Uploader がステージングを省く）
+    /// CPU から直接書けるメモリに確保されたか（Uploader がステージングを省く。HostVisible ならいつも true）
     [[nodiscard]] bool hostWritable() const noexcept { return m_hostWritable; }
+
+    /// data を offset バイト目から CPU で書き込む（hostWritable なバッファだけ）。
+    /// GPU がこのバッファを使っている間に呼ばないこと。範囲外・書けないバッファは false（理由はログに出す）
+    [[nodiscard]] bool write(std::span<const std::byte> data, VkDeviceSize offset = 0) const;
 
 private:
     Buffer() = default;

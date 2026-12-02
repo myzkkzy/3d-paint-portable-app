@@ -48,7 +48,7 @@ public:
 
 private:
     void destroy() noexcept;
-    void record(const rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color) const;
+    void record(rhi::vk::FrameRecorder& recorder, const rhi::Color& clear_color) const;
 
     const rhi::vk::Device* m_device = nullptr;
     OffscreenDesc m_desc;

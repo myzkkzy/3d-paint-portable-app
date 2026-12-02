@@ -2,6 +2,7 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
 add_executable(ppa3d_core_tests
+    core/CameraTest.cpp
     core/LogTest.cpp
     core/VersionTest.cpp
     core/StrokeSampleTest.cpp
@@ -18,6 +19,7 @@ gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 add_executable(ppa3d_rhi_vulkan_tests
     rhi/GpuSelectionTest.cpp
     rhi/DepthFormatTest.cpp
+    rhi/MeshDataTest.cpp
     rhi/SwapchainConfigTest.cpp
 )
 target_link_libraries(ppa3d_rhi_vulkan_tests PRIVATE
@@ -94,7 +96,10 @@ ppa3d_add_shaders(ppa3d_test_shaders
         render/shaders/overlap.frag
 )
 add_executable(ppa3d_render_gpu_tests
+    render/ReferenceImage.h
+    render/ReferenceImage.cpp
     render/OffscreenDepthTest.cpp
+    render/OffscreenMeshTest.cpp
     render/OffscreenTriangleTest.cpp
 )
 target_compile_definitions(ppa3d_render_gpu_tests PRIVATE

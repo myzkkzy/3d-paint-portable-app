@@ -591,7 +591,7 @@ rhi::FrameResult Surface::abandonFrame(const Frame& frame, bool fence_reset)
 
 void Surface::recordFrame(VkCommandBuffer command_buffer,
                           std::uint32_t image_index,
-                          const rhi::Color& color) const
+                          const rhi::Color& color)
 {
     const VkImage image = m_images.at(image_index);
 
@@ -635,7 +635,10 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
     }
     vkCmdBeginRendering(command_buffer, &rendering);
     if (m_recorder != nullptr) {
-        m_recorder->record(command_buffer, m_extent);
+        // このフレームの fence は記録の前に待っている（renderOnce）
+        m_recorder->record(FrameContext{.commandBuffer = command_buffer,
+                                        .extent = m_extent,
+                                        .frameIndex = m_frameIndex});
     }
     vkCmdEndRendering(command_buffer);
 

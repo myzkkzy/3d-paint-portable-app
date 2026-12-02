@@ -266,17 +266,8 @@ bool Uploader::upload(const Buffer& dst, std::span<const std::byte> data, VkDevi
 
     if (dst.hostWritable()) {
         // CPU から直接書ける GPU のメモリ：ステージングを省く。書いた内容は次の送信から GPU に見える
-        const VkResult result = vmaCopyMemoryToAllocation(m_device->allocator(),
-                                                          data.data(),
-                                                          dst.allocation(),
-                                                          offset,
-                                                          data.size());
-        if (result != VK_SUCCESS) {
-            log::error(kLogCategory,
-                       "Failed to write buffer {} (VkResult {})",
-                       dst.name(),
-                       static_cast<int>(result));
-            return false;
+        if (!dst.write(data, offset)) {
+            return false; // 理由はログに出ている
         }
         log::trace(kLogCategory, "Uploaded {} bytes to {} directly", data.size(), dst.name());
         return true;

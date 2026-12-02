@@ -43,7 +43,7 @@ public:
     /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す。
     /// 深度テストは使わない（深度バッファがあれば形式だけ合わせる）
     [[nodiscard]] bool prepare(const RenderTargetFormats& formats) override;
-    void record(VkCommandBuffer command_buffer, VkExtent2D extent) const override;
+    void record(const FrameContext& frame) override;
 
     /// pipeline を作った形式（まだ作っていなければどちらも VK_FORMAT_UNDEFINED）
     [[nodiscard]] const RenderTargetFormats& formats() const noexcept { return m_formats; }

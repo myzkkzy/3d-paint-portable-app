@@ -1,12 +1,14 @@
 #include "app/MainWindow.h"
 #include "app/PortableSettings.h"
 #include "app/QtLogBridge.h"
+#include "core/Camera.h"
 #include "core/Log.h"
 #include "core/Version.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
+#include "rhi/vulkan/MeshRenderer.h"
 #include "rhi/vulkan/Surface.h"
-#include "rhi/vulkan/TriangleRenderer.h"
+#include "rhi/vulkan/Uploader.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -82,6 +84,9 @@ QString vulkanInitErrorText(ppa3d::rhi::vk::InitErrorCode code)
     case InitErrorCode::SurfaceCreateFailed:
         reason = QCoreApplication::translate("Startup", "Failed to prepare the window for drawing.");
         break;
+    case InitErrorCode::ResourceCreateFailed:
+        reason = QCoreApplication::translate("Startup", "Failed to prepare the data for drawing.");
+        break;
     case InitErrorCode::ShaderLoadFailed:
         // 配布物の shaders/ が欠けている（展開の失敗など）ことが多い。ドライバの問題ではない
         reason = QCoreApplication::translate("Startup", "Failed to load the shaders.");
@@ -94,14 +99,25 @@ QString vulkanInitErrorText(ppa3d::rhi::vk::InitErrorCode code)
     return reason + QStringLiteral("\n\n") + remedy;
 }
 
-/// Vulkan の instance と device、描く中身。宣言と逆の順（triangle → device → instance）に破棄される
+/// Vulkan の instance と device、描く中身。宣言と逆の順（mesh → device → instance）に破棄される
 struct VulkanContext
 {
     std::unique_ptr<ppa3d::rhi::vk::Instance> instance;
     std::unique_ptr<ppa3d::rhi::vk::Device> device;
-    /// M1 の描画の確認用（#27）。M2 で render::Renderer に置き換える（ADR-019）
-    std::unique_ptr<ppa3d::rhi::vk::TriangleRenderer> triangle;
+    /// 色付きの立方体（#31）。glTF の読込（#32）とカメラ操作（#33）で中身を替え、
+    /// render::Renderer ができたら置き換える（ADR-019、ADR-025）
+    std::unique_ptr<ppa3d::rhi::vk::MeshRenderer> mesh;
 };
+
+/// 立方体を斜め上から見るカメラ（#33 でマウスで動かせるようにする）
+ppa3d::core::Camera initialCamera()
+{
+    const glm::vec3 position{2.0F, 1.5F, 2.5F};
+    ppa3d::core::Camera camera;
+    camera.position = position;
+    camera.target = glm::vec3(0.0F);
+    return camera;
+}
 
 /// シェーダー（.spv）の置き場所：実行ファイルの隣の shaders/（architecture.md 4.3）
 std::filesystem::path shaderDirectory()
@@ -147,8 +163,16 @@ bool createVulkan(VulkanContext& context)
         ppa3d::rhi::vk::DeviceDesc device_desc;
         device_desc.gpuIndex = requestedGpuIndex();
         context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
-        context.triangle = ppa3d::rhi::vk::TriangleRenderer::create(*context.device,
-                                                                    shaderDirectory());
+        auto uploader = ppa3d::rhi::vk::Uploader::create(*context.device);
+        if (!uploader) {
+            throw ppa3d::rhi::vk::InitError(ppa3d::rhi::vk::InitErrorCode::ResourceCreateFailed,
+                                            "Failed to create the uploader");
+        }
+        context.mesh = ppa3d::rhi::vk::MeshRenderer::create(*context.device,
+                                                            *uploader,
+                                                            shaderDirectory(),
+                                                            ppa3d::rhi::vk::coloredCube());
+        context.mesh->setCamera(initialCamera());
         return true;
     } catch (const ppa3d::rhi::vk::InitError& e) {
         ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
@@ -240,7 +264,7 @@ int run(int argc, char** argv)
                 return ppa3d::rhi::vk::Surface::create(*vulkan.instance,
                                                        *vulkan.device,
                                                        desc,
-                                                       vulkan.triangle.get());
+                                                       vulkan.mesh.get());
             };
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
             window.show();
