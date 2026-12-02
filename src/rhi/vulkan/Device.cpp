@@ -1,6 +1,7 @@
 #include "rhi/vulkan/Device.h"
 
 #include "core/Log.h"
+#include "rhi/vulkan/DepthFormat.h"
 #include "rhi/vulkan/GpuSelection.h"
 #include "rhi/vulkan/Instance.h"
 
@@ -34,6 +35,7 @@ struct PhysicalDeviceReport
     GpuCandidate candidate;
     GpuInfo info;
     std::uint32_t queueFamily = 0;
+    VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 };
 
 /// GPU メモリの allocator（VMA）を作る。Vulkan の関数は volk で読み込んだものを渡す
@@ -118,10 +120,21 @@ std::optional<std::uint32_t> findQueueFamily(VkPhysicalDevice device)
     return std::nullopt;
 }
 
+/// 深度バッファに使える形式（ADR-024）
+std::optional<VkFormat> findDepthFormat(VkPhysicalDevice device)
+{
+    return chooseDepthFormat([device](VkFormat format) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(device, format, &properties);
+        return properties.optimalTilingFeatures;
+    });
+}
+
 /// 必須の機能を確かめる。足りないものがあれば理由（英語）を返す
 std::string unsupportedReason(VkPhysicalDevice device,
                               std::uint32_t api_version,
-                              const std::optional<std::uint32_t>& queue_family)
+                              const std::optional<std::uint32_t>& queue_family,
+                              const std::optional<VkFormat>& depth_format)
 {
     if (api_version < kRequiredApiVersion) {
         return std::format("supports only Vulkan {} ({} required)",
@@ -150,6 +163,9 @@ std::string unsupportedReason(VkPhysicalDevice device,
 
     if (!queue_family) {
         return "no queue family supports both graphics and presentation";
+    }
+    if (!depth_format) {
+        return "no depth format can be both rendered to and sampled";
     }
     return {};
 }
@@ -181,13 +197,16 @@ PhysicalDeviceReport inspect(VkPhysicalDevice device, std::uint32_t index)
 
     const std::optional<std::uint32_t> queue_family = findQueueFamily(device);
     report.queueFamily = queue_family.value_or(0);
+    const std::optional<VkFormat> depth_format = findDepthFormat(device);
+    report.depthFormat = depth_format.value_or(VK_FORMAT_UNDEFINED);
 
     report.candidate.index = index;
     report.candidate.name = report.info.name;
     report.candidate.type = properties.deviceType;
     report.candidate.unsupportedReason = unsupportedReason(device,
                                                            properties.apiVersion,
-                                                           queue_family);
+                                                           queue_family,
+                                                           depth_format);
     return report;
 }
 
@@ -290,6 +309,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     auto device = std::make_unique<Device>(Key{});
     device->m_physicalDevice = report.handle;
     device->m_queueFamily = report.queueFamily;
+    device->m_depthFormat = report.depthFormat;
     device->m_gpu = report.info;
     device->m_debugUtils = instance.validationEnabled();
 
@@ -312,10 +332,11 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     device->setObjectName(VK_OBJECT_TYPE_QUEUE, device->m_queue, "Graphics/present queue");
 
     log::info(kLogCategory,
-              "Using GPU {}: {} (queue family {})",
+              "Using GPU {}: {} (queue family {}, depth VkFormat {})",
               report.info.index,
               report.info.name,
-              report.queueFamily);
+              report.queueFamily,
+              static_cast<int>(report.depthFormat));
     return device;
 }
 

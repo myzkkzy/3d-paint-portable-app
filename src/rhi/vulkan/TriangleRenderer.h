@@ -40,12 +40,13 @@ public:
     TriangleRenderer(TriangleRenderer&&) = delete;
     TriangleRenderer& operator=(TriangleRenderer&&) = delete;
 
-    /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す
-    [[nodiscard]] bool prepare(VkFormat color_format) override;
+    /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す。
+    /// 深度テストは使わない（深度バッファがあれば形式だけ合わせる）
+    [[nodiscard]] bool prepare(const RenderTargetFormats& formats) override;
     void record(VkCommandBuffer command_buffer, VkExtent2D extent) const override;
 
-    /// pipeline を作った形式（まだ作っていなければ VK_FORMAT_UNDEFINED）
-    [[nodiscard]] VkFormat colorFormat() const noexcept { return m_colorFormat; }
+    /// pipeline を作った形式（まだ作っていなければどちらも VK_FORMAT_UNDEFINED）
+    [[nodiscard]] const RenderTargetFormats& formats() const noexcept { return m_formats; }
 
 private:
     const Device* m_device = nullptr;
@@ -53,7 +54,7 @@ private:
     ShaderModule m_fragmentShader;
     // shader module より後に宣言し、先に破棄する
     std::optional<GraphicsPipeline> m_pipeline;
-    VkFormat m_colorFormat = VK_FORMAT_UNDEFINED;
+    RenderTargetFormats m_formats;
 };
 
 } // namespace ppa3d::rhi::vk

@@ -32,9 +32,9 @@ std::unique_ptr<TriangleRenderer> TriangleRenderer::create(const Device& device,
     return renderer;
 }
 
-bool TriangleRenderer::prepare(VkFormat color_format)
+bool TriangleRenderer::prepare(const RenderTargetFormats& formats)
 {
-    if (m_pipeline && color_format == m_colorFormat) {
+    if (m_pipeline && formats == m_formats) {
         return true;
     }
     if (m_pipeline) {
@@ -44,19 +44,20 @@ bool TriangleRenderer::prepare(VkFormat color_format)
             return false;
         }
         m_pipeline.reset();
-        m_colorFormat = VK_FORMAT_UNDEFINED;
+        m_formats = RenderTargetFormats{};
     }
 
     GraphicsPipelineDesc desc;
     desc.vertexShader = m_vertexShader.handle();
     desc.fragmentShader = m_fragmentShader.handle();
-    desc.colorFormat = color_format;
+    desc.colorFormat = formats.color;
+    desc.depthFormat = formats.depth;
     desc.name = "Triangle pipeline";
     m_pipeline = GraphicsPipeline::create(*m_device, desc);
     if (!m_pipeline) {
         return false; // 理由はログに出ている
     }
-    m_colorFormat = color_format;
+    m_formats = formats;
     return true;
 }
 

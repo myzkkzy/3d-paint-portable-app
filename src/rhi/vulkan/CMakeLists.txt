@@ -8,6 +8,10 @@
 add_library(ppa3d_rhi_vulkan STATIC
     Buffer.h
     Buffer.cpp
+    DepthBuffer.h
+    DepthBuffer.cpp
+    DepthFormat.h
+    DepthFormat.cpp
     Device.h
     Device.cpp
     FrameRecorder.h

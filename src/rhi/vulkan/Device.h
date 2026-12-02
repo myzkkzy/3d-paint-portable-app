@@ -70,6 +70,9 @@ public:
 
     [[nodiscard]] const GpuInfo& gpu() const noexcept { return m_gpu; }
 
+    /// 深度バッファの形式（#30、ADR-024）。深度の描画先にでき、シェーダーから読める形式
+    [[nodiscard]] VkFormat depthFormat() const noexcept { return m_depthFormat; }
+
     /// GPU メモリの allocator（VMA。#28）。確保したものは Device より先に解放すること
     [[nodiscard]] VmaAllocator allocator() const noexcept { return m_allocator; }
 
@@ -91,6 +94,7 @@ private:
     VkQueue m_queue = VK_NULL_HANDLE;
     VmaAllocator m_allocator = nullptr;
     std::uint32_t m_queueFamily = 0;
+    VkFormat m_depthFormat = VK_FORMAT_UNDEFINED;
     GpuInfo m_gpu;
     bool m_debugUtils = false;
 };

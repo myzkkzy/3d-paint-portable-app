@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
+#include "rhi/vulkan/FrameRecorder.h"
 #include "rhi/vulkan/InitError.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/ShaderModule.h"
@@ -23,6 +24,7 @@ using ppa3d::rhi::vk::DeviceDesc;
 using ppa3d::rhi::vk::InitError;
 using ppa3d::rhi::vk::InitErrorCode;
 using ppa3d::rhi::vk::Instance;
+using ppa3d::rhi::vk::RenderTargetFormats;
 using ppa3d::rhi::vk::ShaderModule;
 using ppa3d::rhi::vk::TriangleRenderer;
 using ppa3d::test::describe;
@@ -130,15 +132,20 @@ TEST(VulkanPipelineTest, CreatesTrianglePipelineForEachFormat)
         const auto device = Device::create(*instance, DeviceDesc{});
         {
             const auto triangle = TriangleRenderer::create(*device, PPA3D_SHADER_DIR);
-            EXPECT_EQ(triangle->colorFormat(), VK_FORMAT_UNDEFINED); // pipeline は prepare で作る
+            // pipeline は prepare で作る
+            EXPECT_EQ(triangle->formats(), RenderTargetFormats{});
 
-            ASSERT_TRUE(triangle->prepare(VK_FORMAT_B8G8R8A8_SRGB));
-            EXPECT_EQ(triangle->colorFormat(), VK_FORMAT_B8G8R8A8_SRGB);
-            ASSERT_TRUE(triangle->prepare(VK_FORMAT_B8G8R8A8_SRGB)); // 同じ形式なら作り直さない
+            const RenderTargetFormats bgra{.color = VK_FORMAT_B8G8R8A8_SRGB,
+                                           .depth = device->depthFormat()};
+            ASSERT_TRUE(triangle->prepare(bgra));
+            EXPECT_EQ(triangle->formats(), bgra);
+            ASSERT_TRUE(triangle->prepare(bgra)); // 同じ形式なら作り直さない
 
             // 形式が変わったら作り直す（swapchain の形式は GPU やモニターで変わりうる）
-            ASSERT_TRUE(triangle->prepare(VK_FORMAT_R8G8B8A8_SRGB));
-            EXPECT_EQ(triangle->colorFormat(), VK_FORMAT_R8G8B8A8_SRGB);
+            const RenderTargetFormats rgba{.color = VK_FORMAT_R8G8B8A8_SRGB,
+                                           .depth = device->depthFormat()};
+            ASSERT_TRUE(triangle->prepare(rgba));
+            EXPECT_EQ(triangle->formats(), rgba);
         }
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);
