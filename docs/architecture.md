@@ -63,6 +63,9 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
   - 取得（acquire）や表示（present）で OUT_OF_DATE を受けたら、その場で作り直して 1 回だけ描き直す（必要なときだけ描くので、描けなかったフレームを放っておけない）
   - 最小化中は surface の大きさが 0 になるので swapchain を破棄したまま描かない。元に戻ったときの `paintEvent` で作り直す
 - 画像を取得した後に記録や送信で失敗したら、取得の semaphore を待つだけの空の送信で semaphore を消費して fence を signal させ、swapchain を作り直して画像を手放す。その送信もできない（device lost など）なら描画を止める
+- カメラの操作（#33、ADR-027）：viewport がマウスの入力を `core::OrbitCamera` の操作に直し、描くたびにカメラを `rhi::FrameDesc.camera` に載せる。Surface は `FrameContext.camera` として recorder に渡す
+  - 中ボタン（Alt＋左ボタン）でオービット、Shift＋中ボタン・右ボタンでパン、ホイールでズーム、View ＞ Frame All（F）でフレーミング。左ボタンはペイントに空けておく
+  - 近い面は距離 × 1e-3（reverse-Z で遠い面は無い。ADR-024）
 - 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して render / core に渡す
 
 ## 4. 自作 RHI
