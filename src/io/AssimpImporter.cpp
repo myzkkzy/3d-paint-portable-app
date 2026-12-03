@@ -38,8 +38,8 @@ namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "io";
 
-/// 受け付ける拡張子（小文字）。OBJ・FBX は M3 で足す
-constexpr std::array<std::string_view, 2> kSupportedExtensions{".gltf", ".glb"};
+/// 受け付ける拡張子（小文字）。どの形式も同じ後処理・同じ変換を通す（#69）
+constexpr std::array<std::string_view, 4> kSupportedExtensions{".gltf", ".glb", ".obj", ".fbx"};
 
 /// assimp の後処理（ADR-026）
 ///   - Triangulate：多角形を三角形にする
@@ -48,7 +48,8 @@ constexpr std::array<std::string_view, 2> kSupportedExtensions{".gltf", ".glb"};
 ///   - JoinIdenticalVertices：同じ頂点をまとめてインデックスを使う
 ///   - GenSmoothNormals：法線が無いメッシュだけに作る（あるものはそのまま）
 ///   - PreTransformVertices：ノードの変換を頂点に反映し、同じマテリアルのメッシュをまとめる
-///   - FlipUVs：assimp は glTF の UV を左下原点に直すので、元の左上原点（glTF・Vulkan と同じ）に戻す
+///   - FlipUVs：assimp は UV を左下原点で持つ（OBJ・FBX はもともと左下原点、glTF は読み込むときに直す）。
+///     どの形式も左上原点（glTF・Vulkan と同じ）にそろえる
 ///   - ValidateDataStructure：壊れたデータを読み込みの失敗にする
 constexpr unsigned int kPostProcess = aiProcess_Triangulate | aiProcess_SortByPType
                                       | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals

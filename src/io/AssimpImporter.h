@@ -1,8 +1,9 @@
 #pragma once
 
-// assimp でモデルを読み込む（#32、ADR-006、ADR-026）
+// assimp でモデルを読み込む（#32、#69、ADR-006、ADR-026）
 //   aiScene は AssimpImporter.cpp の中だけで扱い、core::Model に変換して返す（assimp のヘッダは外に出さない）。
-//   今は glTF 2.0（.gltf / .glb）だけを受け付ける。OBJ・FBX は M3 で足す。
+//   glTF 2.0（.gltf / .glb）・OBJ（.obj）・FBX（.fbx）を受け付ける。形式による違いは assimp と
+//   後処理で吸収し、core::Model への変換は 3 形式で共通にする。
 
 #include "io/IImporter.h"
 
