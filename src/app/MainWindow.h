@@ -1,10 +1,12 @@
 #pragma once
 
+#include "core/Mesh.h"
 #include "viewport/ViewportWidget.h"
 
 #include <QMainWindow>
 #include <QString>
 
+#include <functional>
 #include <memory>
 
 class QSettings;
@@ -22,6 +24,9 @@ struct GpuDisplayInfo
     QString driver;        ///< 例："NVIDIA 610.88"
 };
 
+/// 読み込んだモデルを描画に渡す（GPU に送る）。送れなければ false（前のモデルを描き続ける）
+using ModelUploader = std::function<bool(const core::Model& model)>;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -29,6 +34,7 @@ class MainWindow : public QMainWindow
 public:
     MainWindow(GpuDisplayInfo gpu,
                viewport::SurfaceFactory surface_factory,
+               ModelUploader model_uploader,
                QWidget* parent = nullptr);
     ~MainWindow() override;
 
@@ -45,6 +51,10 @@ protected:
 
 private:
     void createMenus();
+    /// 「ファイル > 開く」：ファイルを選んで読み込み、表示する（#35）
+    void openModel();
+    /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す
+    void loadModel(const QString& path);
     void createStatusBar();
     void restoreWindowState();
     void saveWindowState();
@@ -52,6 +62,7 @@ private:
 
     std::unique_ptr<QSettings> m_settings;
     GpuDisplayInfo m_gpu;
+    ModelUploader m_modelUploader;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };

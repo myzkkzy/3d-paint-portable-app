@@ -60,6 +60,11 @@ public:
     /// frame.camera の行列とライティングを frame.frameIndex の UBO に書いてから、区分ごとに描く
     void record(const FrameContext& frame) override;
 
+    /// 描くモデルを替える（「ファイル > 開く」。#35）。新しいモデルを GPU に送ってから、
+    /// GPU の処理の完了を待って古いものと入れ替える。記録の外（フレームの間）で呼ぶこと。
+    /// model が空か壊れている・GPU に送れなければ false を返し、前のモデルを描き続ける（理由はログに出す）
+    [[nodiscard]] bool setModel(Uploader& uploader, const core::Model& model);
+
 private:
     /// 1 回の描画（Submesh 1 つ）
     struct DrawRange
@@ -70,16 +75,24 @@ private:
         glm::vec4 baseColor{1.0F};
     };
 
-    void uploadModel(Uploader& uploader, const core::Model& model);
+    /// GPU に送ったモデル
+    struct GpuModel
+    {
+        std::optional<Buffer> positions;
+        std::optional<Buffer> normals;
+        std::optional<Buffer> indices;
+        std::vector<DrawRange> draws;
+    };
+
+    /// model を GPU に送る。送れなければ std::nullopt（理由はログに出す）
+    [[nodiscard]] std::optional<GpuModel> uploadModel(Uploader& uploader,
+                                                      const core::Model& model) const;
     void createDescriptors();
 
     const Device* m_device = nullptr;
     ShaderModule m_vertexShader;
     ShaderModule m_fragmentShader;
-    std::optional<Buffer> m_positionBuffer;
-    std::optional<Buffer> m_normalBuffer;
-    std::optional<Buffer> m_indexBuffer;
-    std::vector<DrawRange> m_draws;
+    GpuModel m_model;
     /// フレームごとの UBO（カメラとライティング。CPU から書く。
     /// GPU が前のフレームで読んでいる間に書き換えないよう分ける）
     std::array<std::optional<Buffer>, kFramesInFlight> m_frameBuffers{};

@@ -106,6 +106,8 @@ struct VulkanContext
 {
     std::unique_ptr<ppa3d::rhi::vk::Instance> instance;
     std::unique_ptr<ppa3d::rhi::vk::Device> device;
+    /// モデルを GPU に送る（「ファイル > 開く」でも使うので、mesh と同じだけ残す）
+    std::optional<ppa3d::rhi::vk::Uploader> uploader;
     /// 表示するモデル（今は組み込みの立方体。「ファイル > 開く」（#35）で読み込んだモデルに替える）。
     /// render::Renderer ができたら置き換える（ADR-019）
     std::unique_ptr<ppa3d::rhi::vk::MeshRenderer> mesh;
@@ -157,14 +159,14 @@ bool createVulkan(VulkanContext& context)
         ppa3d::rhi::vk::DeviceDesc device_desc;
         device_desc.gpuIndex = requestedGpuIndex();
         context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
-        auto uploader = ppa3d::rhi::vk::Uploader::create(*context.device);
-        if (!uploader) {
+        context.uploader = ppa3d::rhi::vk::Uploader::create(*context.device);
+        if (!context.uploader) {
             throw ppa3d::rhi::vk::InitError(ppa3d::rhi::vk::InitErrorCode::ResourceCreateFailed,
                                             "Failed to create the uploader");
         }
         const ppa3d::core::Model model = ppa3d::core::makeCubeModel();
         context.mesh = ppa3d::rhi::vk::MeshRenderer::create(*context.device,
-                                                            *uploader,
+                                                            *context.uploader,
                                                             shaderDirectory(),
                                                             model);
         context.bounds = ppa3d::core::computeBounds(model.mesh);
@@ -261,7 +263,13 @@ int run(int argc, char** argv)
                                                        desc,
                                                        vulkan.mesh.get());
             };
-            ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
+            // 「ファイル > 開く」で読み込んだモデルを描画に渡す
+            auto model_uploader = [&vulkan](const ppa3d::core::Model& model) {
+                return vulkan.mesh->setModel(*vulkan.uploader, model);
+            };
+            ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()),
+                                          surface_factory,
+                                          model_uploader);
             window.viewport()->setSceneBounds(vulkan.bounds);
             window.show();
             exit_code = QApplication::exec();
