@@ -1,0 +1,81 @@
+# CI で描画テスト（gpu ラベル）を GPU なしで実行するために、Vulkan のローダーと lavapipe を用意する（#68、ADR-031）
+#   - ローダー（vulkan-1.dll）：LunarG の Vulkan Runtime の Components.zip（Vulkan SDK は 7z で展開するだけなので含まれない）
+#   - lavapipe（Mesa のソフトウェアの Vulkan ドライバ）：pal1000/mesa-dist-win の release-msvc.7z から 2 ファイルだけ
+#   どちらも版と SHA-256 を固定し、一致しなければ失敗する。置き場所は Destination（配布物とは別の一時フォルダ）。
+#   ArchiveDir にダウンロードしたファイルがあれば使い回す（actions/cache で保存する）。
+#   GitHub Actions では、PATH に Destination を足し、VK_DRIVER_FILES（lavapipe だけを使う）と
+#   VK_ADD_LAYER_PATH（Vulkan SDK の Validation Layer）を設定する。
+param(
+    [Parameter(Mandatory)][string]$VulkanRuntimeVersion,
+    [Parameter(Mandatory)][string]$VulkanRuntimeSha256,
+    [Parameter(Mandatory)][string]$MesaVersion,
+    [Parameter(Mandatory)][string]$MesaSha256,
+    [Parameter(Mandatory)][string]$ArchiveDir,
+    [Parameter(Mandatory)][string]$Destination
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Get-VerifiedArchive {
+    param([string]$Url, [string]$Path, [string]$Sha256)
+    if (-not (Test-Path $Path)) {
+        Write-Host "ダウンロード：$Url"
+        # 一時的な失敗に備えて 3 回まで試す
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
+                break
+            } catch {
+                if ($attempt -ge 3) { throw }
+                Write-Host "::warning::ダウンロードに失敗したのでやり直します（$attempt 回目）：$($_.Exception.Message)"
+                Start-Sleep -Seconds 10
+            }
+        }
+    }
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $Path).Hash
+    if ($actual -ne $Sha256.ToUpperInvariant()) {
+        Remove-Item $Path -Force   # 壊れたキャッシュを次に持ち越さない
+        throw "SHA-256 が一致しません：$Path（期待 $Sha256、実際 $actual）"
+    }
+    Write-Host "SHA-256 を確認しました：$Path"
+}
+
+New-Item -ItemType Directory -Force -Path $ArchiveDir, $Destination | Out-Null
+
+# 1. ローダー（vulkan-1.dll）
+$runtimeName = "VulkanRT-X64-$VulkanRuntimeVersion-Components.zip"
+$runtimeZip = Join-Path $ArchiveDir $runtimeName
+Get-VerifiedArchive -Url "https://sdk.lunarg.com/sdk/download/$VulkanRuntimeVersion/windows/$runtimeName" `
+    -Path $runtimeZip -Sha256 $VulkanRuntimeSha256
+$runtimeDir = Join-Path $ArchiveDir 'vulkan-runtime'
+if (Test-Path $runtimeDir) { Remove-Item -Recurse -Force $runtimeDir }
+Expand-Archive -Path $runtimeZip -DestinationPath $runtimeDir
+# zip には 32bit（x86）と 64bit（x64）の両方が入っている。64bit のものを選ぶ
+$loaders = @(Get-ChildItem -Path $runtimeDir -Recurse -Filter 'vulkan-1.dll' |
+    Where-Object { $_.FullName -match '[\\/](x64|amd64)[\\/]' })
+if ($loaders.Count -ne 1) {
+    Get-ChildItem -Path $runtimeDir -Recurse | ForEach-Object { Write-Host $_.FullName }
+    throw "64bit の vulkan-1.dll を 1 つに決められません（$($loaders.Count) 個）"
+}
+Copy-Item $loaders[0].FullName -Destination $Destination
+
+# 2. lavapipe（ドライバ本体とマニフェスト。マニフェストは同じフォルダの DLL を指す）
+$mesaName = "mesa3d-$MesaVersion-release-msvc.7z"
+$mesaArchive = Join-Path $ArchiveDir $mesaName
+Get-VerifiedArchive -Url "https://github.com/pal1000/mesa-dist-win/releases/download/$MesaVersion/$mesaName" `
+    -Path $mesaArchive -Sha256 $MesaSha256
+& 7z e $mesaArchive "-o$Destination" 'x64/vulkan_lvp.dll' 'x64/lvp_icd.x86_64.json' -y | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "7z の展開に失敗しました（$LASTEXITCODE）" }
+
+$manifest = Join-Path $Destination 'lvp_icd.x86_64.json'
+foreach ($file in @('vulkan-1.dll', 'vulkan_lvp.dll', 'lvp_icd.x86_64.json')) {
+    if (-not (Test-Path (Join-Path $Destination $file))) { throw "$file がありません" }
+}
+Write-Host "lavapipe の準備ができました：$Destination"
+
+if ($env:GITHUB_ENV) {
+    $Destination | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+    "VK_DRIVER_FILES=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+    "VK_ADD_LAYER_PATH=$(Join-Path $env:VULKAN_SDK 'Bin')" |
+        Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+}

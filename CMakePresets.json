@@ -57,6 +57,12 @@
             "configurePreset": "windows-msvc-ci",
             "output": { "outputOnFailure": true },
             "filter": { "exclude": { "label": "gpu" } }
+        },
+        {
+            "name": "windows-msvc-ci-gpu",
+            "configurePreset": "windows-msvc-ci",
+            "output": { "outputOnFailure": true },
+            "filter": { "include": { "label": "gpu" } }
         }
     ]
 }
