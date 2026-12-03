@@ -156,6 +156,21 @@ struct StrokeSample {
 };
 ```
 
+### モデル（ADR-026）
+
+`io::IImporter::importModel` がファイルを `core::Model` にして返す（失敗は `ImportErrorCode`）。
+
+```cpp
+struct Mesh {                       // モデル全体を 1 つにまとめる（ノードの変換は反映済み）
+    std::vector<glm::vec3> positions;
+    std::vector<glm::vec3> normals;  // 無ければ読み込むときに作る
+    std::vector<glm::vec2> uvs;      // チャンネル 0。左上が原点。無ければ空
+    std::vector<std::uint32_t> indices;  // 三角形のリスト（表は反時計回り）
+    std::vector<Submesh> submeshes;  // マテリアルごとのインデックスの範囲
+};
+struct Model { Mesh mesh; std::vector<Material> materials; };
+```
+
 ## 8. 依存ライブラリ
 
 | ライブラリ | 用途 | ライセンス | 取得元 |
