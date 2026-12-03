@@ -42,7 +42,8 @@ QString importErrorText(io::ImportErrorCode code)
         return MainWindow::tr("The file was not found or could not be opened.");
     case io::ImportErrorCode::UnsupportedFormat:
         return MainWindow::tr(
-            "This file format is not supported. Open a glTF file (.gltf or .glb).");
+            "This file format is not supported. Open a glTF (.gltf, .glb), OBJ (.obj) "
+            "or FBX (.fbx) file.");
     case io::ImportErrorCode::ParseFailed:
         return MainWindow::tr("The file could not be read. It may be damaged or use features "
                               "that are not supported.");
@@ -122,11 +123,12 @@ void MainWindow::openModel()
     // OS の標準のダイアログを使う。ダイアログの履歴は Qt と Windows がレジストリに書く（N-01 の例外。ADR-029）。
     // アプリの設定（最後に開いたフォルダ）は settings.ini に持つ
     const QString folder = m_settings->value(kLastOpenFolderKey).toString();
-    const QString path
-        = QFileDialog::getOpenFileName(this,
-                                       tr("Open Model"),
-                                       folder,
-                                       tr("glTF files (*.gltf *.glb);;All files (*)"));
+    const QString path = QFileDialog::getOpenFileName(
+        this,
+        tr("Open Model"),
+        folder,
+        tr("3D models (*.gltf *.glb *.obj *.fbx);;glTF files (*.gltf *.glb);;"
+           "OBJ files (*.obj);;FBX files (*.fbx);;All files (*)"));
     if (path.isEmpty()) {
         return; // 取り消した
     }
