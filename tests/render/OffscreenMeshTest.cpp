@@ -80,11 +80,10 @@ TEST(OffscreenMeshTest, CubeMatchesReferenceImage)
                                                *uploader,
                                                PPA3D_SHADER_DIR,
                                                ppa3d::rhi::vk::coloredCube());
-        mesh->setCamera(obliqueCamera());
         {
             // 描画先は renderer より先に破棄する（どちらも device より先）
             OffscreenRenderer offscreen(*device, kOffscreen);
-            actual = offscreen.render(*mesh, kReferenceClearColor);
+            actual = offscreen.render(*mesh, kReferenceClearColor, obliqueCamera());
         }
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);

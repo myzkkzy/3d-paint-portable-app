@@ -4,6 +4,8 @@
 //   モデル全体を 1 つの頂点の並びにまとめ（ノードの変換は反映済み）、マテリアルごとの区分（Submesh）で分ける。
 //   座標系は右手系・y が上（ADR-025）、面の表は反時計回り、UV は左上が原点（glTF・Vulkan と同じ）。
 
+#include "core/Bounds.h"
+
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -57,13 +59,6 @@ struct Model
     Mesh mesh;
     /// Submesh::materialIndex が指す。モデルにマテリアルが無くても 1 つ（既定のマテリアル）はある
     std::vector<Material> materials;
-};
-
-/// 軸に沿った箱（カメラのフレーミングなどに使う）
-struct Bounds
-{
-    glm::vec3 min{0.0F};
-    glm::vec3 max{0.0F};
 };
 
 /// 頂点を囲む箱。頂点が無ければ原点の大きさ 0 の箱

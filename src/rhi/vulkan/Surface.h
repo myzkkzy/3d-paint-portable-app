@@ -94,7 +94,7 @@ private:
     /// 色と深度をクリアして recorder の中身を描き、表示用のレイアウトに移す
     void recordFrame(VkCommandBuffer command_buffer,
                      std::uint32_t image_index,
-                     const rhi::Color& color);
+                     const rhi::FrameDesc& frame);
 
     const Device* m_device = nullptr;
     FrameRecorder* m_recorder = nullptr;

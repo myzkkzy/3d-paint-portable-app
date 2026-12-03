@@ -1,7 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/PortableSettings.h"
 #include "app/QtLogBridge.h"
-#include "core/Camera.h"
+#include "core/Bounds.h"
 #include "core/Log.h"
 #include "core/Version.h"
 #include "rhi/vulkan/Device.h"
@@ -109,14 +109,11 @@ struct VulkanContext
     std::unique_ptr<ppa3d::rhi::vk::MeshRenderer> mesh;
 };
 
-/// 立方体を斜め上から見るカメラ（#33 でマウスで動かせるようにする）
-ppa3d::core::Camera initialCamera()
+/// 立方体（rhi::vk::coloredCube。一辺 1）の範囲。最初はこれが収まるようにカメラを置く
+ppa3d::core::Bounds cubeBounds()
 {
-    const glm::vec3 position{2.0F, 1.5F, 2.5F};
-    ppa3d::core::Camera camera;
-    camera.position = position;
-    camera.target = glm::vec3(0.0F);
-    return camera;
+    constexpr float kHalfSize = 0.5F;
+    return ppa3d::core::Bounds{.min = glm::vec3(-kHalfSize), .max = glm::vec3(kHalfSize)};
 }
 
 /// シェーダー（.spv）の置き場所：実行ファイルの隣の shaders/（architecture.md 4.3）
@@ -172,7 +169,6 @@ bool createVulkan(VulkanContext& context)
                                                             *uploader,
                                                             shaderDirectory(),
                                                             ppa3d::rhi::vk::coloredCube());
-        context.mesh->setCamera(initialCamera());
         return true;
     } catch (const ppa3d::rhi::vk::InitError& e) {
         ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
@@ -267,6 +263,7 @@ int run(int argc, char** argv)
                                                        vulkan.mesh.get());
             };
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
+            window.viewport()->setSceneBounds(cubeBounds());
             window.show();
             exit_code = QApplication::exec();
         }

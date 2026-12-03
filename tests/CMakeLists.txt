@@ -5,6 +5,7 @@ add_executable(ppa3d_core_tests
     core/CameraTest.cpp
     core/LogTest.cpp
     core/MeshTest.cpp
+    core/OrbitCameraTest.cpp
     core/VersionTest.cpp
     core/StrokeSampleTest.cpp
 )
