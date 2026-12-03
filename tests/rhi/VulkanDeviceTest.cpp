@@ -1,4 +1,4 @@
-// GPU の選択と device の作成（#21）。実際の GPU を使うので gpu ラベル（CI では実行しない）
+// GPU の選択と device の作成（#21）。実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）
 
 #include "core/Log.h"
 #include "rhi/VulkanTestSupport.h"

@@ -16,7 +16,7 @@ target_link_libraries(ppa3d_core_tests PRIVATE
     GTest::gtest_main
     ppa3d_compile_options)
 
-# GPU を必要とするテストには LABELS gpu を付ける（CI では除外）
+# GPU を必要とするテストには LABELS gpu を付ける（CI では lavapipe で別に実行する。ADR-031）
 gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 
 # io：モデルの読み込みなど（GPU 不要）。CI でも実行する
@@ -46,7 +46,7 @@ target_link_libraries(ppa3d_rhi_vulkan_tests PRIVATE
     ppa3d_compile_options)
 gtest_discover_tests(ppa3d_rhi_vulkan_tests PROPERTIES LABELS "rhi")
 
-# rhi/vulkan：実際の Vulkan ローダーとドライバが必要なテスト。gpu ラベル（CI では実行しない）
+# rhi/vulkan：実際の Vulkan ローダーとドライバが必要なテスト。gpu ラベル（CI では lavapipe で実行する。ADR-031）
 add_executable(ppa3d_rhi_vulkan_gpu_tests
     rhi/VulkanTestSupport.h
     rhi/VulkanInstanceTest.cpp
@@ -105,7 +105,7 @@ target_link_libraries(ppa3d_render_tests PRIVATE
     ppa3d_compile_options)
 gtest_discover_tests(ppa3d_render_tests PROPERTIES LABELS "render")
 
-# render：オフスクリーンに描いて基準画像と比べる。gpu ラベル（CI では実行しない）
+# render：オフスクリーンに描いて基準画像と比べる。gpu ラベル（CI では lavapipe で実行する。ADR-031）
 #   基準画像は assets/test/render/（LFS）。一致しないときの画像はビルドフォルダの test-output/render/ に出す
 #   テスト専用のシェーダー（render/shaders/）は配布物に入れないので、ビルドフォルダの test-shaders/ に置く
 include(Ppa3dShaders)

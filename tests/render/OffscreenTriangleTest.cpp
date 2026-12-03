@@ -1,5 +1,5 @@
 // オフスクリーンに描いた三角形を基準画像と比べる（#28、ADR-021）。
-// 実際の GPU を使うので gpu ラベル（CI では実行しない）。基準画像の作り直しは render/ReferenceImage.h
+// 実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）。基準画像の作り直しは render/ReferenceImage.h
 
 #include "core/Log.h"
 #include "render/Image.h"

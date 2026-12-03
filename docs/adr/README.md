@@ -38,6 +38,7 @@
 | [028](028-viewport-lighting.md) | ビューポートはカメラについて回る平行光源と環境光で陰を付ける | 承認 |
 | [029](029-open-model-and-file-dialog.md) | モデルは「ファイル > 開く」で同期的に読み込み、ファイルダイアログの履歴は N-01 の例外とする | 承認 |
 | [030](030-rhi-handles-and-abstraction.md) | RHI はハンドルで指す Device と CommandList に切り出し、描く中身は render に移す | 承認 |
+| [031](031-lavapipe-in-ci.md) | CI の描画テストは、mesa-dist-win の lavapipe と LunarG のローダーで実行する | 承認 |
 
 ## テンプレート
 

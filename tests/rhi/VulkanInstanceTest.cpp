@@ -1,4 +1,4 @@
-// Vulkan の instance（#20）。実際のローダーとドライバを使うので gpu ラベル（CI では実行しない）
+// Vulkan の instance（#20）。実際のローダーとドライバを使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）
 
 #include "core/Log.h"
 #include "rhi/VulkanTestSupport.h"
