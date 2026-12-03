@@ -22,9 +22,15 @@
   - 版と SHA-256 を `ci.yml` に固定する（今は 26.3.1）。SHA-256 は GitHub のリリースのファイルの digest で確かめた
 - **ローダーは LunarG の Vulkan Runtime の `VulkanRT-X64-<版>-Components.zip` から 64bit の `vulkan-1.dll` を取り出す**
   - 版は Vulkan SDK と同じ（1.4.357.0）。SHA-256 は LunarG が公開している値（`https://sdk.lunarg.com/sdk/sha/<版>/windows/<ファイル名>.json`）
-- **どちらもランナーの一時フォルダに置き、環境変数で使わせる**（`.github/scripts/setup-lavapipe.ps1`）
-  - ローダーのフォルダを `PATH` に足す。`VK_DRIVER_FILES` に lavapipe のマニフェストを指定し、ドライバを lavapipe だけにする（ADR-021 と同じ方法）
-  - `VK_ADD_LAYER_PATH` に Vulkan SDK の `Bin` を指定し、Validation Layer を読み込ませる
+- **どちらもランナーの一時フォルダに置く**（`.github/scripts/setup-lavapipe.ps1`）
+  - ローダーのフォルダを `PATH` に足す
+  - **lavapipe と Vulkan SDK の Validation Layer のマニフェストは、ランナーのレジストリ（Khronos の標準の場所
+    `HKLM\SOFTWARE\Khronos\Vulkan\Drivers`・`ExplicitLayers`）に登録する**。
+    ランナーのプロセスは管理者権限（昇格済み）で動き、Vulkan のローダーは安全のためその場合に `VK_DRIVER_FILES`・
+    `VK_ADD_LAYER_PATH` などの環境変数を無視するため（CI で確かめた）。ランナーは使い捨てで、ほかの Vulkan ドライバも無い。
+    スクリプトは GitHub Actions の外では動かないようにしてある
+  - ローカルで lavapipe を試すときは、今までどおり `VK_DRIVER_FILES` を使う（ADR-021。昇格していなければ効く）
+  - 準備の最後に `vulkaninfo` で lavapipe のデバイスが見えることを確かめ、見えなければローダーの診断（`VK_LOADER_DEBUG`）を出して失敗にする
   - ダウンロードしたファイルは `actions/cache` に置き、使うたびに SHA-256 を確かめる。一致しなければ失敗にする
   - 配布物（`dist/`）には入らない。パッケージの確認（`verify-package.ps1`）は今までどおり `vulkan-1.dll` が無いことを確かめる
 - **CI では gpu ラベルのテストを、ほかのテストの後に専用のプリセット（`windows-msvc-ci-gpu`）で実行する**
@@ -49,6 +55,12 @@
 |---|---|
 | **LunarG の Vulkan Runtime の Components.zip（採用）** | 公式の配布物で、SHA-256 も公開されている。zip を展開するだけでよい |
 | Vulkan Runtime のインストーラを実行する | ランナーの System32 に書き込む。展開だけで済むものに対して大げさ |
+
+| ドライバと Validation Layer の指定 | 評価 |
+|---|---|
+| **ランナーのレジストリに登録する（採用）** | 昇格したプロセスでもローダーが読む標準の方法。使い捨てのランナーなので後片付けは要らない |
+| 環境変数（`VK_DRIVER_FILES`・`VK_ADD_LAYER_PATH`） | ローカルと同じ方法だが、昇格したプロセスではローダーが無視する（ドライバが見つからず失敗した） |
+| テストを昇格していないユーザーで実行する | ユーザーの作成や切り替えが要り、手間に見合わない |
 | vcpkg の vulkan-loader をビルドする | テストのためだけに依存を増やす。配布物に入らないようにする手当ても要る |
 
 ## 結果

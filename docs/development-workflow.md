@@ -170,7 +170,8 @@ GPU が要るテストにはラベル `gpu` を付ける。GitHub の Windows �
 2. `ctest --preset windows-msvc-ci-gpu`：`gpu` ラベルのテストを、Mesa のソフトウェアの Vulkan ドライバ（lavapipe）で実行する
    - lavapipe（pal1000/mesa-dist-win）と Vulkan のローダー（LunarG の Vulkan Runtime）は、`.github/scripts/setup-lavapipe.ps1` が
      版と SHA-256 を確かめてランナーの一時フォルダに置く（版と SHA-256 は `ci.yml` の `env`）。配布物には入らない
-   - `VK_DRIVER_FILES` で lavapipe だけを使い、`VK_ADD_LAYER_PATH` で Vulkan SDK の Validation Layer を読み込む
+   - lavapipe と Vulkan SDK の Validation Layer は、ランナーのレジストリに登録して使う（ランナーのプロセスは昇格済みで、
+     Vulkan のローダーが `VK_DRIVER_FILES` などの環境変数を無視するため）。このスクリプトはランナーの外では動かない
    - 基準画像と一致しなかったときは、実際の画像と差分画像がアーティファクト `render-test-output` に残る
    - lavapipe は CPU で描くので、実際の GPU だけで起きる問題は見つからない。描画を変えたときは、ローカルの GPU でも実行する
 
