@@ -34,7 +34,9 @@ gtest_discover_tests(ppa3d_io_tests PROPERTIES LABELS "io")
 
 # rhi/vulkan：GPU を使わないテスト（GPU の選択の規則など）。CI でも実行する
 add_executable(ppa3d_rhi_vulkan_tests
+    rhi/ConvertTest.cpp
     rhi/GpuSelectionTest.cpp
+    rhi/ResourcePoolTest.cpp
     rhi/DepthFormatTest.cpp
     rhi/SwapchainConfigTest.cpp
 )
@@ -50,6 +52,7 @@ add_executable(ppa3d_rhi_vulkan_gpu_tests
     rhi/VulkanInstanceTest.cpp
     rhi/VulkanDeviceTest.cpp
     rhi/VulkanPipelineTest.cpp
+    rhi/VulkanRhiDeviceTest.cpp
     rhi/VulkanSurfaceTest.cpp
     rhi/VulkanUploadTest.cpp
 )
@@ -116,6 +119,7 @@ add_executable(ppa3d_render_gpu_tests
     render/ReferenceImage.cpp
     render/OffscreenDepthTest.cpp
     render/OffscreenMeshTest.cpp
+    render/OffscreenRhiTest.cpp
     render/OffscreenTriangleTest.cpp
 )
 target_compile_definitions(ppa3d_render_gpu_tests PRIVATE

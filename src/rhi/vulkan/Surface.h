@@ -4,6 +4,7 @@
 //   描く中身は FrameRecorder に任せる（#27、ADR-019）
 
 #include "rhi/Surface.h"
+#include "rhi/Types.h"
 #include "rhi/vulkan/DepthBuffer.h"
 #include "rhi/vulkan/InitError.h"
 
@@ -21,8 +22,8 @@ class Device;
 class FrameRecorder;
 class Instance;
 
-/// 同時に GPU で処理するフレームの数（frames-in-flight）
-inline constexpr std::uint32_t kFramesInFlight = 2;
+/// 同時に GPU で処理するフレームの数（frames-in-flight。rhi/Types.h で定義する）
+using rhi::kFramesInFlight;
 
 /// VkSurfaceKHR と swapchain、フレームごとの command buffer・semaphore・fence を持つ（RAII）。
 /// Device より先に破棄し、作ったウィンドウより先に破棄すること

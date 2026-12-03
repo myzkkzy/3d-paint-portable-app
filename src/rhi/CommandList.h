@@ -1,0 +1,52 @@
+#pragma once
+
+// 描画の命令を記録する窓口（#36、ADR-030）。FrameRecorder が 1 フレームの描画を記録するときに受け取る
+//   描画先の開始・終了（dynamic rendering）と同期は呼び出し側（Surface・オフスクリーン）が行う。
+//   無効・破棄済みのハンドルを渡したら、その命令は記録せずにログに出す。
+
+#include "rhi/Handle.h"
+#include "rhi/Types.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace ppa3d::rhi {
+
+class CommandList
+{
+public:
+    CommandList() = default;
+    virtual ~CommandList() = default;
+
+    CommandList(const CommandList&) = delete;
+    CommandList& operator=(const CommandList&) = delete;
+    CommandList(CommandList&&) = delete;
+    CommandList& operator=(CommandList&&) = delete;
+
+    virtual void setViewport(const Viewport& viewport) = 0;
+    virtual void setScissor(const Rect2D& scissor) = 0;
+
+    /// 後の bindBindGroup・pushConstants は、このパイプラインの並びで解釈する
+    virtual void bindPipeline(PipelineHandle pipeline) = 0;
+    /// set 番目に group を結び付ける（先に bindPipeline すること）
+    virtual void bindBindGroup(std::uint32_t set, BindGroupHandle group) = 0;
+    /// first_binding から順に頂点バッファを結び付ける（各バッファの先頭から）
+    virtual void bindVertexBuffers(std::uint32_t first_binding,
+                                   std::span<const BufferHandle> buffers)
+        = 0;
+    virtual void bindIndexBuffer(BufferHandle buffer, IndexType type) = 0;
+    /// push constant を書く（先に bindPipeline すること）
+    virtual void pushConstants(ShaderStage stages,
+                               std::uint32_t offset,
+                               std::span<const std::byte> data)
+        = 0;
+
+    virtual void draw(std::uint32_t vertex_count, std::uint32_t first_vertex) = 0;
+    virtual void drawIndexed(std::uint32_t index_count,
+                             std::uint32_t first_index,
+                             std::int32_t vertex_offset)
+        = 0;
+};
+
+} // namespace ppa3d::rhi

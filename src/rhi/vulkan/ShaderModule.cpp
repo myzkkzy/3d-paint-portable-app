@@ -1,5 +1,6 @@
 #include "rhi/vulkan/ShaderModule.h"
 
+#include "core/Log.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/InitError.h"
 
@@ -8,6 +9,8 @@
 #include <format>
 #include <fstream>
 #include <ios>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +18,10 @@
 namespace ppa3d::rhi::vk {
 
 namespace {
+
+namespace log = core::log;
+
+constexpr std::string_view kLogCategory = "vulkan";
 
 /// SPIR-V の先頭の語
 constexpr std::uint32_t kSpirvMagic = 0x07230203U;
@@ -53,10 +60,24 @@ std::vector<std::uint32_t> readSpirv(const std::filesystem::path& path)
 ShaderModule ShaderModule::load(const Device& device, const std::filesystem::path& path)
 {
     const std::vector<std::uint32_t> code = readSpirv(path);
+    std::optional<ShaderModule> shader = create(device, code, path.filename().string());
+    if (!shader) {
+        fail(path, "vkCreateShaderModule failed");
+    }
+    return std::move(*shader);
+}
 
+std::optional<ShaderModule> ShaderModule::create(const Device& device,
+                                                 std::span<const std::uint32_t> code,
+                                                 std::string_view name)
+{
+    if (code.empty() || code.front() != kSpirvMagic) {
+        log::error(kLogCategory, "Cannot create shader {}: the code is not SPIR-V", name);
+        return std::nullopt;
+    }
     VkShaderModuleCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    create_info.codeSize = code.size() * sizeof(std::uint32_t);
+    create_info.codeSize = code.size_bytes();
     create_info.pCode = code.data();
 
     ShaderModule shader;
@@ -67,10 +88,13 @@ ShaderModule ShaderModule::load(const Device& device, const std::filesystem::pat
                                                  &shader.m_module);
     if (result != VK_SUCCESS) {
         shader.m_module = VK_NULL_HANDLE;
-        fail(path,
-             std::format("vkCreateShaderModule failed (VkResult {})", static_cast<int>(result)));
+        log::error(kLogCategory,
+                   "vkCreateShaderModule failed for {} (VkResult {})",
+                   name,
+                   static_cast<int>(result));
+        return std::nullopt;
     }
-    device.setObjectName(VK_OBJECT_TYPE_SHADER_MODULE, shader.m_module, path.filename().string());
+    device.setObjectName(VK_OBJECT_TYPE_SHADER_MODULE, shader.m_module, name);
     return shader;
 }
 
