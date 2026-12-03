@@ -488,7 +488,7 @@ rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
                    "vkBeginCommandBuffer")) {
         return abandonFrame(current, false);
     }
-    recordFrame(current.commandBuffer, image_index, frame.clearColor);
+    recordFrame(current.commandBuffer, image_index, frame);
     if (!succeeded(vkEndCommandBuffer(current.commandBuffer), "vkEndCommandBuffer")) {
         return abandonFrame(current, false);
     }
@@ -591,8 +591,9 @@ rhi::FrameResult Surface::abandonFrame(const Frame& frame, bool fence_reset)
 
 void Surface::recordFrame(VkCommandBuffer command_buffer,
                           std::uint32_t image_index,
-                          const rhi::Color& color)
+                          const rhi::FrameDesc& frame)
 {
+    const rhi::Color& color = frame.clearColor;
     const VkImage image = m_images.at(image_index);
 
     // 前の内容は要らない（全体をクリアする）ので UNDEFINED から移す。
@@ -638,7 +639,8 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
         // このフレームの fence は記録の前に待っている（renderOnce）
         m_recorder->record(FrameContext{.commandBuffer = command_buffer,
                                         .extent = m_extent,
-                                        .frameIndex = m_frameIndex});
+                                        .frameIndex = m_frameIndex,
+                                        .camera = frame.camera});
     }
     vkCmdEndRendering(command_buffer);
 

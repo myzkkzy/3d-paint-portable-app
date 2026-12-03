@@ -32,7 +32,8 @@ MainWindow::MainWindow(GpuDisplayInfo gpu, viewport::SurfaceFactory surface_fact
 
     // 中央は Vulkan の描画先（ネイティブウィンドウ）
     // UI 文字列は tr() で書き、元の文字列は英語（ADR-011）。日本語は 1.0 で翻訳ファイルから与える
-    setCentralWidget(new viewport::ViewportWidget(std::move(surface_factory), this));
+    m_viewport = new viewport::ViewportWidget(std::move(surface_factory), this);
+    setCentralWidget(m_viewport);
 
     createMenus();
     createStatusBar();
@@ -53,6 +54,12 @@ void MainWindow::createMenus()
     QAction* quit_action = file_menu->addAction(tr("E&xit"));
     quit_action->setShortcut(QKeySequence::Quit);
     connect(quit_action, &QAction::triggered, this, &QWidget::close);
+
+    // カメラの操作（#33）。ドラッグとホイールは ViewportWidget が受ける
+    QMenu* view_menu = menuBar()->addMenu(tr("&View"));
+    QAction* frame_action = view_menu->addAction(tr("&Frame All"));
+    frame_action->setShortcut(QKeySequence(Qt::Key_F));
+    connect(frame_action, &QAction::triggered, m_viewport, &viewport::ViewportWidget::frameScene);
 
     QMenu* help_menu = menuBar()->addMenu(tr("&Help"));
     QAction* about_action = help_menu->addAction(

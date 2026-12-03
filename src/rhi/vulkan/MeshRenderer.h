@@ -5,7 +5,6 @@
 //   render::Renderer（rhi の抽象の上で描く）ができたら置き換える（ADR-019）。
 //   カメラの行列はフレームごとの UBO（set 0、binding 0）で頂点シェーダーに渡す。
 
-#include "core/Camera.h"
 #include "rhi/vulkan/Buffer.h"
 #include "rhi/vulkan/FrameRecorder.h"
 #include "rhi/vulkan/GraphicsPipeline.h"
@@ -73,12 +72,8 @@ public:
     /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す。
     /// 深度テストを使い、裏向きの面は描かない
     [[nodiscard]] bool prepare(const RenderTargetFormats& formats) override;
-    /// カメラの行列を frame.frameIndex の UBO に書いてから描く
+    /// frame.camera の行列を frame.frameIndex の UBO に書いてから描く
     void record(const FrameContext& frame) override;
-
-    /// 次に記録するフレームから使う
-    void setCamera(const core::Camera& camera) noexcept { m_camera = camera; }
-    [[nodiscard]] const core::Camera& camera() const noexcept { return m_camera; }
 
 private:
     void createDescriptors();
@@ -95,7 +90,6 @@ private:
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     /// pool から確保する（pool と一緒に解放される）
     std::array<VkDescriptorSet, kFramesInFlight> m_descriptorSets{};
-    core::Camera m_camera;
     // pipeline は set layout と shader module を使って作るので、デストラクタで先に破棄する
     std::optional<GraphicsPipeline> m_pipeline;
     RenderTargetFormats m_formats;

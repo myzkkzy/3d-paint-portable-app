@@ -4,6 +4,8 @@
 //   viewport は Vulkan のヘッダを見られないので、ウィンドウのハンドルは void* で渡し、
 //   バックエンド（rhi::vk::Surface）が実際の surface・swapchain・フレームの同期を持つ。
 
+#include "core/Camera.h"
+
 #include <cstdint>
 
 namespace ppa3d::rhi {
@@ -32,6 +34,8 @@ struct FrameDesc
     std::uint32_t height = 0;
     /// 画面全体をこの色でクリアする
     Color clearColor;
+    /// 描くときのカメラ（#33。viewport の操作で変わる）。縦横比は描画先の大きさから決める
+    core::Camera camera;
 };
 
 /// 1 フレームの結果（フレーム中の失敗は例外ではなく戻り値で返す）

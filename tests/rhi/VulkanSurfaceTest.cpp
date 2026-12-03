@@ -2,6 +2,7 @@
 //   実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
 //   rhi のテストは Qt を使わないので、Win32 の API で直接ウィンドウを作る
 
+#include "core/Camera.h"
 #include "core/Log.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
@@ -108,7 +109,8 @@ public:
         GetClientRect(m_window, &rect);
         return FrameDesc{.width = static_cast<std::uint32_t>(rect.right - rect.left),
                          .height = static_cast<std::uint32_t>(rect.bottom - rect.top),
-                         .clearColor = color};
+                         .clearColor = color,
+                         .camera = ppa3d::core::Camera{}};
     }
 
 private:

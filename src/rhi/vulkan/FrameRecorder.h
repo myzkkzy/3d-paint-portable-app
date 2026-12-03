@@ -4,6 +4,8 @@
 //   Surface は表示先（swapchain・同期・レイアウトの移行・クリア・dynamic rendering の開始と終了）を受け持ち、
 //   その内側で何を描くかをこれに任せる。オフスクリーンの描画先（#28）でも同じものを使う。
 
+#include "core/Camera.h"
+
 #include <volk.h>
 
 #include <cstdint>
@@ -30,6 +32,8 @@ struct FrameContext
     /// フレームごとに持つもの（UBO など）を選ぶのに使う。前回このフレームで送った GPU の処理は、
     /// record が呼ばれる前に終わっている（呼び出し側が fence で待つ）ので、そのフレームの UBO は書き換えてよい
     std::uint32_t frameIndex = 0;
+    /// 描くときのカメラ（#33。rhi::FrameDesc から渡す）
+    core::Camera camera;
 };
 
 /// dynamic rendering の内側の描画を記録する（描く中身）。

@@ -326,7 +326,8 @@ void MeshRenderer::record(const FrameContext& frame)
 
     // このフレームの UBO は、前にこの番号で送ったフレームの完了を呼び出し側が待っているので書いてよい
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const CameraUniforms uniforms{.viewProjection = core::viewProjectionMatrix(m_camera, aspect)};
+    const CameraUniforms uniforms{
+        .viewProjection = core::viewProjectionMatrix(frame.camera, aspect)};
     if (!camera_buffer->write(std::as_bytes(std::span(&uniforms, 1)))) {
         return; // 理由はログに出ている
     }

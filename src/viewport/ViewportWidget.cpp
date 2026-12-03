@@ -1,10 +1,17 @@
 #include "viewport/ViewportWidget.h"
 
+#include "core/Bounds.h"
 #include "core/Log.h"
+#include "core/OrbitCamera.h"
 
 #include <QEvent>
+#include <QMouseEvent>
 #include <QPlatformSurfaceEvent>
+#include <QWheelEvent>
 #include <QWindow>
+
+#include <glm/trigonometric.hpp>
+#include <glm/vec2.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -23,6 +30,28 @@ namespace {
 namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "viewport";
+
+/// オービットの速さ：1 論理ピクセルで回る角度（900 ピクセルのドラッグで 1 周）
+constexpr float kOrbitRadiansPerPixel = glm::radians(0.4F);
+/// ホイールの 1 段（角度 15°）の angleDelta の値（Qt の約束）
+constexpr float kWheelStepAngle = 120.0F;
+
+/// 押したボタンと修飾キーから、ドラッグで何をするかを決める（ADR-027）
+ViewportWidget::DragMode dragModeFor(Qt::MouseButton button, Qt::KeyboardModifiers modifiers)
+{
+    using DragMode = ViewportWidget::DragMode;
+    switch (button) {
+    case Qt::MiddleButton:
+        return modifiers.testFlag(Qt::ShiftModifier) ? DragMode::Pan : DragMode::Orbit;
+    case Qt::RightButton:
+        return DragMode::Pan;
+    case Qt::LeftButton:
+        // 左ボタンは M4 でペイントに使う。Alt を押しているときだけカメラを回す（中ボタンの無いマウス向け）
+        return modifiers.testFlag(Qt::AltModifier) ? DragMode::Orbit : DragMode::None;
+    default:
+        return DragMode::None;
+    }
+}
 
 /// 背景色（#2b2b2b をリニアにした値。ADR-012）
 constexpr rhi::Color kBackgroundColor{.r = 0.0242F, .g = 0.0242F, .b = 0.0242F, .a = 1.0F};
@@ -119,6 +148,84 @@ void ViewportWidget::paintEvent(QPaintEvent* /*event*/)
     renderFrame();
 }
 
+void ViewportWidget::mousePressEvent(QMouseEvent* event)
+{
+    if (m_dragMode != DragMode::None) {
+        return; // ドラッグ中に別のボタンを押しても、最初の操作を続ける
+    }
+    m_dragMode = dragModeFor(event->button(), event->modifiers());
+    if (m_dragMode == DragMode::None) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    m_lastMousePosition = event->position();
+    event->accept();
+}
+
+void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
+{
+    if (m_dragMode == DragMode::None) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    const QPointF delta = event->position() - m_lastMousePosition;
+    m_lastMousePosition = event->position();
+    const auto delta_x = static_cast<float>(delta.x());
+    const auto delta_y = static_cast<float>(delta.y());
+    if (m_dragMode == DragMode::Orbit) {
+        // モデルがポインタについて回るように、カメラは逆に回す。下へドラッグすると上から見る向きになる
+        m_camera.orbit(-delta_x * kOrbitRadiansPerPixel, delta_y * kOrbitRadiansPerPixel);
+    } else {
+        m_camera.pan(glm::vec2(delta_x, delta_y), static_cast<float>(height()));
+    }
+    event->accept();
+    update();
+}
+
+void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (m_dragMode != DragMode::None && event->buttons() == Qt::NoButton) {
+        m_dragMode = DragMode::None;
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void ViewportWidget::wheelEvent(QWheelEvent* event)
+{
+    // 上（奥）へ回すと近づく。高精度のホイール・タッチパッドは 1 段より細かい値が来る
+    const float steps = static_cast<float>(event->angleDelta().y()) / kWheelStepAngle;
+    if (steps == 0.0F) {
+        QWidget::wheelEvent(event);
+        return;
+    }
+    m_camera.zoom(steps);
+    event->accept();
+    update();
+}
+
+void ViewportWidget::setSceneBounds(const core::Bounds& bounds)
+{
+    m_sceneBounds = bounds;
+    m_frameOnNextRender = true;
+    update();
+}
+
+void ViewportWidget::frameScene()
+{
+    if (!m_sceneBounds) {
+        return;
+    }
+    m_frameOnNextRender = true;
+    update();
+}
+
+float ViewportWidget::aspectRatio() const
+{
+    return height() > 0 ? static_cast<float>(width()) / static_cast<float>(height()) : 1.0F;
+}
+
 void ViewportWidget::createSurface()
 {
     if (!m_surfaceFactory) {
@@ -154,6 +261,11 @@ void ViewportWidget::renderFrame()
     frame.width = static_cast<std::uint32_t>(std::max(0, qRound(width() * ratio)));
     frame.height = static_cast<std::uint32_t>(std::max(0, qRound(height() * ratio)));
     frame.clearColor = kBackgroundColor;
+    if (m_frameOnNextRender && m_sceneBounds && height() > 0) {
+        m_camera.frame(*m_sceneBounds, aspectRatio());
+        m_frameOnNextRender = false;
+    }
+    frame.camera = m_camera.camera();
 
     // swapchain の作り直し（リサイズ・OUT_OF_DATE・SUBOPTIMAL）は Surface の中で行う
     const rhi::FrameResult result = m_surface->renderFrame(frame);

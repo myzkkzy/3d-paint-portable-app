@@ -37,6 +37,9 @@ public:
     MainWindow(MainWindow&&) = delete;
     MainWindow& operator=(MainWindow&&) = delete;
 
+    /// 中央の 3D 表示
+    [[nodiscard]] viewport::ViewportWidget* viewport() const noexcept { return m_viewport; }
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -50,6 +53,7 @@ private:
     std::unique_ptr<QSettings> m_settings;
     GpuDisplayInfo m_gpu;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
+    viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };
 
 } // namespace ppa3d::app

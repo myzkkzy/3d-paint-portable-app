@@ -1,12 +1,15 @@
 # core: Qt にも Vulkan にも依存しないドメイン層
 #   spdlog はログの窓口（Log.cpp）の実装だけに使い、PRIVATE でリンクする（ADR-016）
 add_library(ppa3d_core STATIC
+    Bounds.h
     Camera.h
     Camera.cpp
     Log.h
     Log.cpp
     Mesh.h
     Mesh.cpp
+    OrbitCamera.h
+    OrbitCamera.cpp
     StrokeSample.h
     Version.h
     Version.cpp
