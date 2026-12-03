@@ -177,6 +177,8 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 
 描画（`rhi::vk::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4 で使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
 
+「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。
+
 ## 8. 依存ライブラリ
 
 | ライブラリ | 用途 | ライセンス | 取得元 |
