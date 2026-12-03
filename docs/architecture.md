@@ -76,17 +76,19 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 - 抽象化の粒度は Vulkan / WebGPU に近づける（将来 D3D11 / OpenGL バックエンドを足せる形）
 - リソースはハンドル（世代付きインデックス）で扱い、生ポインタを render に漏らさない
 
-### 4.2 想定する主要な型
+### 4.2 主要な型
+
+render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）。Vulkan の実装は `rhi/vulkan/` にある。
 
 | 型 | 役割 |
 |---|---|
-| `Device` | 物理デバイス選択、論理デバイス、キュー、リソース生成の窓口 |
-| `Swapchain` | 表示先。リサイズ時の再作成 |
-| `Buffer` / `Texture` / `Sampler` | GPU リソース（VMA で確保） |
-| `ShaderModule` / `Pipeline` | SPIR-V と描画パイプライン |
-| `BindGroup` | descriptor set 相当 |
-| `CommandList` | 記録と送信。dynamic rendering でパスを開始・終了 |
-| `Fence` / フレーム管理 | frames-in-flight（2 フレーム）の同期 |
+| `rhi::Device` | リソースを作る・壊す窓口（バッファ・テクスチャ・シェーダー・BindGroup・パイプライン）。`waitIdle`。Vulkan では `rhi::vk::Device`（物理デバイスの選択・論理デバイス・queue・VMA も持つ） |
+| `rhi::Handle`（`BufferHandle` など） | リソースを指す世代付きの番号。既定値は「無い」。バックエンドは `rhi::ResourcePool` で持ち、壊した後の古いハンドルでは見つからない |
+| `rhi::CommandList` | 描画の命令の記録（パイプライン・BindGroup・頂点とインデックスのバッファ・push constant・draw）。描画先の開始・終了（dynamic rendering）と同期は Surface・オフスクリーンが受け持つ |
+| `rhi::Surface` | 表示先。swapchain、リサイズ時の再作成、frames-in-flight（`rhi::kFramesInFlight` = 2）の同期 |
+| Buffer / Texture / Sampler | GPU リソース（VMA で確保）。Sampler は M4 で足す |
+| Shader / Pipeline | SPIR-V と、dynamic rendering 用の描画パイプライン |
+| BindGroup / BindGroupLayout | descriptor set / descriptor set layout 相当。Vulkan では BindGroup ごとに小さな descriptor pool を持つ |
 
 ### 4.3 Vulkan バックエンドの方針
 

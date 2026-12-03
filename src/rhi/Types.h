@@ -1,0 +1,232 @@
+#pragma once
+
+// RHI の値の型（#36、ADR-030）。Vulkan の型の代わりに render が使う。
+//   粒度は Vulkan / WebGPU に近づける（architecture.md 4.1）。今使うものだけを定義し、必要になったら足す。
+
+#include "rhi/Handle.h"
+
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <type_traits>
+
+namespace ppa3d::rhi {
+
+/// frames-in-flight の数（フレームごとに持つ UBO などの数）
+inline constexpr std::uint32_t kFramesInFlight = 2;
+
+/// 画素・頂点の形式
+enum class Format : std::uint8_t {
+    Undefined,
+    R8G8B8A8Unorm,
+    R8G8B8A8Srgb,
+    B8G8R8A8Unorm,
+    B8G8R8A8Srgb,
+    R32G32Float,
+    R32G32B32Float,
+    R32G32B32A32Float,
+    D16Unorm,
+    X8D24UnormPack32,
+    D32Float,
+};
+
+/// ビットの組み合わせとして使う enum（BufferUsage など）。特殊化して true にすると | と hasAny が使える
+template<class E>
+inline constexpr bool kFlagEnum = false;
+
+template<class E>
+concept FlagEnum = std::is_enum_v<E> && kFlagEnum<E>;
+
+template<FlagEnum E>
+[[nodiscard]] constexpr E operator|(E lhs, E rhs) noexcept
+{
+    using U = std::underlying_type_t<E>;
+    // 組み合わせた値は列挙子に無いが、ビットの組み合わせとして使う enum なので正しい
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    return static_cast<E>(static_cast<U>(lhs) | static_cast<U>(rhs));
+}
+
+/// lhs と rhs に共通のビットがあるか
+template<FlagEnum E>
+[[nodiscard]] constexpr bool hasAny(E lhs, E rhs) noexcept
+{
+    using U = std::underlying_type_t<E>;
+    return (static_cast<U>(lhs) & static_cast<U>(rhs)) != 0;
+}
+
+/// バッファの使い道（組み合わせてよい）。転送先には自動でなる
+enum class BufferUsage : std::uint8_t {
+    None = 0,
+    Vertex = 1U << 0U,
+    Index = 1U << 1U,
+    Uniform = 1U << 2U,
+    TransferSource = 1U << 3U,
+};
+template<>
+inline constexpr bool kFlagEnum<BufferUsage> = true;
+
+/// バッファのメモリの種類（ADR-023、ADR-025）
+enum class MemoryUsage : std::uint8_t {
+    /// GPU のメモリ（頂点・インデックスなど）。Device::uploadBuffer で送る
+    Device,
+    /// GPU だけが読むメモリ。いつもステージングで送る
+    DeviceOnly,
+    /// CPU からいつでも書けるメモリ（毎フレーム書き換える UBO など）。Device::writeBuffer で書く
+    HostVisible,
+};
+
+/// テクスチャの使い道（組み合わせてよい）。転送先には自動でなる
+enum class TextureUsage : std::uint8_t {
+    None = 0,
+    Sampled = 1U << 0U,
+    ColorTarget = 1U << 1U,
+    TransferSource = 1U << 2U,
+};
+template<>
+inline constexpr bool kFlagEnum<TextureUsage> = true;
+
+/// シェーダーの段階（組み合わせてよい）
+enum class ShaderStage : std::uint8_t {
+    None = 0,
+    Vertex = 1U << 0U,
+    Fragment = 1U << 1U,
+};
+template<>
+inline constexpr bool kFlagEnum<ShaderStage> = true;
+
+enum class IndexType : std::uint8_t {
+    Uint16,
+    Uint32,
+};
+
+/// 描かない面（表は反時計回り。ADR-025）
+enum class CullMode : std::uint8_t {
+    None,
+    Back,
+    Front,
+};
+
+/// BindGroup に結び付けるものの種類（今は UBO だけ。テクスチャは M4 で足す）
+enum class BindingType : std::uint8_t {
+    UniformBuffer,
+};
+
+struct Extent2D
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+
+    friend constexpr bool operator==(const Extent2D &, const Extent2D &) = default;
+};
+
+/// 描画先の形式（パイプラインは描画先の形式に合わせて作る）
+struct RenderTargetFormats
+{
+    Format color = Format::Undefined;
+    /// 深度バッファを付けないなら Undefined
+    Format depth = Format::Undefined;
+
+    friend constexpr bool operator==(const RenderTargetFormats &, const RenderTargetFormats &)
+        = default;
+};
+
+struct BufferDesc
+{
+    /// バイト数（0 は不可）
+    std::uint64_t size = 0;
+    BufferUsage usage = BufferUsage::None;
+    MemoryUsage memory = MemoryUsage::Device;
+    /// デバッグ用の名前（debug utils とログ）
+    std::string_view name;
+};
+
+/// 2D・mip 1 段のテクスチャ
+struct TextureDesc
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    Format format = Format::R8G8B8A8Srgb;
+    TextureUsage usage = TextureUsage::Sampled;
+    std::string_view name;
+};
+
+/// 頂点バッファの並び（1 頂点ごとに進む）
+struct VertexBinding
+{
+    std::uint32_t binding = 0;
+    /// 1 頂点のバイト数
+    std::uint32_t stride = 0;
+};
+
+/// 頂点シェーダーの入力 1 つ
+struct VertexAttribute
+{
+    std::uint32_t location = 0;
+    std::uint32_t binding = 0;
+    Format format = Format::R32G32B32Float;
+    /// 頂点の先頭からのバイト数
+    std::uint32_t offset = 0;
+};
+
+/// BindGroup の中身の並び（descriptor set layout の binding 1 つ）
+struct BindGroupLayoutEntry
+{
+    std::uint32_t binding = 0;
+    BindingType type = BindingType::UniformBuffer;
+    /// どのシェーダーから読むか
+    ShaderStage stages = ShaderStage::Vertex;
+};
+
+/// BindGroup に結び付けるもの 1 つ
+struct BindGroupEntry
+{
+    std::uint32_t binding = 0;
+    BufferHandle buffer;
+    std::uint64_t offset = 0;
+    /// バイト数。0 ならバッファの最後まで
+    std::uint64_t size = 0;
+};
+
+struct PushConstantRange
+{
+    ShaderStage stages = ShaderStage::None;
+    std::uint32_t offset = 0;
+    std::uint32_t size = 0;
+};
+
+/// dynamic rendering 用の描画パイプライン（三角形のリスト。viewport と scissor は記録時に決める）
+struct GraphicsPipelineDesc
+{
+    ShaderHandle vertexShader;
+    ShaderHandle fragmentShader;
+    /// 描画先の形式。深度の形式は、描画先に深度バッファがあれば深度テストを使わなくても渡す
+    RenderTargetFormats targets;
+    /// 深度テストと深度の書き込みをするか（reverse-Z：GREATER で比べる。ADR-024）
+    bool depthTest = false;
+    std::span<const VertexBinding> vertexBindings;
+    std::span<const VertexAttribute> vertexAttributes;
+    /// set 0 から順に
+    std::span<const BindGroupLayoutHandle> bindGroupLayouts;
+    std::span<const PushConstantRange> pushConstantRanges;
+    CullMode cullMode = CullMode::None;
+    std::string_view name;
+};
+
+struct Viewport
+{
+    float x = 0.0F;
+    float y = 0.0F;
+    float width = 0.0F;
+    float height = 0.0F;
+    float minDepth = 0.0F;
+    float maxDepth = 1.0F;
+};
+
+struct Rect2D
+{
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    Extent2D extent;
+};
+
+} // namespace ppa3d::rhi

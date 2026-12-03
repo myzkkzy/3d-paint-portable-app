@@ -3,15 +3,27 @@
 // GPU の選択と VkDevice・queue（#21、ADR-005）
 //   必須の機能（Vulkan 1.3、dynamic rendering、synchronization2、VK_KHR_swapchain、
 //   描画と表示を同じ queue family でできること）を満たす GPU から 1 つ選び、device を作る。
+//   rhi::Device の実装でもある（#36、ADR-030）。ハンドルで作ったリソースは種類ごとのプールに持つ。
 
+#include "rhi/Device.h"
+#include "rhi/ResourcePool.h"
+#include "rhi/vulkan/BindGroup.h"
+#include "rhi/vulkan/Buffer.h"
+#include "rhi/vulkan/GraphicsPipeline.h"
 #include "rhi/vulkan/InitError.h"
+#include "rhi/vulkan/ShaderModule.h"
+#include "rhi/vulkan/Texture.h"
+#include "rhi/vulkan/Uploader.h"
 #include "rhi/vulkan/Vma.h"
 
 #include <volk.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -40,8 +52,9 @@ struct DeviceDesc
 };
 
 /// VkDevice と描画・表示用の queue、GPU メモリの allocator（VMA）を持つ（RAII）。
-/// Instance より先に破棄すること。破棄時は GPU の処理の完了を待ってから allocator → device の順に破棄する
-class Device
+/// Instance より先に破棄すること。破棄時は GPU の処理の完了を待ってから、
+/// ハンドルで作ったリソース → allocator → device の順に破棄する
+class Device final : public rhi::Device
 {
     struct Key
     {
@@ -54,7 +67,7 @@ public:
                                                         const DeviceDesc& desc);
 
     explicit Device(Key /*key*/) {}
-    ~Device();
+    ~Device() override;
 
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
@@ -88,7 +101,55 @@ public:
         setObjectName(type, reinterpret_cast<std::uint64_t>(handle), name);
     }
 
+    // rhi::Device（#36、ADR-030。実装は DeviceResources.cpp）
+
+    [[nodiscard]] BufferHandle createBuffer(const rhi::BufferDesc& desc) override;
+    void destroyBuffer(BufferHandle buffer) override;
+    [[nodiscard]] bool writeBuffer(BufferHandle buffer,
+                                   std::span<const std::byte> data,
+                                   std::uint64_t offset) override;
+    [[nodiscard]] bool uploadBuffer(BufferHandle buffer,
+                                    std::span<const std::byte> data,
+                                    std::uint64_t offset) override;
+
+    [[nodiscard]] TextureHandle createTexture(const rhi::TextureDesc& desc) override;
+    void destroyTexture(TextureHandle texture) override;
+    [[nodiscard]] bool uploadTexture(TextureHandle texture,
+                                     std::span<const std::byte> data) override;
+
+    [[nodiscard]] ShaderHandle createShader(std::span<const std::uint32_t> spirv,
+                                            std::string_view name) override;
+    [[nodiscard]] ShaderHandle loadShader(const std::filesystem::path& path) override;
+    void destroyShader(ShaderHandle shader) override;
+
+    [[nodiscard]] BindGroupLayoutHandle createBindGroupLayout(
+        std::span<const BindGroupLayoutEntry> entries, std::string_view name) override;
+    void destroyBindGroupLayout(BindGroupLayoutHandle layout) override;
+    [[nodiscard]] BindGroupHandle createBindGroup(BindGroupLayoutHandle layout,
+                                                  std::span<const BindGroupEntry> entries,
+                                                  std::string_view name) override;
+    void destroyBindGroup(BindGroupHandle group) override;
+
+    [[nodiscard]] PipelineHandle createGraphicsPipeline(
+        const rhi::GraphicsPipelineDesc& desc) override;
+    void destroyPipeline(PipelineHandle pipeline) override;
+
+    [[nodiscard]] bool waitIdle() override;
+    [[nodiscard]] Format depthTargetFormat() const noexcept override;
+
+    // ハンドルが指す Vulkan のオブジェクト（CommandList が使う）。無い・古いハンドルなら nullptr
+
+    [[nodiscard]] const Buffer* buffer(BufferHandle handle) const noexcept;
+    [[nodiscard]] const Texture* texture(TextureHandle handle) const noexcept;
+    [[nodiscard]] const GraphicsPipeline* pipeline(PipelineHandle handle) const noexcept;
+    [[nodiscard]] const BindGroup* bindGroup(BindGroupHandle handle) const noexcept;
+
 private:
+    /// 送るための Uploader（最初に送るときに作る）。作れなければ nullptr
+    [[nodiscard]] Uploader* uploader();
+    /// ハンドルで作ったリソースをすべて破棄する（使う側から順に）
+    void destroyResources() noexcept;
+
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
@@ -97,6 +158,15 @@ private:
     VkFormat m_depthFormat = VK_FORMAT_UNDEFINED;
     GpuInfo m_gpu;
     bool m_debugUtils = false;
+
+    // ハンドルで作ったリソース（#36）。allocator・device より先に、destroyResources で破棄する
+    rhi::ResourcePool<Buffer, rhi::BufferTag> m_buffers;
+    rhi::ResourcePool<Texture, rhi::TextureTag> m_textures;
+    rhi::ResourcePool<ShaderModule, rhi::ShaderTag> m_shaders;
+    rhi::ResourcePool<BindGroupLayout, rhi::BindGroupLayoutTag> m_bindGroupLayouts;
+    rhi::ResourcePool<BindGroup, rhi::BindGroupTag> m_bindGroups;
+    rhi::ResourcePool<GraphicsPipeline, rhi::PipelineTag> m_pipelines;
+    std::optional<Uploader> m_uploader;
 };
 
 /// 表示用の GPU の種類（"discrete" など。ログ用の英語）

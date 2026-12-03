@@ -345,6 +345,7 @@ Device::~Device()
     if (m_device != VK_NULL_HANDLE) {
         // GPU の処理が残っていると破棄できないので、完了を待つ
         vkDeviceWaitIdle(m_device);
+        destroyResources(); // VMA で確保したものがあるので allocator より先に
         if (m_allocator != nullptr) {
             vmaDestroyAllocator(m_allocator); // device より先に破棄する
         }

@@ -4,7 +4,11 @@
 
 #include <volk.h>
 
+#include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <span>
+#include <string_view>
 
 namespace ppa3d::rhi::vk {
 
@@ -17,6 +21,11 @@ public:
     /// .spv を読んで VkShaderModule を作る。
     /// ファイルが無い・SPIR-V でない・作れないときは InitError（ShaderLoadFailed）を投げる
     [[nodiscard]] static ShaderModule load(const Device& device, const std::filesystem::path& path);
+
+    /// SPIR-V の語の並びから作る。SPIR-V でない・作れないときは std::nullopt（理由はログに出す。#36）
+    [[nodiscard]] static std::optional<ShaderModule> create(const Device& device,
+                                                            std::span<const std::uint32_t> code,
+                                                            std::string_view name);
 
     ShaderModule() = default;
     ~ShaderModule();
