@@ -4,6 +4,7 @@
 
 #include "core/Camera.h"
 #include "core/Log.h"
+#include "core/Primitives.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
@@ -352,7 +353,7 @@ TEST(VulkanSurfaceTest, RendersMeshWhileResizingAndMinimizing)
         const auto mesh = MeshRenderer::create(*device,
                                                *uploader,
                                                PPA3D_SHADER_DIR,
-                                               ppa3d::rhi::vk::coloredCube());
+                                               ppa3d::core::makeCubeModel());
         const TestWindow window;
         window.show();
         {

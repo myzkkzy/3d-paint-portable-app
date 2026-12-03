@@ -30,6 +30,8 @@ struct GraphicsPipelineDesc
     std::span<const VkVertexInputAttributeDescription> vertexAttributes;
     /// descriptor set layout（set 0 から順に。空なら descriptor を使わない）
     std::span<const VkDescriptorSetLayout> setLayouts;
+    /// push constant の範囲（空なら使わない）
+    std::span<const VkPushConstantRange> pushConstantRanges;
     /// 隠す面（VK_CULL_MODE_BACK_BIT で裏向きの面を描かない）。表は反時計回り（glTF と同じ。ADR-025）
     VkCullModeFlags cullMode = VK_CULL_MODE_NONE;
     /// デバッグ用の名前（debug utils）
@@ -37,7 +39,6 @@ struct GraphicsPipelineDesc
 };
 
 /// VkPipeline と VkPipelineLayout（RAII。ムーブだけできる）。Device より先に破棄すること。
-/// push constant はまだ使わない
 class GraphicsPipeline
 {
 public:

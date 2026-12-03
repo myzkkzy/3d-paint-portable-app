@@ -1,17 +1,18 @@
 #pragma once
 
-// 色付きの立方体を、カメラと深度テストを使って描く（#31、ADR-025）
-//   M2 の途中の仮の中身。glTF の読込（#32）でメッシュを、カメラ操作（#33）でカメラを差し替え、
-//   render::Renderer（rhi の抽象の上で描く）ができたら置き換える（ADR-019）。
-//   カメラの行列はフレームごとの UBO（set 0、binding 0）で頂点シェーダーに渡す。
+// モデル（core::Model）を、カメラ・深度テスト・簡単なライティングで描く（#31、#34、ADR-025、ADR-028）
+//   M2 の途中の仮の中身。render::Renderer（rhi の抽象の上で描く）ができたら置き換える（ADR-019）。
+//   カメラの行列とライティングはフレームごとの UBO（set 0、binding 0）で渡し、
+//   マテリアルの基本色は区分（Submesh）ごとに push constant で渡す。
 
+#include "core/Mesh.h"
 #include "rhi/vulkan/Buffer.h"
 #include "rhi/vulkan/FrameRecorder.h"
 #include "rhi/vulkan/GraphicsPipeline.h"
 #include "rhi/vulkan/ShaderModule.h"
 #include "rhi/vulkan/Surface.h"
 
-#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 #include <volk.h>
 
 #include <array>
@@ -26,24 +27,7 @@ namespace ppa3d::rhi::vk {
 class Device;
 class Uploader;
 
-/// 位置と色（sRGB）を持つ頂点。shaders/mesh.vert の入力と同じ並び
-struct ColoredVertex
-{
-    glm::vec3 position{0.0F};
-    glm::vec3 color{0.0F};
-};
-
-/// 頂点とインデックス（三角形のリスト。表は反時計回り）
-struct ColoredMesh
-{
-    std::vector<ColoredVertex> vertices;
-    std::vector<std::uint16_t> indices;
-};
-
-/// 原点を中心にした一辺 1 の立方体。面ごとに色が違う（+X 赤、−X 水色、+Y 緑、−Y 紫、+Z 青、−Z 黄）
-[[nodiscard]] ColoredMesh coloredCube();
-
-/// shaders/mesh.vert・mesh.frag で ColoredMesh を描く。
+/// shaders/mesh.vert・mesh.frag で core::Model を描く。
 /// Device より先に破棄し、これを使う Surface より後に破棄すること
 class MeshRenderer final : public FrameRecorder
 {
@@ -53,13 +37,14 @@ class MeshRenderer final : public FrameRecorder
     };
 
 public:
-    /// shader_dir の mesh.vert.spv と mesh.frag.spv を読み、mesh を uploader で GPU に送る。
-    /// シェーダーを読めなければ InitError（ShaderLoadFailed）、
+    /// shader_dir の mesh.vert.spv と mesh.frag.spv を読み、model の位置・法線・インデックスを
+    /// uploader で GPU に送る（UV はまだ使わない）。
+    /// シェーダーを読めなければ InitError（ShaderLoadFailed）、model が空か壊れている（core::isValid）・
     /// バッファや descriptor を作れなければ InitError（ResourceCreateFailed）を投げる。pipeline は prepare で作る
     [[nodiscard]] static std::unique_ptr<MeshRenderer> create(const Device& device,
                                                               Uploader& uploader,
                                                               const std::filesystem::path& shader_dir,
-                                                              const ColoredMesh& mesh);
+                                                              const core::Model& model);
 
     explicit MeshRenderer(Key /*key*/) {}
     ~MeshRenderer() override;
@@ -72,20 +57,32 @@ public:
     /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す。
     /// 深度テストを使い、裏向きの面は描かない
     [[nodiscard]] bool prepare(const RenderTargetFormats& formats) override;
-    /// frame.camera の行列を frame.frameIndex の UBO に書いてから描く
+    /// frame.camera の行列とライティングを frame.frameIndex の UBO に書いてから、区分ごとに描く
     void record(const FrameContext& frame) override;
 
 private:
+    /// 1 回の描画（Submesh 1 つ）
+    struct DrawRange
+    {
+        std::uint32_t firstIndex = 0;
+        std::uint32_t indexCount = 0;
+        /// マテリアルの基本色（リニア）
+        glm::vec4 baseColor{1.0F};
+    };
+
+    void uploadModel(Uploader& uploader, const core::Model& model);
     void createDescriptors();
 
     const Device* m_device = nullptr;
     ShaderModule m_vertexShader;
     ShaderModule m_fragmentShader;
-    std::optional<Buffer> m_vertexBuffer;
+    std::optional<Buffer> m_positionBuffer;
+    std::optional<Buffer> m_normalBuffer;
     std::optional<Buffer> m_indexBuffer;
-    std::uint32_t m_indexCount = 0;
-    /// フレームごとのカメラの UBO（CPU から書く。GPU が前のフレームで読んでいる間に書き換えないよう分ける）
-    std::array<std::optional<Buffer>, kFramesInFlight> m_cameraBuffers{};
+    std::vector<DrawRange> m_draws;
+    /// フレームごとの UBO（カメラとライティング。CPU から書く。
+    /// GPU が前のフレームで読んでいる間に書き換えないよう分ける）
+    std::array<std::optional<Buffer>, kFramesInFlight> m_frameBuffers{};
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     /// pool から確保する（pool と一緒に解放される）

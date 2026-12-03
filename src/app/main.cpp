@@ -3,6 +3,8 @@
 #include "app/QtLogBridge.h"
 #include "core/Bounds.h"
 #include "core/Log.h"
+#include "core/Mesh.h"
+#include "core/Primitives.h"
 #include "core/Version.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
@@ -104,17 +106,12 @@ struct VulkanContext
 {
     std::unique_ptr<ppa3d::rhi::vk::Instance> instance;
     std::unique_ptr<ppa3d::rhi::vk::Device> device;
-    /// 色付きの立方体（#31）。glTF の読込（#32）とカメラ操作（#33）で中身を替え、
-    /// render::Renderer ができたら置き換える（ADR-019、ADR-025）
+    /// 表示するモデル（今は組み込みの立方体。「ファイル > 開く」（#35）で読み込んだモデルに替える）。
+    /// render::Renderer ができたら置き換える（ADR-019）
     std::unique_ptr<ppa3d::rhi::vk::MeshRenderer> mesh;
+    /// 表示するモデルの範囲（最初はこれが収まるようにカメラを置く）
+    ppa3d::core::Bounds bounds;
 };
-
-/// 立方体（rhi::vk::coloredCube。一辺 1）の範囲。最初はこれが収まるようにカメラを置く
-ppa3d::core::Bounds cubeBounds()
-{
-    constexpr float kHalfSize = 0.5F;
-    return ppa3d::core::Bounds{.min = glm::vec3(-kHalfSize), .max = glm::vec3(kHalfSize)};
-}
 
 /// シェーダー（.spv）の置き場所：実行ファイルの隣の shaders/（architecture.md 4.3）
 std::filesystem::path shaderDirectory()
@@ -165,10 +162,12 @@ bool createVulkan(VulkanContext& context)
             throw ppa3d::rhi::vk::InitError(ppa3d::rhi::vk::InitErrorCode::ResourceCreateFailed,
                                             "Failed to create the uploader");
         }
+        const ppa3d::core::Model model = ppa3d::core::makeCubeModel();
         context.mesh = ppa3d::rhi::vk::MeshRenderer::create(*context.device,
                                                             *uploader,
                                                             shaderDirectory(),
-                                                            ppa3d::rhi::vk::coloredCube());
+                                                            model);
+        context.bounds = ppa3d::core::computeBounds(model.mesh);
         return true;
     } catch (const ppa3d::rhi::vk::InitError& e) {
         ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
@@ -263,7 +262,7 @@ int run(int argc, char** argv)
                                                        vulkan.mesh.get());
             };
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()), surface_factory);
-            window.viewport()->setSceneBounds(cubeBounds());
+            window.viewport()->setSceneBounds(vulkan.bounds);
             window.show();
             exit_code = QApplication::exec();
         }
