@@ -99,7 +99,8 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | 深度 | reverse-Z（0 でクリアし、`GREATER` で比べる。投影行列も近い面が 1）。形式は `D32_SFLOAT` → `X8_D24_UNORM_PACK32` → `D16_UNORM` の順で、深度の描画先にでき、シェーダーから読めるもの（`Device::depthFormat()`）。深度バッファは描画先と同じ大きさで描画先を持つ側が持ち（画面は `Surface`）、frames-in-flight で 1 枚を使い回す（ADR-024） |
 | データの転送 | `rhi/vulkan` の `Buffer`・`Texture` に `Uploader` で送る。Buffer は CPU から直接書けるメモリ（DEVICE_LOCAL かつ HOST_VISIBLE）に確保できればステージングを省き、できなければステージングから写す。Texture はいつもステージングを通す。送るたびに fence で完了を待つ（読み込み時だけ。毎フレームの描画では使わない）。メモリの種類は `BufferMemory` で選ぶ（`Device`・`DeviceOnly`・毎フレーム CPU から書く `HostVisible`）（ADR-023、ADR-025） |
 | 座標系とカメラ | 右手系・y が上で、カメラは −Z を向く（glTF と同じ）。面の表は反時計回りで、背面カリングを使う。投影は reverse-Z・遠い面なしで、Vulkan の画面の y の向きは投影行列で反転して吸収する（`core::Camera`）（ADR-025） |
-| フレームごとの値 | `FrameRecorder::record` は `FrameContext`（command buffer・大きさ・frames-in-flight の番号）を受け取る。カメラの行列は frames-in-flight ごとの UBO（set 0・binding 0）と descriptor set で渡し、記録の中で書く（ADR-025） |
+| フレームごとの値 | `FrameRecorder::record` は `FrameContext`（command buffer・大きさ・frames-in-flight の番号）を受け取る。カメラの行列とライティング（光の向き・強さ）は frames-in-flight ごとの UBO（set 0・binding 0）と descriptor set で渡し、記録の中で書く（ADR-025、ADR-028）。区分（Submesh）ごとのマテリアルの基本色は push constant で渡す |
+| ビューポートのライティング | M6 の PBR までの仮の表示。カメラについて回る平行光源（カメラの左上・後ろから）＋環境光の Lambert（環境光 0.3・平行光源 0.7）。光の向きは `core::viewLighting` が計算する（ADR-028） |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`InitErrorCode::ShaderLoadFailed`） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
@@ -173,6 +174,8 @@ struct Mesh {                       // モデル全体を 1 つにまとめる�
 };
 struct Model { Mesh mesh; std::vector<Material> materials; };
 ```
+
+描画（`rhi::vk::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4 で使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
 
 ## 8. 依存ライブラリ
 
