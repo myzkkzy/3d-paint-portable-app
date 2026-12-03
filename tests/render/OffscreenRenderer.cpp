@@ -1,7 +1,9 @@
 #include "render/OffscreenRenderer.h"
 
+#include "rhi/FrameRecorder.h"
+#include "rhi/vulkan/CommandList.h"
+#include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
-#include "rhi/vulkan/FrameRecorder.h"
 
 #include <cstdint>
 #include <format>
@@ -192,7 +194,7 @@ void OffscreenRenderer::destroy() noexcept
     }
 }
 
-Image OffscreenRenderer::render(rhi::vk::FrameRecorder& recorder,
+Image OffscreenRenderer::render(rhi::FrameRecorder& recorder,
                                 const rhi::Color& clear_color,
                                 const core::Camera& camera)
 {
@@ -200,7 +202,8 @@ Image OffscreenRenderer::render(rhi::vk::FrameRecorder& recorder,
         throw std::runtime_error("The offscreen target has no depth buffer");
     }
     if (!recorder.prepare(
-            rhi::vk::RenderTargetFormats{.color = m_desc.format, .depth = m_depth->format()})) {
+            rhi::RenderTargetFormats{.color = rhi::vk::fromVkFormat(m_desc.format),
+                                     .depth = rhi::vk::fromVkFormat(m_depth->format())})) {
         throw std::runtime_error("FrameRecorder::prepare failed");
     }
     const VkDevice handle = m_device->handle();
@@ -242,7 +245,7 @@ Image OffscreenRenderer::render(rhi::vk::FrameRecorder& recorder,
     return image;
 }
 
-void OffscreenRenderer::record(rhi::vk::FrameRecorder& recorder,
+void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
                                const rhi::Color& clear_color,
                                const core::Camera& camera) const
 {
@@ -287,10 +290,12 @@ void OffscreenRenderer::record(rhi::vk::FrameRecorder& recorder,
     }
     vkCmdBeginRendering(m_commandBuffer, &rendering);
     // 1 フレームずつ描いて完了を待つので、いつもフレーム 0 を使う
-    recorder.record(rhi::vk::FrameContext{.commandBuffer = m_commandBuffer,
-                                          .extent = extent,
-                                          .frameIndex = 0,
-                                          .camera = camera});
+    rhi::vk::CommandList commands(*m_device, m_commandBuffer);
+    recorder.record(commands,
+                    rhi::FrameContext{.extent = rhi::Extent2D{.width = extent.width,
+                                                              .height = extent.height},
+                                      .frameIndex = 0,
+                                      .camera = camera});
     vkCmdEndRendering(m_commandBuffer);
 
     // 描き終わってから、バッファへ写せる layout に移す

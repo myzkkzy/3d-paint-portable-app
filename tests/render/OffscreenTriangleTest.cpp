@@ -5,10 +5,10 @@
 #include "render/Image.h"
 #include "render/OffscreenRenderer.h"
 #include "render/ReferenceImage.h"
+#include "render/TriangleRenderer.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
-#include "rhi/vulkan/TriangleRenderer.h"
 
 #include <gtest/gtest.h>
 
@@ -19,10 +19,10 @@
 namespace {
 
 using ppa3d::core::LogSession;
+using ppa3d::render::TriangleRenderer;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
 using ppa3d::rhi::vk::Instance;
-using ppa3d::rhi::vk::TriangleRenderer;
 using ppa3d::test::describe;
 using ppa3d::test::Image;
 using ppa3d::test::kReferenceClearColor;

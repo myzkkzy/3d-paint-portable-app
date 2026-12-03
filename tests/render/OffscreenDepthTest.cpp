@@ -5,13 +5,14 @@
 #include "core/Log.h"
 #include "render/Image.h"
 #include "render/OffscreenRenderer.h"
+#include "rhi/CommandList.h"
+#include "rhi/FrameRecorder.h"
+#include "rhi/Handle.h"
 #include "rhi/Surface.h"
+#include "rhi/Types.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
-#include "rhi/vulkan/FrameRecorder.h"
-#include "rhi/vulkan/GraphicsPipeline.h"
 #include "rhi/vulkan/Instance.h"
-#include "rhi/vulkan/ShaderModule.h"
 
 #include <gtest/gtest.h>
 
@@ -19,7 +20,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <ostream>
 #include <vector>
 
@@ -27,15 +27,16 @@ namespace {
 
 using ppa3d::core::LogSession;
 using ppa3d::rhi::Color;
+using ppa3d::rhi::CommandList;
+using ppa3d::rhi::FrameContext;
+using ppa3d::rhi::FrameRecorder;
+using ppa3d::rhi::GraphicsPipelineDesc;
+using ppa3d::rhi::PipelineHandle;
+using ppa3d::rhi::RenderTargetFormats;
+using ppa3d::rhi::ShaderHandle;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
-using ppa3d::rhi::vk::FrameContext;
-using ppa3d::rhi::vk::FrameRecorder;
-using ppa3d::rhi::vk::GraphicsPipeline;
-using ppa3d::rhi::vk::GraphicsPipelineDesc;
 using ppa3d::rhi::vk::Instance;
-using ppa3d::rhi::vk::RenderTargetFormats;
-using ppa3d::rhi::vk::ShaderModule;
 using ppa3d::test::describe;
 using ppa3d::test::Image;
 using ppa3d::test::LogCapture;
@@ -88,58 +89,62 @@ Rgb pixelAt(const Image& image, Pixel pixel)
                .blue = image.rgba.at(offset + 2)};
 }
 
-/// overlap.vert / overlap.frag で、重なった 2 つの三角形を描く
+/// overlap.vert / overlap.frag で、重なった 2 つの三角形を描く（rhi の抽象で書く）
 class OverlapRenderer final : public FrameRecorder
 {
 public:
-    OverlapRenderer(const Device& device, bool depth_test)
+    OverlapRenderer(ppa3d::rhi::Device& device, bool depth_test)
         : m_device(&device)
         , m_depthTest(depth_test)
     {
         const std::filesystem::path dir{PPA3D_TEST_SHADER_DIR};
-        m_vertexShader = ShaderModule::load(device, dir / "overlap.vert.spv");
-        m_fragmentShader = ShaderModule::load(device, dir / "overlap.frag.spv");
+        m_vertexShader = device.loadShader(dir / "overlap.vert.spv");
+        m_fragmentShader = device.loadShader(dir / "overlap.frag.spv");
     }
+
+    ~OverlapRenderer() override
+    {
+        m_device->destroyPipeline(m_pipeline);
+        m_device->destroyShader(m_fragmentShader);
+        m_device->destroyShader(m_vertexShader);
+    }
+
+    OverlapRenderer(const OverlapRenderer&) = delete;
+    OverlapRenderer& operator=(const OverlapRenderer&) = delete;
+    OverlapRenderer(OverlapRenderer&&) = delete;
+    OverlapRenderer& operator=(OverlapRenderer&&) = delete;
 
     [[nodiscard]] bool prepare(const RenderTargetFormats& formats) override
     {
         GraphicsPipelineDesc desc;
-        desc.vertexShader = m_vertexShader.handle();
-        desc.fragmentShader = m_fragmentShader.handle();
-        desc.colorFormat = formats.color;
-        desc.depthFormat = formats.depth;
+        desc.vertexShader = m_vertexShader;
+        desc.fragmentShader = m_fragmentShader;
+        desc.targets = formats;
         desc.depthTest = m_depthTest;
         desc.name = "Overlap pipeline";
-        m_pipeline = GraphicsPipeline::create(*m_device, desc);
-        return m_pipeline.has_value();
+        m_pipeline = m_device->createGraphicsPipeline(desc);
+        return m_pipeline.valid();
     }
 
-    void record(const FrameContext& frame) override
+    void record(CommandList& commands, const FrameContext& frame) override
     {
-        const VkCommandBuffer command_buffer = frame.commandBuffer;
-        const VkExtent2D extent = frame.extent;
-        if (!m_pipeline) {
+        if (!m_pipeline.valid()) {
             return;
         }
-        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline->handle());
-        VkViewport viewport{};
-        viewport.width = static_cast<float>(extent.width);
-        viewport.height = static_cast<float>(extent.height);
-        viewport.maxDepth = 1.0F;
-        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
-        VkRect2D scissor{};
-        scissor.extent = extent;
-        vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-        vkCmdDraw(command_buffer, kVertexCount, 1, 0, 0);
+        commands.bindPipeline(m_pipeline);
+        commands.setViewport(
+            ppa3d::rhi::Viewport{.width = static_cast<float>(frame.extent.width),
+                                 .height = static_cast<float>(frame.extent.height)});
+        commands.setScissor(ppa3d::rhi::Rect2D{.extent = frame.extent});
+        commands.draw(kVertexCount, 0);
     }
 
 private:
-    const Device* m_device = nullptr;
+    ppa3d::rhi::Device* m_device;
     bool m_depthTest = false;
-    ShaderModule m_vertexShader;
-    ShaderModule m_fragmentShader;
-    // shader module より後に宣言し、先に破棄する
-    std::optional<GraphicsPipeline> m_pipeline;
+    ShaderHandle m_vertexShader;
+    ShaderHandle m_fragmentShader;
+    PipelineHandle m_pipeline;
 };
 
 /// 重なった三角形を描いて読み戻す。Validation のメッセージが出たらテストを失敗にする

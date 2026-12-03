@@ -6,11 +6,11 @@
 #include "core/Mesh.h"
 #include "core/Primitives.h"
 #include "core/Version.h"
+#include "render/MeshRenderer.h"
+#include "rhi/InitError.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
-#include "rhi/vulkan/MeshRenderer.h"
 #include "rhi/vulkan/Surface.h"
-#include "rhi/vulkan/Uploader.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -57,9 +57,9 @@ ppa3d::rhi::vk::InstanceDesc makeInstanceDesc()
 }
 
 /// Vulkan を初期化できなかったときに利用者へ見せる文言（N-06）
-QString vulkanInitErrorText(ppa3d::rhi::vk::InitErrorCode code)
+QString vulkanInitErrorText(ppa3d::rhi::InitErrorCode code)
 {
-    using ppa3d::rhi::vk::InitErrorCode;
+    using ppa3d::rhi::InitErrorCode;
     QString reason;
     QString remedy = QCoreApplication::translate(
         "Startup", "Install or update the graphics driver. See the log file for details.");
@@ -106,11 +106,9 @@ struct VulkanContext
 {
     std::unique_ptr<ppa3d::rhi::vk::Instance> instance;
     std::unique_ptr<ppa3d::rhi::vk::Device> device;
-    /// モデルを GPU に送る（「ファイル > 開く」でも使うので、mesh と同じだけ残す）
-    std::optional<ppa3d::rhi::vk::Uploader> uploader;
-    /// 表示するモデル（今は組み込みの立方体。「ファイル > 開く」（#35）で読み込んだモデルに替える）。
-    /// render::Renderer ができたら置き換える（ADR-019）
-    std::unique_ptr<ppa3d::rhi::vk::MeshRenderer> mesh;
+    /// 表示するモデル（最初は組み込みの立方体。「ファイル > 開く」（#35）で読み込んだモデルに替える）。
+    /// rhi の抽象（rhi::Device）だけで描く（ADR-030）
+    std::unique_ptr<ppa3d::render::MeshRenderer> mesh;
     /// 表示するモデルの範囲（最初はこれが収まるようにカメラを置く）
     ppa3d::core::Bounds bounds;
 };
@@ -159,24 +157,18 @@ bool createVulkan(VulkanContext& context)
         ppa3d::rhi::vk::DeviceDesc device_desc;
         device_desc.gpuIndex = requestedGpuIndex();
         context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
-        context.uploader = ppa3d::rhi::vk::Uploader::create(*context.device);
-        if (!context.uploader) {
-            throw ppa3d::rhi::vk::InitError(ppa3d::rhi::vk::InitErrorCode::ResourceCreateFailed,
-                                            "Failed to create the uploader");
-        }
         const ppa3d::core::Model model = ppa3d::core::makeCubeModel();
-        context.mesh = ppa3d::rhi::vk::MeshRenderer::create(*context.device,
-                                                            *context.uploader,
-                                                            shaderDirectory(),
-                                                            model);
+        context.mesh = ppa3d::render::MeshRenderer::create(*context.device,
+                                                           shaderDirectory(),
+                                                           model);
         context.bounds = ppa3d::core::computeBounds(model.mesh);
         return true;
-    } catch (const ppa3d::rhi::vk::InitError& e) {
+    } catch (const ppa3d::rhi::InitError& e) {
         ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
         QMessageBox box(QMessageBox::Critical,
                         QApplication::applicationName(),
                         vulkanInitErrorText(e.code()));
-        if (e.code() == ppa3d::rhi::vk::InitErrorCode::NoSuitableGpu) {
+        if (e.code() == ppa3d::rhi::InitErrorCode::NoSuitableGpu) {
             // GPU ごとの対応していない理由（英語）を「詳細」に出す
             box.setDetailedText(QString::fromUtf8(e.what()));
         }
@@ -265,7 +257,7 @@ int run(int argc, char** argv)
             };
             // 「ファイル > 開く」で読み込んだモデルを描画に渡す
             auto model_uploader = [&vulkan](const ppa3d::core::Model& model) {
-                return vulkan.mesh->setModel(*vulkan.uploader, model);
+                return vulkan.mesh->setModel(model);
             };
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()),
                                           surface_factory,

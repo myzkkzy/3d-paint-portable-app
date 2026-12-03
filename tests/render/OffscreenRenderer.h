@@ -2,7 +2,7 @@
 
 // オフスクリーンに 1 フレームだけ描き、CPU に読み戻す（#28、ADR-021）
 //   テスト専用。fence で GPU を待ってから読む（同期の読み戻し）ので、アプリ本体では使わない。
-//   描く中身は Surface と同じ FrameRecorder（ADR-019）で、描画先だけを画面から画像に替える。
+//   描く中身は Surface と同じ rhi::FrameRecorder（ADR-019、ADR-030）で、描画先だけを画面から画像に替える。
 
 #include "core/Camera.h"
 #include "render/Image.h"
@@ -15,9 +15,12 @@
 #include <cstdint>
 #include <optional>
 
+namespace ppa3d::rhi {
+class FrameRecorder;
+} // namespace ppa3d::rhi
+
 namespace ppa3d::rhi::vk {
 class Device;
-class FrameRecorder;
 } // namespace ppa3d::rhi::vk
 
 namespace ppa3d::test {
@@ -45,13 +48,13 @@ public:
 
     /// clear_color（リニア）と深度（reverse-Z の 0）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
     /// recorder.prepare に描画先の形式（色と、Device::depthFormat() の深度）を渡してから記録する。失敗したら std::runtime_error を投げる
-    [[nodiscard]] Image render(rhi::vk::FrameRecorder& recorder,
+    [[nodiscard]] Image render(rhi::FrameRecorder& recorder,
                                const rhi::Color& clear_color,
                                const core::Camera& camera = core::Camera{});
 
 private:
     void destroy() noexcept;
-    void record(rhi::vk::FrameRecorder& recorder,
+    void record(rhi::FrameRecorder& recorder,
                 const rhi::Color& clear_color,
                 const core::Camera& camera) const;
 

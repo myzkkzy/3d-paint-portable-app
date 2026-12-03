@@ -1,8 +1,10 @@
 #include "rhi/vulkan/Surface.h"
 
 #include "core/Log.h"
+#include "rhi/FrameRecorder.h"
+#include "rhi/vulkan/CommandList.h"
+#include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
-#include "rhi/vulkan/FrameRecorder.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/SwapchainConfig.h"
 
@@ -84,7 +86,7 @@ void pipelineBarrier(VkCommandBuffer command_buffer, const VkImageMemoryBarrier2
 std::unique_ptr<Surface> Surface::create(const Instance& instance,
                                          const Device& device,
                                          const rhi::SurfaceDesc& desc,
-                                         FrameRecorder* recorder)
+                                         rhi::FrameRecorder* recorder)
 {
     if (desc.window == nullptr) {
         throw InitError(InitErrorCode::SurfaceCreateFailed, "No native window for the surface");
@@ -371,8 +373,14 @@ Surface::SwapchainStatus Surface::recreateSwapchain(const rhi::FrameDesc& frame)
     }
     // 形式が変わっていれば pipeline を作り直す。GPU は上で待ったので、前の pipeline は使われていない
     const VkFormat depth_format = m_depth ? m_depth->format() : VK_FORMAT_UNDEFINED;
-    if (m_recorder != nullptr
-        && !m_recorder->prepare(RenderTargetFormats{.color = m_format, .depth = depth_format})) {
+    const RenderTargetFormats formats{.color = fromVkFormat(m_format),
+                                      .depth = fromVkFormat(depth_format)};
+    if (m_recorder != nullptr && formats.color == Format::Undefined) {
+        log::error(kLogCategory,
+                   "The swapchain format (VkFormat {}) is not supported by the renderer",
+                   static_cast<int>(m_format));
+    }
+    if (m_recorder != nullptr && !m_recorder->prepare(formats)) {
         destroySwapchain(); // 描けないので次のフレームでやり直す
         return SwapchainStatus::Failed;
     }
@@ -637,8 +645,10 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
     vkCmdBeginRendering(command_buffer, &rendering);
     if (m_recorder != nullptr) {
         // このフレームの fence は記録の前に待っている（renderOnce）
-        m_recorder->record(FrameContext{.commandBuffer = command_buffer,
-                                        .extent = m_extent,
+        CommandList commands(*m_device, command_buffer);
+        m_recorder->record(commands,
+                           FrameContext{.extent = Extent2D{.width = m_extent.width,
+                                                           .height = m_extent.height},
                                         .frameIndex = m_frameIndex,
                                         .camera = frame.camera});
     }
