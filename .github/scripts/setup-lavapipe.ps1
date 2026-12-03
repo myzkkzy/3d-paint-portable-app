@@ -41,6 +41,9 @@ function Get-VerifiedArchive {
 }
 
 New-Item -ItemType Directory -Force -Path $ArchiveDir, $Destination | Out-Null
+# Vulkan のローダーに渡すので、区切りをそろえた絶対パスにする
+$ArchiveDir = [System.IO.Path]::GetFullPath($ArchiveDir)
+$Destination = [System.IO.Path]::GetFullPath($Destination)
 
 # 1. ローダー（vulkan-1.dll）
 $runtimeName = "VulkanRT-X64-$VulkanRuntimeVersion-Components.zip"
@@ -71,11 +74,26 @@ $manifest = Join-Path $Destination 'lvp_icd.x86_64.json'
 foreach ($file in @('vulkan-1.dll', 'vulkan_lvp.dll', 'lvp_icd.x86_64.json')) {
     if (-not (Test-Path (Join-Path $Destination $file))) { throw "$file がありません" }
 }
+$layerDir = Join-Path $env:VULKAN_SDK 'Bin'
+
+# 確認：このフォルダのローダーと lavapipe で、Vulkan のデバイスが見えるか。
+#   見えなければローダーの診断（VK_LOADER_DEBUG）を出して失敗にする
+$env:PATH = "$Destination;$env:PATH"
+$env:VK_DRIVER_FILES = $manifest
+$env:VK_ADD_LAYER_PATH = $layerDir
+$summary = & (Join-Path $layerDir 'vulkaninfoSDK.exe') --summary 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $summary -notmatch 'llvmpipe') {
+    Write-Host $summary
+    $env:VK_LOADER_DEBUG = 'error,warn,driver,layer'
+    & (Join-Path $layerDir 'vulkaninfoSDK.exe') --summary 2>&1 | ForEach-Object { Write-Host $_ }
+    throw 'lavapipe の Vulkan デバイスが見えません（上のローダーの診断を参照）'
+}
+($summary -split "`n") | Select-String 'deviceName|driverName|apiVersion' | ForEach-Object { Write-Host $_.Line.Trim() }
 Write-Host "lavapipe の準備ができました：$Destination"
 
 if ($env:GITHUB_ENV) {
     $Destination | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
     "VK_DRIVER_FILES=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-    "VK_ADD_LAYER_PATH=$(Join-Path $env:VULKAN_SDK 'Bin')" |
+    "VK_ADD_LAYER_PATH=$layerDir" |
         Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 }
