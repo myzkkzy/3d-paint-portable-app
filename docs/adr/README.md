@@ -33,12 +33,13 @@
 | [023](023-gpu-upload.md) | GPU へのデータの転送は、直接書けるメモリを優先し、読み込み時に完了を待つ | 承認（メモリの指定は 025 で変更） |
 | [024](024-reverse-z-depth.md) | 深度バッファは reverse-Z で使い、形式は浮動小数点を優先する | 承認 |
 | [025](025-camera-and-frame-uniforms.md) | 座標系は右手系・y が上にし、カメラの行列はフレームごとの UBO で渡す | 承認 |
-| [026](026-mesh-and-gltf-import.md) | モデルは 1 つのメッシュにまとめてマテリアルで区切り、UV は左上原点で持つ | 承認 |
+| [026](026-mesh-and-gltf-import.md) | モデルは 1 つのメッシュにまとめてマテリアルで区切り、UV は左上原点で持つ | 承認（後処理は → 032） |
 | [027](027-orbit-camera-and-input.md) | カメラは注視点を回るオービットにし、中ボタン・右ボタン・ホイールで操作する | 承認 |
 | [028](028-viewport-lighting.md) | ビューポートはカメラについて回る平行光源と環境光で陰を付ける | 承認 |
 | [029](029-open-model-and-file-dialog.md) | モデルは「ファイル > 開く」で同期的に読み込み、ファイルダイアログの履歴は N-01 の例外とする | 承認 |
 | [030](030-rhi-handles-and-abstraction.md) | RHI はハンドルで指す Device と CommandList に切り出し、描く中身は render に移す | 承認 |
 | [031](031-lavapipe-in-ci.md) | CI の描画テストは、mesa-dist-win の lavapipe と LunarG のローダーで実行する | 承認 |
+| [032](032-assimp-post-processing.md) | assimp の後処理を、3 形式に共通の組み合わせに固定する | 承認 |
 
 ## テンプレート
 
