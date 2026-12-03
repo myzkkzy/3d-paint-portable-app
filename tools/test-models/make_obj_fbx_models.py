@@ -1,7 +1,9 @@
-"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69）。
+"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70）。
 
-make_gltf_models.py の quad.glb と同じ正方形を、OBJ（+ .mtl）と FBX（ASCII、7.4）で書く。
-3 形式で同じ値になることをテストで確かめる。標準ライブラリだけで書く。
+- quad：make_gltf_models.py の quad.glb と同じ正方形を、OBJ（+ .mtl）と FBX（ASCII、7.4）で書く。
+  3 形式で同じ値になることをテストで確かめる
+- 後処理（ADR-032）を確かめる OBJ：UV の継ぎ目・法線の生成・面積 0 の三角形
+標準ライブラリだけで書く。
 出力先は assets/test/models/（.obj・.fbx は LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
 
     python tools/test-models/make_obj_fbx_models.py
@@ -9,6 +11,7 @@ make_gltf_models.py の quad.glb と同じ正方形を、OBJ（+ .mtl）と FBX�
 UV の向き：OBJ・FBX の UV は左下が原点（glTF は左上）。同じ見た目にするため、quad.glb の V を 1 - V にして書く。
 """
 
+import math
 import pathlib
 
 OUTPUT_DIR = pathlib.Path(__file__).resolve().parents[2] / "assets" / "test" / "models"
@@ -158,12 +161,86 @@ Connections:  {{
 """
 
 
+def write_obj(name, positions, faces, uvs=None):
+    """マテリアルの無い OBJ を書く。faces は頂点の番号（0 から）の組。uvs があれば、faces と同じ形の UV の番号の組。
+    法線は書かない（読み込みで作る）。"""
+    lines = ["# 3DPPA test model generator", f"o {name}"]
+    lines += ["v {:g} {:g} {:g}".format(*position) for position in positions]
+    if uvs is not None:
+        uv_values, uv_faces = uvs
+        lines += ["vt {:g} {:g}".format(*uv) for uv in uv_values]
+        for face, uv_face in zip(faces, uv_faces):
+            lines.append("f " + " ".join(f"{v + 1}/{t + 1}" for v, t in zip(face, uv_face)))
+    else:
+        lines += ["f " + " ".join(str(v + 1) for v in face) for face in faces]
+    write_text(OUTPUT_DIR / f"{name}.obj", "\n".join(lines) + "\n")
+
+
+# 2 枚の正方形を x = 0 の辺でつないだ長方形（xy 平面、+Z 向き）。位置は 6 つ
+TWO_QUADS_POSITIONS = [(-1, -1, 0), (0, -1, 0), (0, 1, 0), (-1, 1, 0), (1, -1, 0), (1, 1, 0)]
+TWO_QUADS_FACES = [(0, 1, 2, 3), (1, 4, 5, 2)]
+
+
+def two_quads_seam():
+    """つないだ辺で UV が分かれている（左右が別の UV アイランド）。結合しても頂点は 8 つのまま。"""
+    uvs = [(0, 0), (0.4, 0), (0.4, 1), (0, 1), (0.6, 0), (1, 0), (1, 1), (0.6, 1)]
+    write_obj("two-quads-seam", TWO_QUADS_POSITIONS, TWO_QUADS_FACES,
+              (uvs, [(0, 1, 2, 3), (4, 5, 6, 7)]))
+
+
+def two_quads_shared():
+    """つないだ辺で UV も同じ（1 つの UV アイランド）。結合すると頂点は 6 つになる。"""
+    uvs = [((x + 1) / 2, (y + 1) / 2) for x, y, _ in TWO_QUADS_POSITIONS]
+    write_obj("two-quads-shared", TWO_QUADS_POSITIONS, TWO_QUADS_FACES, (uvs, TWO_QUADS_FACES))
+
+
+def two_quads_fold():
+    """右の正方形を x = 0 の辺で 30 度折った形（UV は 1 つのアイランド、法線なし）。
+    30 度は法線をつなぐ角度（80 度）より小さいので、折り目の頂点の法線はなめらかにつながる。"""
+    angle = math.radians(30)
+    x, z = math.cos(angle), -math.sin(angle)
+    positions = TWO_QUADS_POSITIONS[:4] + [(x, -1, z), (x, 1, z)]
+    uvs = [(u, (y + 1) / 2) for u, (_, y, _) in zip([0, 0.5, 0.5, 0, 1, 1], positions)]
+    write_obj("two-quads-fold", positions, TWO_QUADS_FACES, (uvs, TWO_QUADS_FACES))
+
+
+def cube_no_normals():
+    """法線の無い立方体（一辺 2、中心が原点）。面ごとに UV の正方形を使う。
+    角は 90 度で、法線をつなぐ角度（80 度）より大きいので、面ごとに頂点が分かれる（24 頂点）。"""
+    positions = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+
+    def index(x, y, z):
+        return positions.index((x, y, z))
+
+    faces = [
+        (index(1, -1, -1), index(1, 1, -1), index(1, 1, 1), index(1, -1, 1)),  # +X
+        (index(-1, -1, 1), index(-1, 1, 1), index(-1, 1, -1), index(-1, -1, -1)),  # -X
+        (index(-1, 1, 1), index(1, 1, 1), index(1, 1, -1), index(-1, 1, -1)),  # +Y
+        (index(-1, -1, -1), index(1, -1, -1), index(1, -1, 1), index(-1, -1, 1)),  # -Y
+        (index(-1, -1, 1), index(1, -1, 1), index(1, 1, 1), index(-1, 1, 1)),  # +Z
+        (index(1, -1, -1), index(-1, -1, -1), index(-1, 1, -1), index(1, 1, -1)),  # -Z
+    ]
+    uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    write_obj("cube-no-normals", positions, faces, (uvs, [(0, 1, 2, 3)] * len(faces)))
+
+
+def degenerate():
+    """quad と同じ正方形に、面積 0 の三角形（一直線に並んだ 3 点）を足したもの。"""
+    positions = QUAD_POSITIONS + [(2, 0, 0), (3, 0, 0), (4, 0, 0)]
+    write_obj("degenerate", positions, [(0, 1, 2, 3), (4, 5, 6)])
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     obj, mtl = quad_obj()
     write_text(OUTPUT_DIR / "quad.obj", obj)
     write_text(OUTPUT_DIR / "quad.mtl", mtl)
     write_text(OUTPUT_DIR / "quad.fbx", quad_fbx())
+    two_quads_seam()
+    two_quads_shared()
+    two_quads_fold()
+    cube_no_normals()
+    degenerate()
 
 
 if __name__ == "__main__":

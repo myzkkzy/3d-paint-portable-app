@@ -165,11 +165,12 @@ struct StrokeSample {
 ### モデル（ADR-026）
 
 `io::IImporter::importModel` がファイルを `core::Model` にして返す（失敗は `ImportErrorCode`）。
+glTF・OBJ・FBX を assimp の同じ後処理（ADR-032）に通し、同じ変換で `core::Model` にする。
 
 ```cpp
 struct Mesh {                       // モデル全体を 1 つにまとめる（ノードの変換は反映済み）
     std::vector<glm::vec3> positions;
-    std::vector<glm::vec3> normals;  // 無ければ読み込むときに作る
+    std::vector<glm::vec3> normals;  // 無ければ読み込むときに作る（80 度を超える角は残す）
     std::vector<glm::vec2> uvs;      // チャンネル 0。左上が原点。無ければ空
     std::vector<std::uint32_t> indices;  // 三角形のリスト（表は反時計回り）
     std::vector<Submesh> submeshes;  // マテリアルごとのインデックスの範囲

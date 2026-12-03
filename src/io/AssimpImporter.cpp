@@ -5,6 +5,7 @@
 #include "io/IImporter.h"
 
 #include <assimp/Importer.hpp>
+#include <assimp/config.h>
 #include <assimp/material.h>
 #include <assimp/mesh.h>
 #include <assimp/postprocess.h>
@@ -41,20 +42,45 @@ constexpr std::string_view kLogCategory = "io";
 /// 受け付ける拡張子（小文字）。どの形式も同じ後処理・同じ変換を通す（#69）
 constexpr std::array<std::string_view, 4> kSupportedExtensions{".gltf", ".glb", ".obj", ".fbx"};
 
-/// assimp の後処理（ADR-026）
+/// assimp の後処理（ADR-032。ADR-026 の決定を #70 で見直した）
 ///   - Triangulate：多角形を三角形にする
 ///   - SortByPType：点・線を三角形と別のメッシュに分ける（変換のときに読み飛ばす）。
 ///     assimp に捨てさせると、点だけのファイルが「壊れたシーン」として失敗し、三角形が無いことと区別できない
-///   - JoinIdenticalVertices：同じ頂点をまとめてインデックスを使う
-///   - GenSmoothNormals：法線が無いメッシュだけに作る（あるものはそのまま）
+///   - FindDegenerates：面積 0 の三角形を取り除く（kRemoveDegenerates。BVH・タンジェントの計算を壊すため）
+///   - FindInvalidData：長さ 0 の法線や、すべて同じ値の UV など、使えない頂点の属性を取り除く
+///   - RemoveComponent：使わない頂点の属性を捨てる（kRemovedComponents）。残すと、その違いで頂点が結合されない
+///   - GenSmoothNormals：法線が無いメッシュだけに作る（あるものはそのまま）。kSmoothingAngle を超える角は残す
+///   - JoinIdenticalVertices：位置・法線・UV がすべて同じ頂点だけをまとめる（UV の継ぎ目は分かれたまま）
+///   - ImproveCacheLocality：GPU の頂点キャッシュに合わせて三角形を並べ替える（描画が速くなる）
 ///   - PreTransformVertices：ノードの変換を頂点に反映し、同じマテリアルのメッシュをまとめる
 ///   - FlipUVs：assimp は UV を左下原点で持つ（OBJ・FBX はもともと左下原点、glTF は読み込むときに直す）。
 ///     どの形式も左上原点（glTF・Vulkan と同じ）にそろえる
 ///   - ValidateDataStructure：壊れたデータを読み込みの失敗にする
+///   使わないもの：RemoveRedundantMaterials（マテリアルはテクスチャセットの単位なので、勝手にまとめない）、
+///   CalcTangentSpace（MikkTSpace で計算する。#72）、GenUVCoords（UV が無ければ警告する。F-21）
 constexpr unsigned int kPostProcess = aiProcess_Triangulate | aiProcess_SortByPType
-                                      | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals
+                                      | aiProcess_FindDegenerates | aiProcess_FindInvalidData
+                                      | aiProcess_RemoveComponent | aiProcess_GenSmoothNormals
+                                      | aiProcess_JoinIdenticalVertices
+                                      | aiProcess_ImproveCacheLocality
                                       | aiProcess_PreTransformVertices | aiProcess_FlipUVs
                                       | aiProcess_ValidateDataStructure;
+
+/// 法線を作るとき、隣の面となめらかにつなぐ最大の角度（度）。立方体の 90 度の角は角として残す
+constexpr float kSmoothingAngle = 80.0F;
+
+/// FindDegenerates で見つけた面積 0 の三角形を、線・点に直さずに取り除く
+constexpr bool kRemoveDegenerates = true;
+
+/// RemoveComponent で捨てる頂点の属性。使うのは位置・法線・UV（チャンネル 0）だけ。
+/// UV は 1〜6 番を捨てる（assimp のフラグは 32bit で、7 番を表すビットが無い。8 つ目の UV はまれ）
+constexpr unsigned int kRemovedComponents = aiComponent_COLORS | aiComponent_TANGENTS_AND_BITANGENTS
+                                            | aiComponent_BONEWEIGHTS | aiComponent_TEXCOORDSn(1u)
+                                            | aiComponent_TEXCOORDSn(2u)
+                                            | aiComponent_TEXCOORDSn(3u)
+                                            | aiComponent_TEXCOORDSn(4u)
+                                            | aiComponent_TEXCOORDSn(5u)
+                                            | aiComponent_TEXCOORDSn(6u);
 
 /// マテリアルの無いファイルで使うマテリアル
 core::Material defaultMaterial()
@@ -239,6 +265,10 @@ ImportResult AssimpImporter::importModel(const std::filesystem::path& path)
     }
 
     Assimp::Importer importer;
+    importer.SetPropertyFloat(AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE, kSmoothingAngle);
+    importer.SetPropertyBool(AI_CONFIG_PP_FD_REMOVE, kRemoveDegenerates);
+    // assimp は設定を int で持つ（ビットの並びはそのまま）
+    importer.SetPropertyInteger(AI_CONFIG_PP_RVC_FLAGS, static_cast<int>(kRemovedComponents));
     const aiScene* scene = importer.ReadFile(display_path, kPostProcess);
     if (scene == nullptr || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) != 0) {
         const std::string reason = importer.GetErrorString();
