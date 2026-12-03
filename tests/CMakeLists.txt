@@ -4,6 +4,7 @@ include(GoogleTest)
 add_executable(ppa3d_core_tests
     core/CameraTest.cpp
     core/LogTest.cpp
+    core/MeshTest.cpp
     core/VersionTest.cpp
     core/StrokeSampleTest.cpp
 )
@@ -14,6 +15,19 @@ target_link_libraries(ppa3d_core_tests PRIVATE
 
 # GPU を必要とするテストには LABELS gpu を付ける（CI では除外）
 gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
+
+# io：モデルの読み込みなど（GPU 不要）。CI でも実行する
+#   テストモデルは assets/test/models/（LFS。tools/test-models/make_gltf_models.py で作る）
+add_executable(ppa3d_io_tests
+    io/AssimpImporterTest.cpp
+)
+target_compile_definitions(ppa3d_io_tests PRIVATE
+    PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test")
+target_link_libraries(ppa3d_io_tests PRIVATE
+    ppa3d::io
+    GTest::gtest_main
+    ppa3d_compile_options)
+gtest_discover_tests(ppa3d_io_tests PROPERTIES LABELS "io")
 
 # rhi/vulkan：GPU を使わないテスト（GPU の選択の規則など）。CI でも実行する
 add_executable(ppa3d_rhi_vulkan_tests
