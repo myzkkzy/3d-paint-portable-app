@@ -5,6 +5,8 @@ add_library(ppa3d_core STATIC
     Camera.cpp
     Log.h
     Log.cpp
+    Mesh.h
+    Mesh.cpp
     StrokeSample.h
     Version.h
     Version.cpp
