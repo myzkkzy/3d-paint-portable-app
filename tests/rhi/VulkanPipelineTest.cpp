@@ -1,13 +1,14 @@
 // シェーダーの読み込みとパイプライン（#27）。実際の GPU を使うので gpu ラベル（CI では実行しない）
 
 #include "core/Log.h"
+#include "render/TriangleRenderer.h"
+#include "rhi/FrameRecorder.h"
+#include "rhi/InitError.h"
 #include "rhi/VulkanTestSupport.h"
+#include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
-#include "rhi/vulkan/FrameRecorder.h"
-#include "rhi/vulkan/InitError.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/ShaderModule.h"
-#include "rhi/vulkan/TriangleRenderer.h"
 
 #include <gtest/gtest.h>
 
@@ -19,14 +20,16 @@
 namespace {
 
 using ppa3d::core::LogSession;
+using ppa3d::render::TriangleRenderer;
+using ppa3d::rhi::Format;
+using ppa3d::rhi::InitError;
+using ppa3d::rhi::InitErrorCode;
+using ppa3d::rhi::RenderTargetFormats;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
-using ppa3d::rhi::vk::InitError;
-using ppa3d::rhi::vk::InitErrorCode;
+using ppa3d::rhi::vk::fromVkFormat;
 using ppa3d::rhi::vk::Instance;
-using ppa3d::rhi::vk::RenderTargetFormats;
 using ppa3d::rhi::vk::ShaderModule;
-using ppa3d::rhi::vk::TriangleRenderer;
 using ppa3d::test::describe;
 using ppa3d::test::LogCapture;
 using ppa3d::test::LogEntry;
@@ -135,15 +138,15 @@ TEST(VulkanPipelineTest, CreatesTrianglePipelineForEachFormat)
             // pipeline は prepare で作る
             EXPECT_EQ(triangle->formats(), RenderTargetFormats{});
 
-            const RenderTargetFormats bgra{.color = VK_FORMAT_B8G8R8A8_SRGB,
-                                           .depth = device->depthFormat()};
+            const RenderTargetFormats bgra{.color = Format::B8G8R8A8Srgb,
+                                           .depth = fromVkFormat(device->depthFormat())};
             ASSERT_TRUE(triangle->prepare(bgra));
             EXPECT_EQ(triangle->formats(), bgra);
             ASSERT_TRUE(triangle->prepare(bgra)); // 同じ形式なら作り直さない
 
             // 形式が変わったら作り直す（swapchain の形式は GPU やモニターで変わりうる）
-            const RenderTargetFormats rgba{.color = VK_FORMAT_R8G8B8A8_SRGB,
-                                           .depth = device->depthFormat()};
+            const RenderTargetFormats rgba{.color = Format::R8G8B8A8Srgb,
+                                           .depth = fromVkFormat(device->depthFormat())};
             ASSERT_TRUE(triangle->prepare(rgba));
             EXPECT_EQ(triangle->formats(), rgba);
         }

@@ -1,10 +1,12 @@
 #pragma once
 
+// 初期化の失敗（回復不能なので例外で返す）。#36 で rhi/vulkan から rhi に移した（render も使う。ADR-030）
+
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 
-namespace ppa3d::rhi::vk {
+namespace ppa3d::rhi {
 
 /// 初期化の失敗の種類。app はこれを見て利用者向けの文言を選ぶ
 enum class InitErrorCode : std::uint8_t {
@@ -18,7 +20,7 @@ enum class InitErrorCode : std::uint8_t {
     ResourceCreateFailed, ///< 描画に使うバッファ・descriptor などを作れない（GPU のメモリ不足など）
 };
 
-/// Vulkan の初期化の失敗（回復不能なので例外で返す）。what() はログ用の英語
+/// 描画の初期化の失敗（回復不能なので例外で返す）。what() はログ用の英語
 class InitError : public std::runtime_error
 {
 public:
@@ -33,4 +35,4 @@ private:
     InitErrorCode m_code;
 };
 
-} // namespace ppa3d::rhi::vk
+} // namespace ppa3d::rhi

@@ -1,33 +1,24 @@
 #pragma once
 
-// Surface が描く中身（#27、ADR-019）
+// Surface が描く中身（#27、ADR-019、ADR-030）
 //   Surface は表示先（swapchain・同期・レイアウトの移行・クリア・dynamic rendering の開始と終了）を受け持ち、
 //   その内側で何を描くかをこれに任せる。オフスクリーンの描画先（#28）でも同じものを使う。
+//   描く中身（render）は rhi の抽象（CommandList・Device）だけで書く（#36）。
 
 #include "core/Camera.h"
-
-#include <volk.h>
+#include "rhi/Types.h"
 
 #include <cstdint>
 
-namespace ppa3d::rhi::vk {
+namespace ppa3d::rhi {
 
-/// 描画先の形式（pipeline は描画先の形式に合わせて作る）
-struct RenderTargetFormats
-{
-    VkFormat color = VK_FORMAT_UNDEFINED;
-    /// 深度の形式（#30、ADR-024）。深度バッファを付けないなら VK_FORMAT_UNDEFINED
-    VkFormat depth = VK_FORMAT_UNDEFINED;
-
-    friend bool operator==(const RenderTargetFormats&, const RenderTargetFormats&) = default;
-};
+class CommandList;
 
 /// record に渡す、記録中のフレームの情報（#31）
 struct FrameContext
 {
-    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
     /// 描画先の大きさ
-    VkExtent2D extent{};
+    Extent2D extent;
     /// frames-in-flight のうちのどのフレームか（0 〜 kFramesInFlight − 1）。
     /// フレームごとに持つもの（UBO など）を選ぶのに使う。前回このフレームで送った GPU の処理は、
     /// record が呼ばれる前に終わっている（呼び出し側が fence で待つ）ので、そのフレームの UBO は書き換えてよい
@@ -54,9 +45,9 @@ public:
     /// 失敗したら false を返す（理由はログに出す）
     [[nodiscard]] virtual bool prepare(const RenderTargetFormats& formats) = 0;
 
-    /// dynamic rendering の内側で描画を記録する。viewport と scissor もここで設定する。
+    /// dynamic rendering の内側で、commands に描画を記録する。viewport と scissor もここで設定する。
     /// フレームごとの UBO の書き換えもここで行う（そのため const ではない）
-    virtual void record(const FrameContext& frame) = 0;
+    virtual void record(CommandList& commands, const FrameContext& frame) = 0;
 };
 
-} // namespace ppa3d::rhi::vk
+} // namespace ppa3d::rhi

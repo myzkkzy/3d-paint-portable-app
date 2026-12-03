@@ -15,13 +15,12 @@
 #include "io/AssimpImporter.h"
 #include "io/IImporter.h"
 #include "render/Image.h"
+#include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
 #include "render/ReferenceImage.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
-#include "rhi/vulkan/MeshRenderer.h"
-#include "rhi/vulkan/Uploader.h"
 
 #include <gtest/gtest.h>
 
@@ -40,11 +39,10 @@ namespace {
 
 using ppa3d::core::Camera;
 using ppa3d::core::LogSession;
+using ppa3d::render::MeshRenderer;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
 using ppa3d::rhi::vk::Instance;
-using ppa3d::rhi::vk::MeshRenderer;
-using ppa3d::rhi::vk::Uploader;
 using ppa3d::test::describe;
 using ppa3d::test::Image;
 using ppa3d::test::kReferenceClearColor;
@@ -99,12 +97,7 @@ TEST(OffscreenMeshTest, CubeMatchesReferenceImage)
         const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
         gpu_name = device->gpu().name;
-        std::optional<Uploader> uploader = Uploader::create(*device);
-        if (!uploader) {
-            FAIL() << "Uploader::create failed";
-        }
         const auto mesh = MeshRenderer::create(*device,
-                                               *uploader,
                                                PPA3D_SHADER_DIR,
                                                ppa3d::core::makeCubeModel());
         {
@@ -149,11 +142,7 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
         const LogSession session(capture.config());
         const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
-        std::optional<Uploader> uploader = Uploader::create(*device);
-        if (!uploader) {
-            FAIL() << "Uploader::create failed";
-        }
-        const auto mesh = MeshRenderer::create(*device, *uploader, PPA3D_SHADER_DIR, model);
+        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model);
         {
             OffscreenRenderer offscreen(*device, kOffscreen);
             actual = offscreen.render(*mesh, kReferenceClearColor, camera);
@@ -197,20 +186,15 @@ TEST(OffscreenMeshTest, SetModelReplacesDrawnModelAndKeepsItOnFailure)
         const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
         gpu_name = device->gpu().name;
-        std::optional<Uploader> uploader = Uploader::create(*device);
-        if (!uploader) {
-            FAIL() << "Uploader::create failed";
-        }
         const auto mesh = MeshRenderer::create(*device,
-                                               *uploader,
                                                PPA3D_SHADER_DIR,
                                                ppa3d::core::makeCubeModel());
         OffscreenRenderer offscreen(*device, kOffscreen);
         // 空のモデルには替えられず、立方体のまま
-        EXPECT_FALSE(mesh->setModel(*uploader, ppa3d::core::Model{}));
+        EXPECT_FALSE(mesh->setModel(ppa3d::core::Model{}));
         kept = offscreen.render(*mesh, kReferenceClearColor, obliqueCamera());
         // 赤い正方形（xy 平面、+Z 向き）に替えて、+Z の側から見る
-        EXPECT_TRUE(mesh->setModel(*uploader, *quad.model));
+        EXPECT_TRUE(mesh->setModel(*quad.model));
         replaced = offscreen.render(*mesh, kReferenceClearColor, Camera{});
 
         // 空のモデルを断ったときのエラーのログは想定どおり。それ以外（Validation Layer など）は無いこと

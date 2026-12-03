@@ -21,16 +21,12 @@ add_library(ppa3d_rhi_vulkan STATIC
     Device.h
     Device.cpp
     DeviceResources.cpp
-    FrameRecorder.h
     GpuSelection.h
     GpuSelection.cpp
     GraphicsPipeline.h
     GraphicsPipeline.cpp
-    InitError.h
     Instance.h
     Instance.cpp
-    MeshRenderer.h
-    MeshRenderer.cpp
     ShaderModule.h
     ShaderModule.cpp
     Surface.h
@@ -39,8 +35,6 @@ add_library(ppa3d_rhi_vulkan STATIC
     SwapchainConfig.cpp
     Texture.h
     Texture.cpp
-    TriangleRenderer.h
-    TriangleRenderer.cpp
     Uploader.h
     Uploader.cpp
     Vma.h

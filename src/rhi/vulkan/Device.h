@@ -6,11 +6,11 @@
 //   rhi::Device の実装でもある（#36、ADR-030）。ハンドルで作ったリソースは種類ごとのプールに持つ。
 
 #include "rhi/Device.h"
+#include "rhi/InitError.h"
 #include "rhi/ResourcePool.h"
 #include "rhi/vulkan/BindGroup.h"
 #include "rhi/vulkan/Buffer.h"
 #include "rhi/vulkan/GraphicsPipeline.h"
-#include "rhi/vulkan/InitError.h"
 #include "rhi/vulkan/ShaderModule.h"
 #include "rhi/vulkan/Texture.h"
 #include "rhi/vulkan/Uploader.h"

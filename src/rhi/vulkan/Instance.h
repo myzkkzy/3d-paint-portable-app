@@ -5,7 +5,7 @@
 //   Debug ビルドでは Validation Layer と VK_EXT_debug_utils を有効にし、
 //   メッセージを core のログ（分類 "vulkan"）に出す。
 
-#include "rhi/vulkan/InitError.h"
+#include "rhi/InitError.h"
 
 #include <volk.h>
 

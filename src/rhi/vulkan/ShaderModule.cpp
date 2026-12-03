@@ -1,8 +1,8 @@
 #include "rhi/vulkan/ShaderModule.h"
 
 #include "core/Log.h"
+#include "rhi/InitError.h"
 #include "rhi/vulkan/Device.h"
-#include "rhi/vulkan/InitError.h"
 
 #include <cstddef>
 #include <cstdint>

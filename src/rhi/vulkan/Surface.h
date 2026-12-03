@@ -1,12 +1,13 @@
 #pragma once
 
 // ウィンドウの Vulkan surface と swapchain、フレームの同期（#23、#24、#25）
-//   描く中身は FrameRecorder に任せる（#27、ADR-019）
+//   描く中身は rhi::FrameRecorder に任せる（#27、ADR-019、ADR-030）
 
+#include "rhi/FrameRecorder.h"
+#include "rhi/InitError.h"
 #include "rhi/Surface.h"
 #include "rhi/Types.h"
 #include "rhi/vulkan/DepthBuffer.h"
-#include "rhi/vulkan/InitError.h"
 
 #include <volk.h>
 
@@ -19,7 +20,6 @@
 namespace ppa3d::rhi::vk {
 
 class Device;
-class FrameRecorder;
 class Instance;
 
 /// 同時に GPU で処理するフレームの数（frames-in-flight。rhi/Types.h で定義する）
@@ -42,7 +42,7 @@ public:
     [[nodiscard]] static std::unique_ptr<Surface> create(const Instance& instance,
                                                          const Device& device,
                                                          const rhi::SurfaceDesc& desc,
-                                                         FrameRecorder* recorder = nullptr);
+                                                         rhi::FrameRecorder* recorder = nullptr);
 
     explicit Surface(Key /*key*/) {}
     ~Surface() override;
@@ -98,7 +98,7 @@ private:
                      const rhi::FrameDesc& frame);
 
     const Device* m_device = nullptr;
-    FrameRecorder* m_recorder = nullptr;
+    rhi::FrameRecorder* m_recorder = nullptr;
     VkInstance m_instance = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
 

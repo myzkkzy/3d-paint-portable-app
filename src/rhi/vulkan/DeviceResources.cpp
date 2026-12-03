@@ -2,9 +2,9 @@
 //   リソースは既存の RAII の型（Buffer・Texture など）で作り、種類ごとのプールに入れてハンドルを返す。
 
 #include "core/Log.h"
+#include "rhi/InitError.h"
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
-#include "rhi/vulkan/InitError.h"
 
 #include <cstddef>
 #include <cstdint>

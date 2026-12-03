@@ -1,6 +1,6 @@
 # ADR-019: 描く中身は FrameRecorder として Surface から分け、M2 までは rhi/vulkan に置く
 
-- 状態：承認
+- 状態：置換（→ [ADR-030](030-rhi-handles-and-abstraction.md)）
 - 日付：2026-12-02
 
 ## 背景

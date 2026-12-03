@@ -5,13 +5,13 @@
 #include "core/Camera.h"
 #include "core/Log.h"
 #include "core/Primitives.h"
+#include "render/MeshRenderer.h"
+#include "render/TriangleRenderer.h"
 #include "rhi/VulkanTestSupport.h"
+#include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
-#include "rhi/vulkan/MeshRenderer.h"
 #include "rhi/vulkan/Surface.h"
-#include "rhi/vulkan/TriangleRenderer.h"
-#include "rhi/vulkan/Uploader.h"
 
 #include <gtest/gtest.h>
 
@@ -25,19 +25,19 @@
 namespace {
 
 using ppa3d::core::LogSession;
+using ppa3d::render::MeshRenderer;
+using ppa3d::render::TriangleRenderer;
 using ppa3d::rhi::Color;
 using ppa3d::rhi::FrameDesc;
 using ppa3d::rhi::FrameResult;
+using ppa3d::rhi::InitError;
+using ppa3d::rhi::InitErrorCode;
 using ppa3d::rhi::SurfaceDesc;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
-using ppa3d::rhi::vk::InitError;
-using ppa3d::rhi::vk::InitErrorCode;
+using ppa3d::rhi::vk::fromVkFormat;
 using ppa3d::rhi::vk::Instance;
-using ppa3d::rhi::vk::MeshRenderer;
 using ppa3d::rhi::vk::Surface;
-using ppa3d::rhi::vk::TriangleRenderer;
-using ppa3d::rhi::vk::Uploader;
 using ppa3d::test::describe;
 using ppa3d::test::LogCapture;
 using ppa3d::test::LogEntry;
@@ -320,8 +320,8 @@ TEST(VulkanSurfaceTest, RendersTriangleWhileResizingAndMinimizing)
             const Color color{.r = 0.0242F, .g = 0.0242F, .b = 0.0242F};
             ASSERT_TRUE(presentsFrames(*surface, window.frame(color), kFrameCount));
             // pipeline は swapchain の形式で作られている
-            EXPECT_EQ(triangle->formats().color, surface->format());
-            EXPECT_EQ(triangle->formats().depth, device->depthFormat());
+            EXPECT_EQ(triangle->formats().color, fromVkFormat(surface->format()));
+            EXPECT_EQ(triangle->formats().depth, fromVkFormat(device->depthFormat()));
 
             for (const WindowSize size : kResizeSteps) {
                 window.resize(size);
@@ -345,13 +345,8 @@ TEST(VulkanSurfaceTest, RendersMeshWhileResizingAndMinimizing)
         const LogSession session(capture.config());
         const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
-        std::optional<Uploader> uploader = Uploader::create(*device);
-        if (!uploader) {
-            FAIL() << "Uploader::create failed";
-        }
         // 立方体（#31）を、フレームごとの UBO と深度テストで描く
         const auto mesh = MeshRenderer::create(*device,
-                                               *uploader,
                                                PPA3D_SHADER_DIR,
                                                ppa3d::core::makeCubeModel());
         const TestWindow window;

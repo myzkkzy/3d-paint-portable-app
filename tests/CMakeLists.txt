@@ -62,6 +62,7 @@ target_compile_definitions(ppa3d_rhi_vulkan_gpu_tests PRIVATE
     PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}")
 add_dependencies(ppa3d_rhi_vulkan_gpu_tests ppa3d_shaders)
 target_link_libraries(ppa3d_rhi_vulkan_gpu_tests PRIVATE
+    ppa3d::render
     ppa3d::rhi_vulkan
     GTest::gtest_main
     ppa3d_compile_options)
@@ -119,7 +120,6 @@ add_executable(ppa3d_render_gpu_tests
     render/ReferenceImage.cpp
     render/OffscreenDepthTest.cpp
     render/OffscreenMeshTest.cpp
-    render/OffscreenRhiTest.cpp
     render/OffscreenTriangleTest.cpp
 )
 target_compile_definitions(ppa3d_render_gpu_tests PRIVATE
@@ -130,6 +130,7 @@ target_compile_definitions(ppa3d_render_gpu_tests PRIVATE
 add_dependencies(ppa3d_render_gpu_tests ppa3d_shaders ppa3d_test_shaders)
 target_link_libraries(ppa3d_render_gpu_tests PRIVATE
     ppa3d_render_test_support
+    ppa3d::render
     ppa3d::io
     GTest::gtest_main
     ppa3d_compile_options)
