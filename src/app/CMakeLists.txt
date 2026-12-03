@@ -14,6 +14,7 @@ set_target_properties(ppa3d_app PROPERTIES
 
 target_link_libraries(ppa3d_app PRIVATE
     ppa3d::core
+    ppa3d::io
     ppa3d::rhi_vulkan
     ppa3d::viewport
     Qt6::Widgets

@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ppa3d::rhi::vk {
@@ -118,7 +119,11 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(const Device& device,
     renderer->m_fragmentShader = ShaderModule::load(device, shader_dir / "mesh.frag.spv");
     log::debug(kLogCategory, "Mesh shaders loaded from {}", shader_dir.string());
 
-    renderer->uploadModel(uploader, model);
+    std::optional<GpuModel> gpu = renderer->uploadModel(uploader, model);
+    if (!gpu) {
+        throwResourceError("the mesh data on the GPU (the model is empty, invalid or too large)");
+    }
+    renderer->m_model = std::move(*gpu);
     for (std::size_t i = 0; i < renderer->m_frameBuffers.size(); ++i) {
         const std::string name = std::format("Frame uniform buffer {}", i);
         const BufferDesc desc{.size = sizeof(FrameUniforms),
@@ -135,37 +140,40 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(const Device& device,
     return renderer;
 }
 
-void MeshRenderer::uploadModel(Uploader& uploader, const core::Model& model)
+std::optional<MeshRenderer::GpuModel> MeshRenderer::uploadModel(Uploader& uploader,
+                                                                const core::Model& model) const
 {
     const core::Mesh& mesh = model.mesh;
     if (!core::isValid(model) || mesh.positions.empty() || mesh.indices.empty()) {
-        throwResourceError("buffers (the model is empty or invalid)");
+        log::error(kLogCategory, "Cannot upload the model: it is empty or invalid");
+        return std::nullopt;
     }
-    m_positionBuffer = createAndUpload(*m_device,
-                                       uploader,
-                                       asBytes(mesh.positions),
-                                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                       "Mesh position buffer");
-    m_normalBuffer = createAndUpload(*m_device,
-                                     uploader,
-                                     asBytes(mesh.normals),
-                                     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                     "Mesh normal buffer");
-    m_indexBuffer = createAndUpload(*m_device,
+    GpuModel gpu;
+    gpu.positions = createAndUpload(*m_device,
                                     uploader,
-                                    asBytes(mesh.indices),
-                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                                    "Mesh index buffer");
-    if (!m_positionBuffer || !m_normalBuffer || !m_indexBuffer) {
-        throwResourceError("the mesh data on the GPU");
+                                    asBytes(mesh.positions),
+                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                    "Mesh position buffer");
+    gpu.normals = createAndUpload(*m_device,
+                                  uploader,
+                                  asBytes(mesh.normals),
+                                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                  "Mesh normal buffer");
+    gpu.indices = createAndUpload(*m_device,
+                                  uploader,
+                                  asBytes(mesh.indices),
+                                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                  "Mesh index buffer");
+    if (!gpu.positions || !gpu.normals || !gpu.indices) {
+        log::error(kLogCategory, "Cannot upload the model to the GPU");
+        return std::nullopt;
     }
-    m_draws.clear();
-    m_draws.reserve(mesh.submeshes.size());
+    gpu.draws.reserve(mesh.submeshes.size());
     for (const core::Submesh& submesh : mesh.submeshes) {
         if (submesh.indexCount == 0) {
             continue;
         }
-        m_draws.push_back(
+        gpu.draws.push_back(
             DrawRange{.firstIndex = submesh.firstIndex,
                       .indexCount = submesh.indexCount,
                       .baseColor = model.materials.at(submesh.materialIndex).baseColor});
@@ -175,6 +183,22 @@ void MeshRenderer::uploadModel(Uploader& uploader, const core::Model& model)
                mesh.vertexCount(),
                mesh.triangleCount(),
                model.materials.size());
+    return gpu;
+}
+
+bool MeshRenderer::setModel(Uploader& uploader, const core::Model& model)
+{
+    std::optional<GpuModel> gpu = uploadModel(uploader, model);
+    if (!gpu) {
+        return false;
+    }
+    // 前のフレームが古いバッファを読んでいるかもしれないので、GPU の処理の完了を待ってから入れ替える
+    if (vkDeviceWaitIdle(m_device->handle()) != VK_SUCCESS) {
+        log::error(kLogCategory, "vkDeviceWaitIdle failed before replacing the model");
+        return false;
+    }
+    m_model = std::move(*gpu);
+    return true;
 }
 
 MeshRenderer::~MeshRenderer()
@@ -304,7 +328,7 @@ bool MeshRenderer::prepare(const RenderTargetFormats& formats)
 
 void MeshRenderer::record(const FrameContext& frame)
 {
-    if (!m_pipeline || !m_positionBuffer || !m_normalBuffer || !m_indexBuffer
+    if (!m_pipeline || !m_model.positions || !m_model.normals || !m_model.indices
         || frame.frameIndex >= kFramesInFlight || frame.extent.width == 0
         || frame.extent.height == 0) {
         return; // prepare に失敗した・描く大きさが無い（呼び出し側が描かないので、ここには来ない）
@@ -349,15 +373,15 @@ void MeshRenderer::record(const FrameContext& frame)
     scissor.extent = extent;
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
 
-    const std::array vertex_buffers{m_positionBuffer->handle(), m_normalBuffer->handle()};
+    const std::array vertex_buffers{m_model.positions->handle(), m_model.normals->handle()};
     const std::array<VkDeviceSize, vertex_buffers.size()> vertex_offsets{};
     vkCmdBindVertexBuffers(command_buffer,
                            0,
                            static_cast<std::uint32_t>(vertex_buffers.size()),
                            vertex_buffers.data(),
                            vertex_offsets.data());
-    vkCmdBindIndexBuffer(command_buffer, m_indexBuffer->handle(), 0, VK_INDEX_TYPE_UINT32);
-    for (const DrawRange& draw : m_draws) {
+    vkCmdBindIndexBuffer(command_buffer, m_model.indices->handle(), 0, VK_INDEX_TYPE_UINT32);
+    for (const DrawRange& draw : m_model.draws) {
         const MaterialConstants material{.baseColor = draw.baseColor};
         vkCmdPushConstants(command_buffer,
                            m_pipeline->layout(),

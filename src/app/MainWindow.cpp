@@ -1,15 +1,26 @@
 #include "app/MainWindow.h"
 
 #include "app/PortableSettings.h"
+#include "core/Bounds.h"
+#include "core/Log.h"
+#include "core/Mesh.h"
+#include "io/AssimpImporter.h"
+#include "io/IImporter.h"
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QLabel>
+#include <QLocale>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
 
+#include <filesystem>
 #include <utility>
 
 namespace ppa3d::app {
@@ -20,12 +31,47 @@ namespace {
 constexpr int kDefaultWidth = 1280;
 constexpr int kDefaultHeight = 800;
 
+/// settings.ini のキー：最後にモデルを開いたフォルダ
+constexpr const char* kLastOpenFolderKey = "paths/lastOpenFolder";
+
+/// 読み込みに失敗した理由を利用者向けの文言にする（ADR-011。io はエラーコードだけを返す）
+QString importErrorText(io::ImportErrorCode code)
+{
+    switch (code) {
+    case io::ImportErrorCode::FileNotFound:
+        return MainWindow::tr("The file was not found or could not be opened.");
+    case io::ImportErrorCode::UnsupportedFormat:
+        return MainWindow::tr(
+            "This file format is not supported. Open a glTF file (.gltf or .glb).");
+    case io::ImportErrorCode::ParseFailed:
+        return MainWindow::tr("The file could not be read. It may be damaged or use features "
+                              "that are not supported.");
+    case io::ImportErrorCode::NoTriangles:
+        return MainWindow::tr("The file contains no polygons to display.");
+    case io::ImportErrorCode::TooLarge:
+        return MainWindow::tr("The model is too large to load.");
+    case io::ImportErrorCode::None:
+        break;
+    }
+    return MainWindow::tr("The model could not be loaded.");
+}
+
+/// QString のパス → std::filesystem::path（日本語などを含むパスを失わないよう UTF-16 のまま渡す）
+std::filesystem::path toPath(const QString& path)
+{
+    return {QDir::toNativeSeparators(path).toStdWString()};
+}
+
 } // namespace
 
-MainWindow::MainWindow(GpuDisplayInfo gpu, viewport::SurfaceFactory surface_factory, QWidget* parent)
+MainWindow::MainWindow(GpuDisplayInfo gpu,
+                       viewport::SurfaceFactory surface_factory,
+                       ModelUploader model_uploader,
+                       QWidget* parent)
     : QMainWindow(parent)
     , m_settings(createPortableSettings())
     , m_gpu(std::move(gpu))
+    , m_modelUploader(std::move(model_uploader))
 {
     setWindowTitle(QApplication::applicationName());
     resize(kDefaultWidth, kDefaultHeight);
@@ -51,6 +97,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
 void MainWindow::createMenus()
 {
     QMenu* file_menu = menuBar()->addMenu(tr("&File"));
+    QAction* open_action = file_menu->addAction(tr("&Open..."));
+    open_action->setShortcut(QKeySequence::Open);
+    connect(open_action, &QAction::triggered, this, &MainWindow::openModel);
+    file_menu->addSeparator();
     QAction* quit_action = file_menu->addAction(tr("E&xit"));
     quit_action->setShortcut(QKeySequence::Quit);
     connect(quit_action, &QAction::triggered, this, &QWidget::close);
@@ -65,6 +115,70 @@ void MainWindow::createMenus()
     QAction* about_action = help_menu->addAction(
         tr("&About %1").arg(QApplication::applicationName()));
     connect(about_action, &QAction::triggered, this, &MainWindow::showAbout);
+}
+
+void MainWindow::openModel()
+{
+    // OS の標準のダイアログを使う。ダイアログの履歴は Qt と Windows がレジストリに書く（N-01 の例外。ADR-029）。
+    // アプリの設定（最後に開いたフォルダ）は settings.ini に持つ
+    const QString folder = m_settings->value(kLastOpenFolderKey).toString();
+    const QString path
+        = QFileDialog::getOpenFileName(this,
+                                       tr("Open Model"),
+                                       folder,
+                                       tr("glTF files (*.gltf *.glb);;All files (*)"));
+    if (path.isEmpty()) {
+        return; // 取り消した
+    }
+    m_settings->setValue(kLastOpenFolderKey, QFileInfo(path).absolutePath());
+    m_settings->sync();
+    loadModel(path);
+}
+
+void MainWindow::loadModel(const QString& path)
+{
+    const QString file_name = QFileInfo(path).fileName();
+    core::log::info("app", "Opening {}", QDir::toNativeSeparators(path).toStdString());
+    statusBar()->showMessage(tr("Loading %1...").arg(file_name));
+
+    // 読み込みは UI のスレッドで行う（M2 の大きさのモデルなら短い）。その間は待ちのカーソルにする
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    io::AssimpImporter importer;
+    const io::ImportResult result = importer.importModel(toPath(path));
+    const bool uploaded = result.model.has_value() && m_modelUploader
+                          && m_modelUploader(*result.model);
+    QGuiApplication::restoreOverrideCursor();
+
+    if (!result.model) {
+        core::log::warning("app",
+                           "Failed to load {}: {}",
+                           file_name.toStdString(),
+                           result.error.detail);
+        statusBar()->showMessage(tr("Failed to load %1").arg(file_name));
+        QMessageBox::warning(this,
+                             tr("Open Model"),
+                             tr("Failed to load \"%1\".\n\n%2")
+                                 .arg(file_name, importErrorText(result.error.code)));
+        return;
+    }
+    if (!uploaded) {
+        statusBar()->showMessage(tr("Failed to load %1").arg(file_name));
+        QMessageBox::warning(this,
+                             tr("Open Model"),
+                             tr("Failed to prepare \"%1\" for display. The GPU may not have "
+                                "enough memory. See the log file for details.")
+                                 .arg(file_name));
+        return;
+    }
+
+    const core::Model& model = *result.model;
+    m_viewport->setSceneBounds(core::computeBounds(model.mesh)); // 次に描くときにフレーミングする
+    setWindowTitle(tr("%1 - %2").arg(file_name, QApplication::applicationName()));
+    statusBar()->showMessage(
+        tr("Loaded %1 (%2 triangles, %3 materials)")
+            .arg(file_name,
+                 QLocale().toString(static_cast<qulonglong>(model.mesh.triangleCount())),
+                 QLocale().toString(static_cast<qulonglong>(model.materials.size()))));
 }
 
 void MainWindow::createStatusBar()

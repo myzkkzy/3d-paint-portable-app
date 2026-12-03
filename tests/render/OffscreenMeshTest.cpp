@@ -179,3 +179,56 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
     EXPECT_GT(linearFromSrgb8(red), ambient_only + kLitMargin);
     EXPECT_NEAR(linearFromSrgb8(red), expected, kLitTolerance);
 }
+
+TEST(OffscreenMeshTest, SetModelReplacesDrawnModelAndKeepsItOnFailure)
+{
+    // 「ファイル > 開く」（#35）：描くモデルを差し替える。失敗したら前のモデルを描き続ける
+    ppa3d::io::AssimpImporter importer;
+    const ppa3d::io::ImportResult quad = importer.importModel(
+        std::filesystem::path(PPA3D_TEST_ASSET_DIR) / "models" / "quad.glb");
+    ASSERT_TRUE(quad.model.has_value());
+
+    LogCapture capture;
+    Image kept;
+    Image replaced;
+    std::string gpu_name;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        gpu_name = device->gpu().name;
+        std::optional<Uploader> uploader = Uploader::create(*device);
+        if (!uploader) {
+            FAIL() << "Uploader::create failed";
+        }
+        const auto mesh = MeshRenderer::create(*device,
+                                               *uploader,
+                                               PPA3D_SHADER_DIR,
+                                               ppa3d::core::makeCubeModel());
+        OffscreenRenderer offscreen(*device, kOffscreen);
+        // 空のモデルには替えられず、立方体のまま
+        EXPECT_FALSE(mesh->setModel(*uploader, ppa3d::core::Model{}));
+        kept = offscreen.render(*mesh, kReferenceClearColor, obliqueCamera());
+        // 赤い正方形（xy 平面、+Z 向き）に替えて、+Z の側から見る
+        EXPECT_TRUE(mesh->setModel(*uploader, *quad.model));
+        replaced = offscreen.render(*mesh, kReferenceClearColor, Camera{});
+
+        // 空のモデルを断ったときのエラーのログは想定どおり。それ以外（Validation Layer など）は無いこと
+        std::vector<LogEntry> problems = capture.vulkanProblems();
+        std::erase_if(problems, [](const LogEntry& entry) {
+            return entry.message.find("Cannot upload the model") != std::string::npos;
+        });
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+    EXPECT_TRUE(matchesReference("mesh-cube", kept, gpu_name));
+
+    ASSERT_EQ(replaced.width, kOffscreen.width);
+    const std::size_t center = (static_cast<std::size_t>(replaced.height / 2) * replaced.width)
+                               + (replaced.width / 2);
+    const float red = linearFromSrgb8(replaced.rgba.at(center * 4));
+    const float green = linearFromSrgb8(replaced.rgba.at((center * 4) + 1));
+    const float blue = linearFromSrgb8(replaced.rgba.at((center * 4) + 2));
+    EXPECT_GT(red, kReferenceClearColor.r + kLitMargin);
+    EXPECT_NEAR(green, 0.0F, kLitTolerance);
+    EXPECT_NEAR(blue, 0.0F, kLitTolerance);
+}
