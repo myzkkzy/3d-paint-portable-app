@@ -25,11 +25,12 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     GraphicsPipeline pipeline;
     pipeline.m_device = device.handle();
 
-    // push constant はまだ使わない
     VkPipelineLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layout_info.setLayoutCount = static_cast<std::uint32_t>(desc.setLayouts.size());
     layout_info.pSetLayouts = desc.setLayouts.data();
+    layout_info.pushConstantRangeCount = static_cast<std::uint32_t>(desc.pushConstantRanges.size());
+    layout_info.pPushConstantRanges = desc.pushConstantRanges.data();
     VkResult result = vkCreatePipelineLayout(device.handle(),
                                              &layout_info,
                                              nullptr,

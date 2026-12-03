@@ -6,6 +6,8 @@ add_executable(ppa3d_core_tests
     core/LogTest.cpp
     core/MeshTest.cpp
     core/OrbitCameraTest.cpp
+    core/LightingTest.cpp
+    core/PrimitivesTest.cpp
     core/VersionTest.cpp
     core/StrokeSampleTest.cpp
 )
@@ -34,7 +36,6 @@ gtest_discover_tests(ppa3d_io_tests PROPERTIES LABELS "io")
 add_executable(ppa3d_rhi_vulkan_tests
     rhi/GpuSelectionTest.cpp
     rhi/DepthFormatTest.cpp
-    rhi/MeshDataTest.cpp
     rhi/SwapchainConfigTest.cpp
 )
 target_link_libraries(ppa3d_rhi_vulkan_tests PRIVATE
@@ -125,6 +126,7 @@ target_compile_definitions(ppa3d_render_gpu_tests PRIVATE
 add_dependencies(ppa3d_render_gpu_tests ppa3d_shaders ppa3d_test_shaders)
 target_link_libraries(ppa3d_render_gpu_tests PRIVATE
     ppa3d_render_test_support
+    ppa3d::io
     GTest::gtest_main
     ppa3d_compile_options)
 gtest_discover_tests(ppa3d_render_gpu_tests PROPERTIES LABELS "gpu")

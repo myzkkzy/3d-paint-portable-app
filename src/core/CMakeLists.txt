@@ -4,12 +4,16 @@ add_library(ppa3d_core STATIC
     Bounds.h
     Camera.h
     Camera.cpp
+    Lighting.h
+    Lighting.cpp
     Log.h
     Log.cpp
     Mesh.h
     Mesh.cpp
     OrbitCamera.h
     OrbitCamera.cpp
+    Primitives.h
+    Primitives.cpp
     StrokeSample.h
     Version.h
     Version.cpp

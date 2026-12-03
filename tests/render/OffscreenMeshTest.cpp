@@ -3,11 +3,17 @@
 //   まとめて確かめる。実際の GPU を使うので gpu ラベル（CI では実行しない）。
 //   基準画像の作り直しは render/ReferenceImage.h
 //
-//   正しく描けていれば、斜め上から見た立方体の 3 面（+X 赤・+Y 緑・+Z 青）だけが見える。
+//   正しく描けていれば、斜め上から見た立方体の 3 面（+X 赤・+Y 緑・+Z 青）だけが見え、
+//   光の向き（カメラの左上・後ろ。ADR-028）に応じて面ごとに明るさが違う。
 //   カリングや投影の向きを間違えると、奥の面（水色・紫・黄）が見えたり、上下が逆になったりする
 
 #include "core/Camera.h"
+#include "core/Lighting.h"
 #include "core/Log.h"
+#include "core/Mesh.h"
+#include "core/Primitives.h"
+#include "io/AssimpImporter.h"
+#include "io/IImporter.h"
 #include "render/Image.h"
 #include "render/OffscreenRenderer.h"
 #include "render/ReferenceImage.h"
@@ -19,8 +25,12 @@
 
 #include <gtest/gtest.h>
 
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -57,6 +67,23 @@ Camera obliqueCamera()
     return camera;
 }
 
+/// 明るさの比較の余裕（リニア）。sRGB の 8bit への丸めと GPU ごとの差を見込む
+constexpr float kLitMargin = 0.05F;
+constexpr float kLitTolerance = 0.02F;
+
+/// 描画先（sRGB の 8bit）の値をリニアに戻す
+float linearFromSrgb8(std::uint8_t value)
+{
+    constexpr float kMax = 255.0F;
+    constexpr float kLinearThreshold = 0.04045F;
+    constexpr float kLinearScale = 12.92F;
+    constexpr float kOffset = 0.055F;
+    constexpr float kGamma = 2.4F;
+    const float srgb = static_cast<float>(value) / kMax;
+    return srgb <= kLinearThreshold ? srgb / kLinearScale
+                                    : std::pow((srgb + kOffset) / (1.0F + kOffset), kGamma);
+}
+
 /// 横長の描画先（縦横比が投影に効くことも確かめる）
 constexpr OffscreenDesc kOffscreen{.width = 320, .height = 240};
 
@@ -79,7 +106,7 @@ TEST(OffscreenMeshTest, CubeMatchesReferenceImage)
         const auto mesh = MeshRenderer::create(*device,
                                                *uploader,
                                                PPA3D_SHADER_DIR,
-                                               ppa3d::rhi::vk::coloredCube());
+                                               ppa3d::core::makeCubeModel());
         {
             // 描画先は renderer より先に破棄する（どちらも device より先）
             OffscreenRenderer offscreen(*device, kOffscreen);
@@ -98,4 +125,57 @@ TEST(OffscreenMeshTest, CubeMatchesReferenceImage)
                      << reference.string();
     }
     EXPECT_TRUE(matchesReference("mesh-cube", actual, gpu_name));
+}
+
+TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
+{
+    // 法線の無い glTF（三角形 1 つ。y = 0 の面で上が表）を読み込み、法線を作って光を当てて描けること（#34）
+    ppa3d::io::AssimpImporter importer;
+    const ppa3d::io::ImportResult result = importer.importModel(
+        std::filesystem::path(PPA3D_TEST_ASSET_DIR) / "models" / "no-uv.glb");
+    ASSERT_TRUE(result.model.has_value());
+    const ppa3d::core::Model& model = *result.model;
+
+    // 三角形の重心を斜め上から見る（光はカメラの側から当たるので、上向きの面は明るい）
+    const glm::vec3 centroid{1.0F / 3.0F, 0.0F, -1.0F / 3.0F};
+    const glm::vec3 eye_offset{0.0F, 1.5F, 1.0F};
+    Camera camera;
+    camera.position = centroid + eye_offset;
+    camera.target = centroid;
+
+    LogCapture capture;
+    Image actual;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        std::optional<Uploader> uploader = Uploader::create(*device);
+        if (!uploader) {
+            FAIL() << "Uploader::create failed";
+        }
+        const auto mesh = MeshRenderer::create(*device, *uploader, PPA3D_SHADER_DIR, model);
+        {
+            OffscreenRenderer offscreen(*device, kOffscreen);
+            actual = offscreen.render(*mesh, kReferenceClearColor, camera);
+        }
+        const std::vector<LogEntry> problems = capture.vulkanProblems();
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+    ASSERT_EQ(actual.width, kOffscreen.width);
+    ASSERT_EQ(actual.height, kOffscreen.height);
+
+    // 画面の中央（重心）は背景ではなく、環境光だけのときより明るい（平行光源が当たっている）
+    const std::size_t center = (static_cast<std::size_t>(actual.height / 2) * actual.width)
+                               + (actual.width / 2);
+    const std::uint8_t red = actual.rgba.at(center * 4);
+    const ppa3d::core::ViewLighting lighting = ppa3d::core::viewLighting(camera);
+    const float base = model.materials.front().baseColor.r;
+    const float ambient_only = base * lighting.ambient;
+    const float expected = base
+                           * (lighting.ambient
+                              + lighting.diffuse
+                                    * glm::dot(glm::vec3(0.0F, 1.0F, 0.0F),
+                                               lighting.directionToLight));
+    EXPECT_GT(linearFromSrgb8(red), ambient_only + kLitMargin);
+    EXPECT_NEAR(linearFromSrgb8(red), expected, kLitTolerance);
 }

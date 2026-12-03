@@ -1,13 +1,16 @@
 #include "rhi/vulkan/MeshRenderer.h"
 
 #include "core/Camera.h"
+#include "core/Lighting.h"
 #include "core/Log.h"
+#include "core/Mesh.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/InitError.h"
 #include "rhi/vulkan/Uploader.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <array>
 #include <cstddef>
@@ -29,45 +32,47 @@ namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "vulkan";
 
-/// mesh.vert の UBO（std140）。mat4 は 64 バイトで隙間はない
-struct CameraUniforms
+/// mesh.vert・mesh.frag の UBO（std140）。mat4 と vec4 だけなので隙間はない
+struct FrameUniforms
 {
     glm::mat4 viewProjection{1.0F};
+    /// xyz：表面から光源へ向かう向き
+    glm::vec4 directionToLight{0.0F};
+    /// x：環境光、y：平行光源の強さ
+    glm::vec4 lightIntensity{0.0F};
 };
-static_assert(sizeof(CameraUniforms) == sizeof(glm::mat4));
+static_assert(sizeof(FrameUniforms) == sizeof(glm::mat4) + (sizeof(glm::vec4) * 2));
 
-static_assert(sizeof(ColoredVertex) == sizeof(glm::vec3) * 2, "mesh.vert の入力と同じ並びにする");
+/// mesh.frag の push constant（区分ごとのマテリアル）
+struct MaterialConstants
+{
+    glm::vec4 baseColor{1.0F};
+};
 
+/// 位置（binding 0）と法線（binding 1）は別のバッファで渡す（core::Mesh と同じ持ち方。ADR-026）
 constexpr std::array kVertexBindings{
     VkVertexInputBindingDescription{.binding = 0,
-                                    .stride = sizeof(ColoredVertex),
+                                    .stride = sizeof(glm::vec3),
+                                    .inputRate = VK_VERTEX_INPUT_RATE_VERTEX},
+    VkVertexInputBindingDescription{.binding = 1,
+                                    .stride = sizeof(glm::vec3),
                                     .inputRate = VK_VERTEX_INPUT_RATE_VERTEX},
 };
 constexpr std::array kVertexAttributes{
     VkVertexInputAttributeDescription{.location = 0,
                                       .binding = 0,
                                       .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                      .offset = offsetof(ColoredVertex, position)},
+                                      .offset = 0},
     VkVertexInputAttributeDescription{.location = 1,
-                                      .binding = 0,
+                                      .binding = 1,
                                       .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                      .offset = offsetof(ColoredVertex, color)},
+                                      .offset = 0},
 };
-
-/// 立方体の 1 面：外向きの法線 n と、面の上の 2 方向 t・b（t × b = n なので、
-/// n の側から見て c−t−b → c+t−b → c+t+b → c−t+b が反時計回り）
-struct CubeFace
-{
-    glm::vec3 normal;
-    glm::vec3 tangent;
-    glm::vec3 bitangent;
-    glm::vec3 color; // sRGB
+constexpr std::array kPushConstantRanges{
+    VkPushConstantRange{.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                        .offset = 0,
+                        .size = sizeof(MaterialConstants)},
 };
-
-constexpr std::size_t kCubeFaceCount = 6;
-constexpr float kCubeHalfSize = 0.5F;
-/// 1 面の 4 頂点を 2 つの三角形（どちらも反時計回り）にする並び
-constexpr std::array<std::uint16_t, 6> kFaceCorners{0, 1, 2, 0, 2, 3};
 
 [[noreturn]] void throwResourceError(std::string_view what)
 {
@@ -82,62 +87,30 @@ std::span<const std::byte> asBytes(const std::vector<T>& data)
     return std::as_bytes(std::span(data));
 }
 
-} // namespace
-
-ColoredMesh coloredCube()
+/// data を入れる GPU のバッファを作って送る
+std::optional<Buffer> createAndUpload(const Device& device,
+                                      Uploader& uploader,
+                                      std::span<const std::byte> data,
+                                      VkBufferUsageFlags usage,
+                                      std::string_view name)
 {
-    const std::array<CubeFace, kCubeFaceCount> faces{{
-        {.normal = {1, 0, 0},
-         .tangent = {0, 0, -1},
-         .bitangent = {0, 1, 0},
-         .color = {0.937F, 0.325F, 0.314F}}, // +X 赤
-        {.normal = {-1, 0, 0},
-         .tangent = {0, 0, 1},
-         .bitangent = {0, 1, 0},
-         .color = {0.302F, 0.800F, 0.820F}}, // −X 水色
-        {.normal = {0, 1, 0},
-         .tangent = {1, 0, 0},
-         .bitangent = {0, 0, -1},
-         .color = {0.400F, 0.733F, 0.416F}}, // +Y 緑
-        {.normal = {0, -1, 0},
-         .tangent = {1, 0, 0},
-         .bitangent = {0, 0, 1},
-         .color = {0.671F, 0.278F, 0.737F}}, // −Y 紫
-        {.normal = {0, 0, 1},
-         .tangent = {1, 0, 0},
-         .bitangent = {0, 1, 0},
-         .color = {0.259F, 0.647F, 0.961F}}, // +Z 青
-        {.normal = {0, 0, -1},
-         .tangent = {-1, 0, 0},
-         .bitangent = {0, 1, 0},
-         .color = {1.000F, 0.835F, 0.310F}}, // −Z 黄
-    }};
-
-    ColoredMesh mesh;
-    mesh.vertices.reserve(faces.size() * 4);
-    mesh.indices.reserve(faces.size() * kFaceCorners.size());
-    for (const CubeFace& face : faces) {
-        const auto first = static_cast<std::uint16_t>(mesh.vertices.size());
-        const glm::vec3 center = face.normal * kCubeHalfSize;
-        const glm::vec3 tangent = face.tangent * kCubeHalfSize;
-        const glm::vec3 bitangent = face.bitangent * kCubeHalfSize;
-        for (const glm::vec3& corner : {center - tangent - bitangent,
-                                        center + tangent - bitangent,
-                                        center + tangent + bitangent,
-                                        center - tangent + bitangent}) {
-            mesh.vertices.push_back({.position = corner, .color = face.color});
-        }
-        for (const std::uint16_t corner : kFaceCorners) {
-            mesh.indices.push_back(static_cast<std::uint16_t>(first + corner));
-        }
+    std::optional<Buffer> buffer = Buffer::create(device,
+                                                  BufferDesc{.size = data.size(),
+                                                             .usage = usage,
+                                                             .memory = BufferMemory::Device,
+                                                             .name = name});
+    if (!buffer || !uploader.upload(*buffer, data)) {
+        return std::nullopt;
     }
-    return mesh;
+    return buffer;
 }
+
+} // namespace
 
 std::unique_ptr<MeshRenderer> MeshRenderer::create(const Device& device,
                                                    Uploader& uploader,
                                                    const std::filesystem::path& shader_dir,
-                                                   const ColoredMesh& mesh)
+                                                   const core::Model& model)
 {
     auto renderer = std::make_unique<MeshRenderer>(Key{});
     renderer->m_device = &device;
@@ -145,46 +118,63 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(const Device& device,
     renderer->m_fragmentShader = ShaderModule::load(device, shader_dir / "mesh.frag.spv");
     log::debug(kLogCategory, "Mesh shaders loaded from {}", shader_dir.string());
 
-    if (mesh.vertices.empty() || mesh.indices.empty()) {
-        throwResourceError("buffers (the mesh is empty)");
-    }
-    renderer->m_vertexBuffer = Buffer::create(device,
-                                              BufferDesc{.size = asBytes(mesh.vertices).size(),
-                                                         .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                                         .memory = BufferMemory::Device,
-                                                         .name = "Mesh vertex buffer"});
-    renderer->m_indexBuffer = Buffer::create(device,
-                                             BufferDesc{.size = asBytes(mesh.indices).size(),
-                                                        .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                                                        .memory = BufferMemory::Device,
-                                                        .name = "Mesh index buffer"});
-    if (!renderer->m_vertexBuffer || !renderer->m_indexBuffer) {
-        throwResourceError("vertex or index buffers");
-    }
-    if (!uploader.upload(*renderer->m_vertexBuffer, asBytes(mesh.vertices))
-        || !uploader.upload(*renderer->m_indexBuffer, asBytes(mesh.indices))) {
-        throwResourceError("the mesh data on the GPU");
-    }
-    renderer->m_indexCount = static_cast<std::uint32_t>(mesh.indices.size());
-
-    for (std::size_t i = 0; i < renderer->m_cameraBuffers.size(); ++i) {
-        const std::string name = std::format("Camera uniform buffer {}", i);
-        const BufferDesc desc{.size = sizeof(CameraUniforms),
+    renderer->uploadModel(uploader, model);
+    for (std::size_t i = 0; i < renderer->m_frameBuffers.size(); ++i) {
+        const std::string name = std::format("Frame uniform buffer {}", i);
+        const BufferDesc desc{.size = sizeof(FrameUniforms),
                               .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                               .memory = BufferMemory::HostVisible,
                               .name = name};
-        std::optional<Buffer>& camera_buffer = renderer->m_cameraBuffers.at(i);
-        camera_buffer = Buffer::create(device, desc);
-        if (!camera_buffer) {
-            throwResourceError("camera uniform buffers");
+        std::optional<Buffer>& frame_buffer = renderer->m_frameBuffers.at(i);
+        frame_buffer = Buffer::create(device, desc);
+        if (!frame_buffer) {
+            throwResourceError("frame uniform buffers");
         }
     }
     renderer->createDescriptors();
-    log::debug(kLogCategory,
-               "Mesh uploaded: {} vertices, {} indices",
-               mesh.vertices.size(),
-               mesh.indices.size());
     return renderer;
+}
+
+void MeshRenderer::uploadModel(Uploader& uploader, const core::Model& model)
+{
+    const core::Mesh& mesh = model.mesh;
+    if (!core::isValid(model) || mesh.positions.empty() || mesh.indices.empty()) {
+        throwResourceError("buffers (the model is empty or invalid)");
+    }
+    m_positionBuffer = createAndUpload(*m_device,
+                                       uploader,
+                                       asBytes(mesh.positions),
+                                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                       "Mesh position buffer");
+    m_normalBuffer = createAndUpload(*m_device,
+                                     uploader,
+                                     asBytes(mesh.normals),
+                                     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                     "Mesh normal buffer");
+    m_indexBuffer = createAndUpload(*m_device,
+                                    uploader,
+                                    asBytes(mesh.indices),
+                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                    "Mesh index buffer");
+    if (!m_positionBuffer || !m_normalBuffer || !m_indexBuffer) {
+        throwResourceError("the mesh data on the GPU");
+    }
+    m_draws.clear();
+    m_draws.reserve(mesh.submeshes.size());
+    for (const core::Submesh& submesh : mesh.submeshes) {
+        if (submesh.indexCount == 0) {
+            continue;
+        }
+        m_draws.push_back(
+            DrawRange{.firstIndex = submesh.firstIndex,
+                      .indexCount = submesh.indexCount,
+                      .baseColor = model.materials.at(submesh.materialIndex).baseColor});
+    }
+    log::debug(kLogCategory,
+               "Mesh uploaded: {} vertices, {} triangles, {} materials",
+               mesh.vertexCount(),
+               mesh.triangleCount(),
+               model.materials.size());
 }
 
 MeshRenderer::~MeshRenderer()
@@ -206,22 +196,22 @@ void MeshRenderer::createDescriptors()
 {
     const VkDevice device = m_device->handle();
 
-    // set 0：binding 0 にカメラの UBO（頂点シェーダーで使う）
-    const VkDescriptorSetLayoutBinding camera_binding{
+    // set 0：binding 0 にフレームの UBO（カメラは頂点シェーダー、ライティングはフラグメントシェーダーで使う）
+    const VkDescriptorSetLayoutBinding frame_binding{
         .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
         .pImmutableSamplers = nullptr,
     };
     VkDescriptorSetLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layout_info.bindingCount = 1;
-    layout_info.pBindings = &camera_binding;
+    layout_info.pBindings = &frame_binding;
     if (vkCreateDescriptorSetLayout(device, &layout_info, nullptr, &m_setLayout) != VK_SUCCESS) {
         throwResourceError("the descriptor set layout");
     }
-    m_device->setObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, m_setLayout, "Camera set layout");
+    m_device->setObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, m_setLayout, "Frame set layout");
 
     const VkDescriptorPoolSize pool_size{
         .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -254,17 +244,17 @@ void MeshRenderer::createDescriptors()
     std::array<VkDescriptorBufferInfo, kFramesInFlight> buffer_infos{};
     std::array<VkWriteDescriptorSet, kFramesInFlight> writes{};
     for (std::size_t i = 0; i < kFramesInFlight; ++i) {
-        const std::optional<Buffer>& camera_buffer = m_cameraBuffers.at(i);
-        if (!camera_buffer) {
-            throwResourceError("camera uniform buffers"); // create で作ってあるので、ここには来ない
+        const std::optional<Buffer>& frame_buffer = m_frameBuffers.at(i);
+        if (!frame_buffer) {
+            throwResourceError("frame uniform buffers"); // create で作ってあるので、ここには来ない
         }
         m_device->setObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET,
                                 m_descriptorSets.at(i),
-                                std::format("Camera set {}", i));
+                                std::format("Frame set {}", i));
         buffer_infos.at(i) = VkDescriptorBufferInfo{
-            .buffer = camera_buffer->handle(),
+            .buffer = frame_buffer->handle(),
             .offset = 0,
-            .range = sizeof(CameraUniforms),
+            .range = sizeof(FrameUniforms),
         };
         VkWriteDescriptorSet& write = writes.at(i);
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -301,6 +291,7 @@ bool MeshRenderer::prepare(const RenderTargetFormats& formats)
     desc.vertexBindings = kVertexBindings;
     desc.vertexAttributes = kVertexAttributes;
     desc.setLayouts = std::span(&m_setLayout, 1);
+    desc.pushConstantRanges = kPushConstantRanges;
     desc.cullMode = VK_CULL_MODE_BACK_BIT;
     desc.name = "Mesh pipeline";
     m_pipeline = GraphicsPipeline::create(*m_device, desc);
@@ -313,12 +304,13 @@ bool MeshRenderer::prepare(const RenderTargetFormats& formats)
 
 void MeshRenderer::record(const FrameContext& frame)
 {
-    if (!m_pipeline || !m_vertexBuffer || !m_indexBuffer || frame.frameIndex >= kFramesInFlight
-        || frame.extent.width == 0 || frame.extent.height == 0) {
+    if (!m_pipeline || !m_positionBuffer || !m_normalBuffer || !m_indexBuffer
+        || frame.frameIndex >= kFramesInFlight || frame.extent.width == 0
+        || frame.extent.height == 0) {
         return; // prepare に失敗した・描く大きさが無い（呼び出し側が描かないので、ここには来ない）
     }
-    const std::optional<Buffer>& camera_buffer = m_cameraBuffers.at(frame.frameIndex);
-    if (!camera_buffer) {
+    const std::optional<Buffer>& frame_buffer = m_frameBuffers.at(frame.frameIndex);
+    if (!frame_buffer) {
         return; // create で作ってあるので、ここには来ない
     }
     const VkCommandBuffer command_buffer = frame.commandBuffer;
@@ -326,9 +318,14 @@ void MeshRenderer::record(const FrameContext& frame)
 
     // このフレームの UBO は、前にこの番号で送ったフレームの完了を呼び出し側が待っているので書いてよい
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const CameraUniforms uniforms{
-        .viewProjection = core::viewProjectionMatrix(frame.camera, aspect)};
-    if (!camera_buffer->write(std::as_bytes(std::span(&uniforms, 1)))) {
+    const core::ViewLighting lighting = core::viewLighting(frame.camera);
+    const FrameUniforms uniforms{.viewProjection = core::viewProjectionMatrix(frame.camera, aspect),
+                                 .directionToLight = glm::vec4(lighting.directionToLight, 0.0F),
+                                 .lightIntensity = glm::vec4(lighting.ambient,
+                                                             lighting.diffuse,
+                                                             0.0F,
+                                                             0.0F)};
+    if (!frame_buffer->write(std::as_bytes(std::span(&uniforms, 1)))) {
         return; // 理由はログに出ている
     }
 
@@ -352,11 +349,24 @@ void MeshRenderer::record(const FrameContext& frame)
     scissor.extent = extent;
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
 
-    const VkBuffer vertex_buffer = m_vertexBuffer->handle();
-    const VkDeviceSize vertex_offset = 0;
-    vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
-    vkCmdBindIndexBuffer(command_buffer, m_indexBuffer->handle(), 0, VK_INDEX_TYPE_UINT16);
-    vkCmdDrawIndexed(command_buffer, m_indexCount, 1, 0, 0, 0);
+    const std::array vertex_buffers{m_positionBuffer->handle(), m_normalBuffer->handle()};
+    const std::array<VkDeviceSize, vertex_buffers.size()> vertex_offsets{};
+    vkCmdBindVertexBuffers(command_buffer,
+                           0,
+                           static_cast<std::uint32_t>(vertex_buffers.size()),
+                           vertex_buffers.data(),
+                           vertex_offsets.data());
+    vkCmdBindIndexBuffer(command_buffer, m_indexBuffer->handle(), 0, VK_INDEX_TYPE_UINT32);
+    for (const DrawRange& draw : m_draws) {
+        const MaterialConstants material{.baseColor = draw.baseColor};
+        vkCmdPushConstants(command_buffer,
+                           m_pipeline->layout(),
+                           VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0,
+                           sizeof(material),
+                           &material);
+        vkCmdDrawIndexed(command_buffer, draw.indexCount, 1, draw.firstIndex, 0, 0);
+    }
 }
 
 } // namespace ppa3d::rhi::vk
