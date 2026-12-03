@@ -1,5 +1,5 @@
 // ウィンドウの surface と swapchain（#23、#24、#25）、三角形の描画（#27）、メッシュの描画（#31）
-//   実際の GPU とウィンドウを使うので gpu ラベル（CI では実行しない）
+//   実際の GPU とウィンドウを使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）
 //   rhi のテストは Qt を使わないので、Win32 の API で直接ウィンドウを作る
 
 #include "core/Camera.h"

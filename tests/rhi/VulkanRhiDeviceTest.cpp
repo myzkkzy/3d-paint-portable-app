@@ -1,6 +1,6 @@
 // vk::Device の rhi::Device としての動き（#36、ADR-030）。
 //   ハンドルでリソースを作る・書く・壊すこと、古いハンドルや合わない指定は無視されてログに出ることを確かめる。
-//   実際の GPU を使うので gpu ラベル（CI では実行しない）
+//   実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）
 
 #include "core/Log.h"
 #include "rhi/Device.h"

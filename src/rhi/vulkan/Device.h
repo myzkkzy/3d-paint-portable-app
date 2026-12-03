@@ -43,6 +43,8 @@ struct GpuInfo
     /// ドライバの名前と版（VkPhysicalDeviceDriverProperties。例："NVIDIA"、"581.57"）
     std::string driverName;
     std::string driverInfo;
+    /// ドライバの種類（VkPhysicalDeviceDriverProperties::driverID。不明なら 0）
+    VkDriverId driverId = static_cast<VkDriverId>(0);
 };
 
 struct DeviceDesc
@@ -90,7 +92,8 @@ public:
     [[nodiscard]] VmaAllocator allocator() const noexcept { return m_allocator; }
 
     /// Vulkan のオブジェクトに名前を付ける（RenderDoc や Validation のメッセージに出る）。
-    /// debug utils が無効なときは何もしない
+    /// debug utils が無効なときは何もしない。lavapipe では VkSurfaceKHR に名前を付けない
+    /// （Mesa の vkSetDebugUtilsObjectNameEXT がインスタンスのオブジェクトでクラッシュするため。#68）
     void setObjectName(VkObjectType type, std::uint64_t handle, std::string_view name) const;
 
     template<class Handle>

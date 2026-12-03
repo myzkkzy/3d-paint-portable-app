@@ -161,10 +161,19 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 |---|---|---|
 | core（BVH、ブラシ、Undo など） | GoogleTest | ローカル・CI |
 | io（インポーター） | GoogleTest＋`assets/test/` の小モデル | ローカル・CI |
-| 描画 | オフスクリーンに描画し、基準画像と比較（`tests/render/`。ADR-021） | ローカル（GPU あり）。将来 SwiftShader で CI |
+| 描画 | オフスクリーンに描画し、基準画像と比較（`tests/render/`。ADR-021） | ローカル（GPU あり）・CI（lavapipe） |
 | 描画テストの道具（画像の比較・PNG の読み書き） | GoogleTest（ラベル `render`） | ローカル・CI |
 
-GitHub の Windows ランナーには GPU がないため、CI では描画テストを除外する（`ctest -L gpu` で分類）。
+GPU が要るテストにはラベル `gpu` を付ける。GitHub の Windows ランナーには GPU がないため、CI では次の 2 段で実行する（ADR-031）。
+
+1. `ctest --preset windows-msvc-ci`：`gpu` ラベルを除いたテスト
+2. `ctest --preset windows-msvc-ci-gpu`：`gpu` ラベルのテストを、Mesa のソフトウェアの Vulkan ドライバ（lavapipe）で実行する
+   - lavapipe（pal1000/mesa-dist-win）と Vulkan のローダー（LunarG の Vulkan Runtime）は、`.github/scripts/setup-lavapipe.ps1` が
+     版と SHA-256 を確かめてランナーの一時フォルダに置く（版と SHA-256 は `ci.yml` の `env`）。配布物には入らない
+   - lavapipe と Vulkan SDK の Validation Layer は、ランナーのレジストリに登録して使う（ランナーのプロセスは昇格済みで、
+     Vulkan のローダーが `VK_DRIVER_FILES` などの環境変数を無視するため）。このスクリプトはランナーの外では動かない
+   - 基準画像と一致しなかったときは、実際の画像と差分画像がアーティファクト `render-test-output` に残る
+   - lavapipe は CPU で描くので、実際の GPU だけで起きる問題は見つからない。描画を変えたときは、ローカルの GPU でも実行する
 
 ### 描画テスト（基準画像との比較。ADR-021）
 
@@ -190,6 +199,8 @@ Remove-Item Env:PPA3D_UPDATE_REFERENCE_IMAGES
 - `VK_DRIVER_FILES` を付けて `vulkaninfo --summary` を実行し、目的の GPU だけが出ることを確かめてから ctest を実行する
 - `VK_LOADER_DRIVERS_SELECT` は使わない。除外したドライバについて Vulkan loader が警告を出し、
   Validation のメッセージがゼロであることを確かめるテストが失敗する
+- lavapipe で試すときは、CI と同じ版の mesa-dist-win の `release-msvc.7z` から `x64/vulkan_lvp.dll` と
+  `x64/lvp_icd.x86_64.json` を同じフォルダに取り出し、そのマニフェストを `VK_DRIVER_FILES` に指定する（ADR-031）
 
 ## 8. リリース
 

@@ -1,4 +1,4 @@
-// シェーダーの読み込みとパイプライン（#27）。実際の GPU を使うので gpu ラベル（CI では実行しない）
+// シェーダーの読み込みとパイプライン（#27）。実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）
 
 #include "core/Log.h"
 #include "render/TriangleRenderer.h"

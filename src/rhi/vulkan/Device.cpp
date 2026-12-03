@@ -193,6 +193,7 @@ PhysicalDeviceReport inspect(VkPhysicalDevice device, std::uint32_t index)
         report.info.driverName = static_cast<const char*>(driver.driverName);
         report.info.driverInfo = static_cast<const char*>(driver.driverInfo);
         report.candidate.driverId = driver.driverID;
+        report.info.driverId = driver.driverID;
     }
 
     const std::optional<std::uint32_t> queue_family = findQueueFamily(device);
@@ -356,6 +357,11 @@ Device::~Device()
 void Device::setObjectName(VkObjectType type, std::uint64_t handle, std::string_view name) const
 {
     if (!m_debugUtils || vkSetDebugUtilsObjectNameEXT == nullptr || m_device == VK_NULL_HANDLE) {
+        return;
+    }
+    // Mesa の lavapipe（CI の描画テストで使う。#68）は、VkSurfaceKHR の名前を付けるとクラッシュする
+    // （デバイスのオブジェクトとして扱うため）。surface は 1 つしかないので名前が無くても困らない
+    if (type == VK_OBJECT_TYPE_SURFACE_KHR && m_gpu.driverId == VK_DRIVER_ID_MESA_LLVMPIPE) {
         return;
     }
     const std::string terminated(name); // Vulkan には null 終端の文字列を渡す

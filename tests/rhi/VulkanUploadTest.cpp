@@ -1,5 +1,5 @@
 // バッファ・テクスチャの作成と、GPU への転送（#29、ADR-023）。
-// 送った中身をテスト側で読み戻して比べる。実際の GPU を使うので gpu ラベル（CI では実行しない）
+// 送った中身をテスト側で読み戻して比べる。実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）
 
 #include "core/Log.h"
 #include "rhi/VulkanTestSupport.h"
