@@ -50,18 +50,21 @@
         {
             "name": "windows-msvc-debug",
             "configurePreset": "windows-msvc-debug",
-            "output": { "outputOnFailure": true }
+            "output": { "outputOnFailure": true },
+            "execution": { "jobs": 4 }
         },
         {
             "name": "windows-msvc-ci",
             "configurePreset": "windows-msvc-ci",
             "output": { "outputOnFailure": true },
+            "execution": { "jobs": 8 },
             "filter": { "exclude": { "label": "gpu" } }
         },
         {
             "name": "windows-msvc-ci-gpu",
             "configurePreset": "windows-msvc-ci",
             "output": { "outputOnFailure": true },
+            "execution": { "jobs": 8 },
             "filter": { "include": { "label": "gpu" } }
         }
     ]

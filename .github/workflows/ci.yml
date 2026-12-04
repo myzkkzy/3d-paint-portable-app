@@ -5,9 +5,16 @@ on:
     branches: [main]
   pull_request:
 
+# 同じ PR に push し直したら、前の実行を止める（main は止めない。ADR-037）
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   windows:
     runs-on: windows-latest
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
     env:
       # CI の描画テストで使う Vulkan のローダーと lavapipe（#68、ADR-031）。
       #   ローダーは Vulkan SDK と同じ版（setup-build-env の vulkan-sdk-version）。SHA-256 は LunarG が公開している値
@@ -18,9 +25,18 @@ jobs:
       MESA_VERSION: '26.3.1'
       MESA_SHA256: '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
     steps:
+      # fetch-depth: 2：変わったファイルを HEAD^1..HEAD で調べる（PR はマージコミット、main は squash したコミット）
       - uses: actions/checkout@v7
         with:
           lfs: true
+          fetch-depth: 2
+
+      # ドキュメントだけの変更なら、ビルド・テスト・clang-tidy を省く（code=false）。
+      #   必須チェック（windows）が待ちのままにならないよう、ジョブは実行して中のステップを飛ばす（ADR-037）
+      - name: Detect code changes
+        id: changes
+        shell: pwsh
+        run: ./.github/scripts/detect-code-changes.ps1
 
       - name: Check formatting
         shell: pwsh
@@ -36,27 +52,33 @@ jobs:
 
       # Qt・MSVC v143・Vulkan SDK（glslc）・vcpkg・vcpkg バイナリキャッシュの準備（#9、#26）
       - name: Set up build environment
+        if: steps.changes.outputs.code == 'true'
         uses: ./.github/actions/setup-build-env
 
       # windows-msvc-ci = Debug＋警告をエラーにする（PPA3D_WARNINGS_AS_ERRORS）
       - name: Configure
+        if: steps.changes.outputs.code == 'true'
         run: cmake --preset windows-msvc-ci
 
       - name: Build
+        if: steps.changes.outputs.code == 'true'
         run: cmake --build --preset windows-msvc-ci
 
       - name: Test (GPU テストは除外)
+        if: steps.changes.outputs.code == 'true'
         run: ctest --preset windows-msvc-ci
 
       # 描画テスト（gpu ラベル）は、GPU の無いランナーでも Mesa のソフトウェアの Vulkan ドライバ（lavapipe）で実行する（#68、ADR-031）。
       #   ローダー（vulkan-1.dll）と lavapipe は版と SHA-256 を固定してダウンロードし、一時フォルダに置く（配布物には入れない）
       - name: Restore lavapipe archives
+        if: steps.changes.outputs.code == 'true'
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/lavapipe-archives
           key: lavapipe-${{ env.VULKAN_RUNTIME_VERSION }}-${{ env.MESA_VERSION }}
 
       - name: Set up lavapipe
+        if: steps.changes.outputs.code == 'true'
         shell: pwsh
         run: >-
           ./.github/scripts/setup-lavapipe.ps1
@@ -65,6 +87,7 @@ jobs:
           -ArchiveDir "$env:RUNNER_TEMP/lavapipe-archives" -Destination "$env:RUNNER_TEMP/lavapipe"
 
       - name: Test (GPU テストを lavapipe で)
+        if: steps.changes.outputs.code == 'true'
         run: ctest --preset windows-msvc-ci-gpu
 
       # 基準画像と一致しなかったときの実際の画像と差分画像（ADR-021）
@@ -76,8 +99,19 @@ jobs:
           path: build/windows-msvc-ci/test-output
           if-no-files-found: ignore
 
+      # 警告の無かったファイルの記録（run-clang-tidy.ps1 のキャッシュ。ADR-037）。
+      #   毎回新しいキーで保存し、PR は main の最新のものを復元する。入力が変わったファイルだけを解析する
+      - name: Restore clang-tidy cache
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/cache@v6
+        with:
+          path: build/windows-msvc-ci/clang-tidy-cache
+          key: clang-tidy-${{ github.sha }}
+          restore-keys: clang-tidy-
+
       # CI ビルド（Debug）の compile_commands.json を使う（moc の生成ファイルが必要なのでビルドの後）
       - name: Clang-tidy
+        if: steps.changes.outputs.code == 'true'
         shell: pwsh
         run: |
           pip install "clang-tidy==21.*"   # .clang-tidy の設定は clang-tidy 20 以降を前提にする
@@ -85,7 +119,7 @@ jobs:
 
   package:
     needs: windows
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.windows.outputs.code == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
