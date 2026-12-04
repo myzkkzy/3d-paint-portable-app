@@ -168,6 +168,7 @@ struct StrokeSample {
 glTF・OBJ・FBX を assimp の同じ後処理（ADR-032）に通し、同じ変換で `core::Model` にする。
 ノードの変換は io で階層をたどって頂点に反映し（鏡映なら頂点の順を逆にする）、単位は m にそろえる（ADR-033）。
 三角形は使うマテリアルの順にまとめ、マテリアルごとに 1 つの区分（`Submesh`）にする。どの三角形も使わないマテリアルは残さない（ADR-026）。
+マテリアルの並びは assimp の順（glTF・OBJ はファイルに書いた順、FBX は面が最初に使った順）。
 glTF の primitive・OBJ の `usemtl`・FBX の面ごとのマテリアルのどれでも同じ形になる。
 ただし OBJ で最初の `usemtl` より前にある面は、assimp がその後の最初の `usemtl` のマテリアルにまとめる（assimp の動き。テストで固定している）。
 最後に `core::computeTangents` で、タンジェントを MikkTSpace で計算する（ファイルのタンジェントは使わない。ADR-034）。

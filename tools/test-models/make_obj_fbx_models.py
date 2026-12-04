@@ -1,10 +1,11 @@
-"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70、#71、#74）。
+"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70、#71、#74、#75）。
 
 - quad：make_gltf_models.py の quad.glb と同じ正方形を、OBJ（+ .mtl）と FBX（ASCII、7.4）で書く。
   3 形式で同じ値になることをテストで確かめる
 - 後処理（ADR-032）を確かめる OBJ：UV の継ぎ目・法線の生成・面積 0 の三角形
 - 座標系・単位（ADR-033）を確かめる FBX：同じ形を、軸の向き・単位・右手系／左手系の違う設定で書く
 - マテリアルの分け方（#74）を確かめる OBJ・FBX：make_gltf_models.py の multi-primitive.glb と同じ形・マテリアル
+- 3 形式で見た目を比べる（#75）色付きの直方体：color-cuboid（make_gltf_models.py もここの定義を使う）
 標準ライブラリだけで書く。
 出力先は assets/test/models/（.obj・.fbx は LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
 
@@ -396,6 +397,84 @@ def two_quads_materials_fbx():
     )
 
 
+# 3 形式で見た目を比べる色付きの直方体（#75）。中心が原点で、軸ごとに長さが違う（x 2・y 1.2・z 1.6）。
+# +X は赤・+Y は緑・+Z は青、裏側の 3 面は灰色。斜め上（+X・+Y・+Z の側）から見ると赤・緑・青の 3 面だけが見え、
+# 軸の向きや面の向きを間違えると灰色の面が見える
+CUBOID_HALF = (1.0, 0.6, 0.8)
+CUBOID_MATERIALS = [
+    ("Red", (1.0, 0.0, 0.0)),
+    ("Green", (0.0, 1.0, 0.0)),
+    ("Blue", (0.0, 0.0, 1.0)),
+    ("Gray", (0.5, 0.5, 0.5)),
+]
+# 面ごとの (外向きの法線, 右, 上, マテリアルの番号)。右 × 上 = 法線（外から見て反時計回り）
+CUBOID_FACES = [
+    ((1, 0, 0), (0, 0, -1), (0, 1, 0), 0),
+    ((-1, 0, 0), (0, 0, 1), (0, 1, 0), 3),
+    ((0, 1, 0), (1, 0, 0), (0, 0, -1), 1),
+    ((0, -1, 0), (1, 0, 0), (0, 0, 1), 3),
+    ((0, 0, 1), (1, 0, 0), (0, 1, 0), 2),
+    ((0, 0, -1), (-1, 0, 0), (0, 1, 0), 3),
+]
+# 面の角の順（左下・右下・右上・左上）と、その UV（左下原点）
+CUBOID_CORNER_SIGNS = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+CUBOID_UVS = [(0, 0), (1, 0), (1, 1), (0, 1)]
+
+
+def cuboid_face_corners(face):
+    """面の 4 つの角の位置（アプリの座標、m）。"""
+    normal, right, up, _ = face
+    return [
+        tuple(CUBOID_HALF[i] * (normal[i] + sign_right * right[i] + sign_up * up[i]) for i in range(3))
+        for sign_right, sign_up in CUBOID_CORNER_SIGNS
+    ]
+
+
+def cuboid_positions():
+    """8 つの角の位置と、面ごとの角の番号。"""
+    positions = []
+    faces = []
+    for face in CUBOID_FACES:
+        corners = []
+        for corner in cuboid_face_corners(face):
+            if corner not in positions:
+                positions.append(corner)
+            corners.append(positions.index(corner))
+        faces.append(tuple(corners))
+    return positions, faces
+
+
+def color_cuboid_obj():
+    """color-cuboid.obj と color-cuboid.mtl。面ごとに usemtl を書く（灰色は 3 か所に分かれる）。"""
+    positions, faces = cuboid_positions()
+    lines = ["# 3DPPA test model generator", "mtllib color-cuboid.mtl", "o ColorCuboid"]
+    lines += ["v {:g} {:g} {:g}".format(*position) for position in positions]
+    lines += ["vt {:g} {:g}".format(*uv) for uv in CUBOID_UVS]
+    lines += ["vn {:g} {:g} {:g}".format(*face[0]) for face in CUBOID_FACES]
+    for number, (face, corners) in enumerate(zip(CUBOID_FACES, faces)):
+        lines.append(f"usemtl {CUBOID_MATERIALS[face[3]][0]}")
+        lines.append("f " + " ".join(f"{v + 1}/{t + 1}/{number + 1}" for t, v in enumerate(corners)))
+    obj = "\n".join(lines) + "\n"
+    mtl_lines = ["# 3DPPA test model generator"]
+    for name, color in CUBOID_MATERIALS:
+        mtl_lines += [f"newmtl {name}", "Kd {:g} {:g} {:g}".format(*color), "d 1"]
+    return obj, "\n".join(mtl_lines) + "\n"
+
+
+def color_cuboid_fbx(axes):
+    """色付きの直方体を、axes の座標系・単位で書いた FBX（1 つのメッシュで、面ごとにマテリアルを変える）。"""
+    positions, faces = cuboid_positions()
+    return fbx_text(
+        axes,
+        "ColorCuboid",
+        positions,
+        faces,
+        uvs=(CUBOID_UVS, [(0, 1, 2, 3)] * len(faces)),
+        materials=CUBOID_MATERIALS,
+        polygon_materials=[face[3] for face in CUBOID_FACES],
+    )
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     obj, mtl = quad_obj()
@@ -419,6 +498,11 @@ def main():
     two_quads_materials_obj("two-quads-materials", "Left")
     two_quads_materials_obj("default-material", None)
     write_text(OUTPUT_DIR / "two-quads-materials.fbx", two_quads_materials_fbx())
+    obj, mtl = color_cuboid_obj()
+    write_text(OUTPUT_DIR / "color-cuboid.obj", obj)
+    write_text(OUTPUT_DIR / "color-cuboid.mtl", mtl)
+    write_text(OUTPUT_DIR / "color-cuboid.fbx", color_cuboid_fbx(FBX_Y_UP_METERS))
+    write_text(OUTPUT_DIR / "color-cuboid-zup-cm.fbx", color_cuboid_fbx(FBX_Z_UP_CENTIMETERS))
 
 
 if __name__ == "__main__":

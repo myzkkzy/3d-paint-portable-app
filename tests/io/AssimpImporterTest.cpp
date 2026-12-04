@@ -1,4 +1,4 @@
-// assimp でのモデルの読み込み（#32、#69、#70、#71、#74、ADR-026、ADR-032、ADR-033）。GPU を使わないので CI でも実行する
+// assimp でのモデルの読み込み（#32、#69、#70、#71、#74、#75、ADR-026、ADR-032、ADR-033）。GPU を使わないので CI でも実行する
 //   テストモデルは assets/test/models/（.glb・.obj・.fbx は LFS）。
 //   tools/test-models/make_gltf_models.py と make_obj_fbx_models.py で作る
 
@@ -61,6 +61,14 @@ ImportErrorCode errorOf(const std::filesystem::path& path)
     const ImportResult result = importer.importModel(path);
     EXPECT_FALSE(result.model.has_value());
     return result.error.code;
+}
+
+/// パラメータ（ファイル名）を、テストの名前に使える形にする（. と - を _ にする）
+std::string testParamName(const ::testing::TestParamInfo<std::string_view>& info)
+{
+    std::string name(info.param);
+    std::ranges::replace_if(name, [](char letter) { return letter == '.' || letter == '-'; }, '_');
+    return name;
 }
 
 /// position にある頂点の番号（無ければ std::nullopt）
@@ -248,14 +256,7 @@ TEST_P(SameQuadInEachFormatTest, KeepsCounterClockwiseWinding)
 INSTANTIATE_TEST_SUITE_P(Formats,
                          SameQuadInEachFormatTest,
                          ::testing::Values("quad.glb", "quad.obj", "quad.fbx", "quad-zup-cm.fbx"),
-                         [](const ::testing::TestParamInfo<std::string_view>& info) {
-                             std::string name(info.param);
-                             std::ranges::replace_if(
-                                 name,
-                                 [](char letter) { return letter == '.' || letter == '-'; },
-                                 '_');
-                             return name;
-                         });
+                         testParamName);
 
 TEST(AssimpImporterTest, LoadsObjAndFbxFromJapanesePath)
 {
@@ -473,14 +474,7 @@ INSTANTIATE_TEST_SUITE_P(Settings,
                                            "tetra-zup-cm.fbx",
                                            "tetra-left-handed.fbx",
                                            "tetra-left-handed-no-normals.fbx"),
-                         [](const ::testing::TestParamInfo<std::string_view>& info) {
-                             std::string name(info.param);
-                             std::ranges::replace_if(
-                                 name,
-                                 [](char letter) { return letter == '.' || letter == '-'; },
-                                 '_');
-                             return name;
-                         });
+                         testParamName);
 
 TEST(AssimpImporterTest, AppliesNestedNodeTransforms)
 {
@@ -623,15 +617,12 @@ TEST_P(SplitByMaterialInEachFormatTest, SplitsTrianglesBySubmesh)
     expectQuadSubmesh(model, 1);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Formats,
-    SplitByMaterialInEachFormatTest,
-    ::testing::Values("multi-primitive.glb", "two-quads-materials.obj", "two-quads-materials.fbx"),
-    [](const ::testing::TestParamInfo<std::string_view>& info) {
-        std::string name(info.param);
-        std::ranges::replace_if(name, [](char letter) { return letter == '.' || letter == '-'; }, '_');
-        return name;
-    });
+INSTANTIATE_TEST_SUITE_P(Formats,
+                         SplitByMaterialInEachFormatTest,
+                         ::testing::Values("multi-primitive.glb",
+                                           "two-quads-materials.obj",
+                                           "two-quads-materials.fbx"),
+                         testParamName);
 
 TEST(AssimpImporterTest, MergesMeshesWithSameMaterialIntoOneSubmesh)
 {
@@ -661,3 +652,105 @@ TEST(AssimpImporterTest, GivesObjFacesBeforeFirstUsemtlThatMaterial)
     ASSERT_EQ(model.mesh.submeshes.size(), 1U);
     EXPECT_EQ(model.mesh.submeshes[0].indexCount, 12U);
 }
+
+namespace {
+
+/// 頂点の属性をまとめたもの（形式ごとに並びが違っても比べられるように）
+struct VertexData
+{
+    glm::vec3 position;
+    glm::vec3 normal;
+    glm::vec2 uv;
+    glm::vec4 tangent;
+};
+
+std::vector<VertexData> verticesOf(const Model& model)
+{
+    const auto& mesh = model.mesh;
+    std::vector<VertexData> vertices;
+    vertices.reserve(mesh.vertexCount());
+    for (std::size_t i = 0; i < mesh.vertexCount(); ++i) {
+        vertices.push_back({.position = mesh.positions[i],
+                            .normal = mesh.normals[i],
+                            .uv = mesh.uvs.at(i),
+                            .tangent = mesh.tangents.at(i)});
+    }
+    return vertices;
+}
+
+bool isSameVertex(const VertexData& lhs, const VertexData& rhs)
+{
+    return glm::length(lhs.position - rhs.position) < kTolerance
+           && glm::length(lhs.normal - rhs.normal) < kTolerance
+           && glm::length(lhs.uv - rhs.uv) < kTolerance
+           && glm::length(lhs.tangent - rhs.tangent) < kTolerance;
+}
+
+/// expected のどの頂点にも、actual に同じ頂点が 1 つずつある（並びは問わない）。見つからない頂点の数を返す
+std::size_t unmatchedVertices(const Model& expected, const Model& actual)
+{
+    const std::vector<VertexData> wanted = verticesOf(expected);
+    std::vector<VertexData> remaining = verticesOf(actual);
+    std::size_t unmatched = 0;
+    for (const VertexData& vertex : wanted) {
+        const auto found = std::ranges::find_if(remaining, [&](const VertexData& candidate) {
+            return isSameVertex(vertex, candidate);
+        });
+        if (found == remaining.end()) {
+            ++unmatched;
+        } else {
+            remaining.erase(found);
+        }
+    }
+    return unmatched;
+}
+
+} // namespace
+
+/// 色付きの直方体（#75）を OBJ・FBX（Y-up・m と Z-up・cm）で書いたもの。glTF と同じモデルになることを確かめる。
+/// 描いた見た目は tests/render/OffscreenMeshTest.cpp で基準画像と比べる
+class SameCuboidInEachFormatTest : public ::testing::TestWithParam<std::string_view>
+{};
+
+TEST_P(SameCuboidInEachFormatTest, HasSameMaterialsAndSubmeshesAsGltf)
+{
+    const Model gltf = load(testModel("color-cuboid.glb"));
+    const Model model = load(testModel(GetParam()));
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    EXPECT_EQ(model.mesh.vertexCount(), gltf.mesh.vertexCount());
+    EXPECT_EQ(model.mesh.triangleCount(), gltf.mesh.triangleCount());
+
+    // Red・Green・Blue・Gray の 4 つ。Gray は 3 つの面（OBJ では 3 か所の usemtl）が 1 つの区分にまとまる。
+    // 並びは形式で違うことがあるので（FBX は面が最初に使った順）、名前で突き合わせる
+    ASSERT_EQ(model.materials.size(), gltf.materials.size());
+    ASSERT_EQ(model.mesh.submeshes.size(), gltf.mesh.submeshes.size());
+    for (const ppa3d::core::Submesh& expected : gltf.mesh.submeshes) {
+        const ppa3d::core::Material& material = gltf.materials.at(expected.materialIndex);
+        const auto found = std::ranges::find_if(model.mesh.submeshes, [&](const auto& submesh) {
+            return model.materials.at(submesh.materialIndex).name == material.name;
+        });
+        ASSERT_NE(found, model.mesh.submeshes.end()) << material.name;
+        expectColor(model.materials.at(found->materialIndex), glm::vec3(material.baseColor));
+        EXPECT_EQ(found->indexCount, expected.indexCount) << material.name;
+    }
+}
+
+TEST_P(SameCuboidInEachFormatTest, HasSameVerticesAsGltf)
+{
+    // 位置・法線・UV・タンジェントが同じ頂点が、1 つずつある（並びは形式で違ってよい）
+    const Model gltf = load(testModel("color-cuboid.glb"));
+    const Model model = load(testModel(GetParam()));
+    ASSERT_EQ(gltf.mesh.vertexCount(), 24U); // 6 面 × 4 頂点（角で法線・UV が分かれる）
+    ASSERT_EQ(model.mesh.vertexCount(), gltf.mesh.vertexCount());
+    ASSERT_TRUE(model.mesh.hasUvs());
+    ASSERT_TRUE(model.mesh.hasTangents());
+    EXPECT_EQ(unmatchedVertices(gltf, model), 0U);
+    EXPECT_EQ(inwardFacesAndNormals(model), 0U);
+}
+
+INSTANTIATE_TEST_SUITE_P(Formats,
+                         SameCuboidInEachFormatTest,
+                         ::testing::Values("color-cuboid.obj",
+                                           "color-cuboid.fbx",
+                                           "color-cuboid-zup-cm.fbx"),
+                         testParamName);

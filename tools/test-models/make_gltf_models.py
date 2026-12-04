@@ -1,4 +1,4 @@
-"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71、#74）。
+"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71、#74、#75）。
 
 標準ライブラリだけで書き、値が分かっているモデルを作る（テストで頂点数・UV・マテリアル・変換を確かめる）。
 出力先は assets/test/models/（LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
@@ -9,6 +9,9 @@
 import json
 import pathlib
 import struct
+
+# 3 形式で見た目を比べる直方体（#75）は、OBJ・FBX と同じ定義を使う
+from make_obj_fbx_models import CUBOID_FACES, CUBOID_MATERIALS, CUBOID_UVS, cuboid_face_corners
 
 OUTPUT_DIR = pathlib.Path(__file__).resolve().parents[2] / "assets" / "test" / "models"
 
@@ -283,6 +286,27 @@ def shared_material():
     return builder
 
 
+def color_cuboid():
+    """色付きの直方体（make_obj_fbx_models.py の color-cuboid と同じ）。マテリアルごとに 1 つの primitive にする。
+    UV は glTF の左上原点に直す（V を 1 - V にする）。"""
+    builder = GltfBuilder()
+    materials = [builder.add_material(name, [*color, 1.0]) for name, color in CUBOID_MATERIALS]
+    primitives = []
+    for material_index, material in enumerate(materials):
+        positions, normals, uvs, indices = [], [], [], []
+        for face in CUBOID_FACES:
+            if face[3] != material_index:
+                continue
+            base = len(positions)
+            positions += cuboid_face_corners(face)
+            normals += [face[0]] * 4
+            uvs += [(u, 1 - v) for u, v in CUBOID_UVS]
+            indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+        primitives.append(builder.add_primitive(positions, indices, normals, uvs, material))
+    builder.add_node(builder.add_mesh_primitives("ColorCuboid", primitives))
+    return builder
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     quad().write_glb(OUTPUT_DIR / "quad.glb")
@@ -296,6 +320,7 @@ def main():
     scaled_nodes().write_glb(OUTPUT_DIR / "scaled-nodes.glb")
     multi_primitive().write_glb(OUTPUT_DIR / "multi-primitive.glb")
     shared_material().write_glb(OUTPUT_DIR / "shared-material.glb")
+    color_cuboid().write_glb(OUTPUT_DIR / "color-cuboid.glb")
 
 
 if __name__ == "__main__":
