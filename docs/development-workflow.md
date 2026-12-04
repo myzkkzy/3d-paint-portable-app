@@ -143,6 +143,12 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 
 - clang-tidy が PATH に無い場合は `-ClangTidy <clang-tidy.exe のパス>` で指定する（Qt Creator や LLVM に同梱のもの、または `pip install "clang-tidy==21.*"`）
 - 対象は Git 管理下の `src/`・`tests/` の `.cpp` と、そこからインクルードされる `src/` のヘッダ（`.clang-tidy` の `HeaderFilterRegex`）
+- 警告の無かったファイルは `<BuildDir>/clang-tidy-cache/` に覚え、次からは入力が同じなら解析を飛ばす（ADR-037）
+  - 入力は、`.cpp` とインクルードしたすべてのファイル（`ninja -t deps` の一覧）の中身、コンパイルのコマンド、`.clang-tidy`、clang-tidy と Windows SDK の版、スクリプト自身
+  - 2 回目からは、変えたファイルと、変えたヘッダをインクルードするファイルだけを解析する（出力の「キャッシュで省略」が飛ばした数）
+  - Ninja と、ビルドの後の `.ninja_deps` が要る（`-Ninja <ninja.exe のパス>` でも指定できる）。インクルードの一覧が取れないときは、キャッシュを使わずに全部を解析する
+  - キャッシュを使わずに全部を確かめるときは `-NoCache` を付ける
+  - CI も同じ仕組みを使い、`actions/cache` で保存する。PR は main の最新のキャッシュを読む
 - 誤検知でチェックを無効にするときは、`.clang-tidy` に理由をコメントで残す。1か所だけなら `// NOLINT(<チェック名>)` を使う
 
 ## 6. デバッグ・検証の道具
@@ -163,6 +169,9 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 | io（インポーター） | GoogleTest＋`assets/test/` の小モデル | ローカル・CI |
 | 描画 | オフスクリーンに描画し、基準画像と比較（`tests/render/`。ADR-021） | ローカル（GPU あり）・CI（lavapipe） |
 | 描画テストの道具（画像の比較・PNG の読み書き） | GoogleTest（ラベル `render`） | ローカル・CI |
+
+ctest は test プリセットの設定で 8 並列に実行する（ADR-037）。一時フォルダなどのファイルを使うテストは、テストごとに別の名前にする
+（スイート名・テスト名を付ける）。ほかのテストと同じフォルダを使ったり、親のフォルダごと消したりすると、並列のときに失敗する。
 
 GPU が要るテストにはラベル `gpu` を付ける。GitHub の Windows ランナーには GPU がないため、CI では次の 2 段で実行する（ADR-031）。
 
@@ -280,8 +289,12 @@ LFS の使用量は**リポジトリの所有者のアカウント**に計上さ
 ## 11. GitHub の設定
 
 - CI：`.github/workflows/ci.yml`（PR と main への push でフォーマット・ビルド・テスト）
+  - ドキュメントだけの変更（`docs/`、`*.md`、`.claude/`、`.github/ISSUE_TEMPLATE/`）では、ビルド・テスト・clang-tidy を飛ばす。
+    判定は `.github/scripts/detect-code-changes.ps1`。ドキュメントとみなすファイルをビルドで使うようにしたら、このスクリプトを直す（ADR-037）
+  - 同じ PR に push し直すと、前の実行は止まる（main は止めない）
 - マージ方法は squash のみ。マージ後にブランチを自動削除する
 - `main` はブランチ保護で直接 push を禁止し、CI（`windows` ジョブ）の成功を必須にする
+  - ドキュメントだけの変更でも `windows` ジョブは実行して成功させる（中のステップを飛ばす）。ワークフローの `paths` で飛ばすと必須チェックが待ちのままになる
 
 ## 12. Claude Code のスキル
 
