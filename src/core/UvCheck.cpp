@@ -143,14 +143,16 @@ Classified classify(const Mesh& mesh, std::size_t index)
     return {.kind = Kind::Normal, .triangle = triangle};
 }
 
-/// 調べるマスの数が予算に収まるよう、格子の 1 辺のマスの数を決める（上限から半分ずつ減らす）
-int chooseResolution(const std::vector<Classified>& triangles, const UvCheckOptions& options)
+/// 調べるマスの数が予算に収まるよう、格子の 1 辺のマスの数を決める（上限から半分ずつ減らす）。
+/// 分類は軽いので、結果を溜めずに（大きなモデルでメモリを使わないよう）ここと checkUvs で 2 回行う
+int chooseResolution(const Mesh& mesh, const UvCheckOptions& options)
 {
     // 三角形ごとの外接矩形のマスの数は、おおよそ (幅 × N + 1) × (高さ × N + 1)
     double area_sum = 0.0;
     double side_sum = 0.0;
     double count = 0.0;
-    for (const Classified& item : triangles) {
+    for (std::size_t index = 0; index < mesh.triangleCount(); ++index) {
+        const Classified item = classify(mesh, index);
         if (item.kind == Kind::Normal) {
             const Extent extent = extentOf(item.triangle);
             area_sum += extent.width * extent.height;
@@ -174,12 +176,12 @@ int chooseResolution(const std::vector<Classified>& triangles, const UvCheckOpti
 class UvGrid
 {
 public:
-    UvGrid(int resolution, const std::vector<Classified>& triangles)
+    UvGrid(int resolution, const Mesh& mesh)
         : m_resolution(resolution)
         , m_owners(static_cast<std::size_t>(resolution) * static_cast<std::size_t>(resolution),
                    kNoOwner)
         , m_shared(m_owners.size(), 0)
-        , m_overlapping(triangles.size(), 0)
+        , m_overlapping(mesh.triangleCount(), 0)
     {}
 
     /// 三角形 index が中心を含むマスを、繰り返しで折り返して使う
@@ -260,18 +262,13 @@ UvReport checkUvs(const Mesh& mesh, const UvCheckOptions& options)
         return result;
     }
 
-    std::vector<Classified> triangles;
-    triangles.reserve(result.triangleCount);
+    UvGrid grid(chooseResolution(mesh, options), mesh);
     for (std::size_t index = 0; index < result.triangleCount; ++index) {
-        triangles.push_back(classify(mesh, index));
-    }
-
-    UvGrid grid(chooseResolution(triangles, options), triangles);
-    for (std::size_t index = 0; index < triangles.size(); ++index) {
         const auto triangle_id = static_cast<std::uint32_t>(index);
-        switch (triangles[index].kind) {
+        const Classified item = classify(mesh, index);
+        switch (item.kind) {
         case Kind::Normal:
-            grid.fill(triangles[index].triangle, triangle_id);
+            grid.fill(item.triangle, triangle_id);
             break;
         case Kind::Collapsed:
             ++result.collapsedTriangles;
