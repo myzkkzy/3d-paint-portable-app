@@ -490,3 +490,23 @@ TEST(AssimpImporterTest, KeepsFacesOutwardUnderMirroredNodes)
         EXPECT_EQ(inwardFacesAndNormals(model), 0U) << name;
     }
 }
+
+TEST(AssimpImporterTest, KeepsTinyScaleNodesAndSkipsCollapsedNodes)
+{
+    // 1e-5 倍のノード（行列式 1e-15）は使い、y を 0 につぶすノードは面が無いので使わない
+    const Model model = load(testModel("scaled-nodes.glb"));
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    EXPECT_EQ(model.mesh.triangleCount(), 4U);
+    constexpr float kTinyScale = 1e-5F;
+    std::array<glm::vec3, kTetraPositions.size()> expected{};
+    std::ranges::transform(kTetraPositions, expected.begin(), [](const glm::vec3& position) {
+        return position * kTinyScale;
+    });
+    for (const glm::vec3& position : model.mesh.positions) {
+        const bool found = std::ranges::any_of(expected, [&](const glm::vec3& wanted) {
+            return glm::length(position - wanted) < kTinyScale * kPositionTolerance;
+        });
+        EXPECT_TRUE(found) << position.x << ", " << position.y << ", " << position.z;
+    }
+    EXPECT_EQ(inwardFacesAndNormals(model), 0U);
+}

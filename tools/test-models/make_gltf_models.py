@@ -218,6 +218,16 @@ def mirrored_node(with_normals):
     return builder
 
 
+def scaled_nodes():
+    """とても小さい拡大率のノード（行列式 1e-15）と、y を 0 につぶすノード。
+    小さいほうは正しく読み込み、つぶれたほうは面が無いので使わない。"""
+    builder = GltfBuilder()
+    mesh = tetra_mesh(builder, "Tetra", with_normals=False)
+    builder.add_node(mesh, scale=[1e-5, 1e-5, 1e-5])
+    builder.add_node(mesh, translation=[5.0, 0.0, 0.0], scale=[1.0, 0.0, 1.0])
+    return builder
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     quad().write_glb(OUTPUT_DIR / "quad.glb")
@@ -227,6 +237,7 @@ def main():
     nested_nodes().write_glb(OUTPUT_DIR / "nested-nodes.glb")
     mirrored_node(with_normals=True).write_glb(OUTPUT_DIR / "mirrored-node.glb")
     mirrored_node(with_normals=False).write_glb(OUTPUT_DIR / "mirrored-node-no-normals.glb")
+    scaled_nodes().write_glb(OUTPUT_DIR / "scaled-nodes.glb")
 
 
 if __name__ == "__main__":

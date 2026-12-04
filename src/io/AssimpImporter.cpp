@@ -99,9 +99,6 @@ core::Material defaultMaterial()
 /// FBX の UnitScaleFactor（1 単位が何 cm か）を m に直すための値
 constexpr double kCentimetersPerMeter = 100.0;
 
-/// ノードの変換の行列式がこれより小さければ、大きさ 0 につぶれた変換として使わない
-constexpr float kMinTransformDeterminant = 1e-12F;
-
 /// 法線が作れなかった頂点に使う向き
 constexpr glm::vec3 kFallbackNormal{0.0F, 1.0F, 0.0F};
 
@@ -250,9 +247,12 @@ ImportResult convertScene(const aiScene& scene, float meters_per_unit)
     std::vector<MeshInstance> instances = collectInstances(scene,
                                                            glm::scale(glm::mat4(1.0F),
                                                                       glm::vec3(meters_per_unit)));
-    // 大きさ 0 につぶれる変換（どこかの軸の拡大率が 0）のメッシュは、面が無いので使わない
+    // 大きさ 0 につぶれる変換（どこかの軸の拡大率が 0）のメッシュは、面が無く法線も変換できないので使わない。
+    // 行列式の大きさで切ると、cm の単位と小さな拡大率が重なった正しいモデルまで捨てるので、
+    // 逆行列（法線の変換）が作れないときだけ捨てる
     const auto collapsed = std::ranges::remove_if(instances, [](const MeshInstance& instance) {
-        return std::abs(glm::determinant(glm::mat3(instance.transform))) < kMinTransformDeterminant;
+        const float determinant = glm::determinant(glm::mat3(instance.transform));
+        return !std::isfinite(1.0F / determinant);
     });
     if (!collapsed.empty()) {
         log::warning(kLogCategory,
