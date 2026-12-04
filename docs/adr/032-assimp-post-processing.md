@@ -1,6 +1,6 @@
 # ADR-032: assimp の後処理を、3 形式に共通の組み合わせに固定する
 
-- 状態：承認
+- 状態：承認（`PreTransformVertices` の項は [ADR-033](033-import-coordinates-and-units.md) で置換）
 - 日付：2026-12-03
 - 置換対象：[ADR-026](026-mesh-and-gltf-import.md) の「後処理」の項（ほかの決定は ADR-026 のまま）
 

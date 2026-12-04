@@ -1,4 +1,4 @@
-// assimp でのモデルの読み込み（#32、#69、#70、ADR-026、ADR-032）。GPU を使わないので CI でも実行する
+// assimp でのモデルの読み込み（#32、#69、#70、#71、ADR-026、ADR-032、ADR-033）。GPU を使わないので CI でも実行する
 //   テストモデルは assets/test/models/（.glb・.obj・.fbx は LFS）。
 //   tools/test-models/make_gltf_models.py と make_obj_fbx_models.py で作る
 
@@ -14,17 +14,20 @@
 #include <glm/vec3.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -227,10 +230,13 @@ TEST_P(SameQuadInEachFormatTest, KeepsCounterClockwiseWinding)
 
 INSTANTIATE_TEST_SUITE_P(Formats,
                          SameQuadInEachFormatTest,
-                         ::testing::Values("quad.glb", "quad.obj", "quad.fbx"),
+                         ::testing::Values("quad.glb", "quad.obj", "quad.fbx", "quad-zup-cm.fbx"),
                          [](const ::testing::TestParamInfo<std::string_view>& info) {
                              std::string name(info.param);
-                             std::ranges::replace(name, '.', '_');
+                             std::ranges::replace_if(
+                                 name,
+                                 [](char letter) { return letter == '.' || letter == '-'; },
+                                 '_');
                              return name;
                          });
 
@@ -363,5 +369,124 @@ TEST(AssimpImporterTest, RemovesDegenerateTriangles)
     EXPECT_EQ(model.mesh.triangleCount(), 2U);
     for (const std::uint32_t index : model.mesh.indices) {
         EXPECT_LE(model.mesh.positions.at(index).x, 1.0F + kTolerance);
+    }
+}
+
+// 座標系・単位・ノードの変換（ADR-033、#71）
+
+namespace {
+
+/// 位置の比べ方の許容誤差（cm から m への換算などで丸めが入る）
+constexpr float kPositionTolerance = 1e-4F;
+
+/// 軸ごとに長さの違う四面体（tools/test-models の TETRA_POSITIONS。アプリの座標、m）
+constexpr std::array<glm::vec3, 4> kTetraPositions{glm::vec3{0.0F, 0.0F, 0.0F},
+                                                   glm::vec3{1.0F, 0.0F, 0.0F},
+                                                   glm::vec3{0.0F, 2.0F, 0.0F},
+                                                   glm::vec3{0.0F, 0.0F, 3.0F}};
+
+/// model の頂点の位置が expected のどれかと一致し、expected のすべてが使われているか
+bool hasSamePositions(const Model& model, std::span<const glm::vec3> expected)
+{
+    const auto near = [](const glm::vec3& first, const glm::vec3& second) {
+        return glm::length(first - second) < kPositionTolerance;
+    };
+    const auto is_expected = [&](const glm::vec3& position) {
+        return std::ranges::any_of(expected,
+                                   [&](const glm::vec3& wanted) { return near(position, wanted); });
+    };
+    const auto is_used = [&](const glm::vec3& wanted) {
+        return std::ranges::any_of(model.mesh.positions, [&](const glm::vec3& position) {
+            return near(position, wanted);
+        });
+    };
+    return std::ranges::all_of(model.mesh.positions, is_expected)
+           && std::ranges::all_of(expected, is_used);
+}
+
+/// 外を向いていない三角形の面・法線の数（凸な形のモデル用）。
+/// 三角形の中心から見て、形の中心と反対の側を向いていれば外向き
+std::size_t inwardFacesAndNormals(const Model& model)
+{
+    const auto& mesh = model.mesh;
+    glm::vec3 center(0.0F);
+    for (const glm::vec3& position : mesh.positions) {
+        center += position;
+    }
+    center /= static_cast<float>(mesh.positions.size());
+
+    std::size_t inward = 0;
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const glm::vec3& first = mesh.positions.at(mesh.indices[i]);
+        const glm::vec3& second = mesh.positions.at(mesh.indices[i + 1]);
+        const glm::vec3& third = mesh.positions.at(mesh.indices[i + 2]);
+        const glm::vec3 outward = (first + second + third) / 3.0F - center;
+        if (glm::dot(glm::cross(second - first, third - first), outward) <= 0.0F) {
+            ++inward; // 面の向き（反時計回りが表）
+        }
+        for (std::size_t corner = i; corner < i + 3; ++corner) {
+            if (glm::dot(mesh.normals.at(mesh.indices[corner]), outward) <= 0.0F) {
+                ++inward; // 法線
+            }
+        }
+    }
+    return inward;
+}
+
+} // namespace
+
+/// 同じ四面体を、FBX の軸の向き・単位・右手系／左手系を変えて書いたもの
+class SameTetraInEachFbxSettingTest : public ::testing::TestWithParam<std::string_view>
+{};
+
+TEST_P(SameTetraInEachFbxSettingTest, LoadsSameTetraFacingOutward)
+{
+    const Model model = load(testModel(GetParam()));
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    EXPECT_EQ(model.mesh.triangleCount(), 4U);
+    // 軸の向きと単位（cm → m）がそろい、アプリの座標で同じ位置になる
+    EXPECT_TRUE(hasSamePositions(model, kTetraPositions));
+    // 左手系のファイルでも、面と法線が外を向く（法線の無いファイルで作った法線も）
+    EXPECT_EQ(inwardFacesAndNormals(model), 0U);
+}
+
+INSTANTIATE_TEST_SUITE_P(Settings,
+                         SameTetraInEachFbxSettingTest,
+                         ::testing::Values("tetra-yup-m.fbx",
+                                           "tetra-zup-cm.fbx",
+                                           "tetra-left-handed.fbx",
+                                           "tetra-left-handed-no-normals.fbx"),
+                         [](const ::testing::TestParamInfo<std::string_view>& info) {
+                             std::string name(info.param);
+                             std::ranges::replace_if(
+                                 name,
+                                 [](char letter) { return letter == '.' || letter == '-'; },
+                                 '_');
+                             return name;
+                         });
+
+TEST(AssimpImporterTest, AppliesNestedNodeTransforms)
+{
+    // 子は x に +1、親は y 軸で 90 度回して 2 倍：(x, y, z) → 2 × (z, y, -(x + 1))
+    const Model model = load(testModel("nested-nodes.glb"));
+    const std::vector<glm::vec3> expected{{0.0F, 0.0F, -2.0F},
+                                          {0.0F, 0.0F, -4.0F},
+                                          {0.0F, 4.0F, -2.0F},
+                                          {6.0F, 0.0F, -2.0F}};
+    EXPECT_TRUE(hasSamePositions(model, expected));
+    EXPECT_EQ(inwardFacesAndNormals(model), 0U);
+}
+
+TEST(AssimpImporterTest, KeepsFacesOutwardUnderMirroredNodes)
+{
+    // x を反転するノード（scale = (-1, 1, 1)）。法線があってもなくても、面と法線は外を向く
+    const std::vector<glm::vec3> expected{{0.0F, 0.0F, 0.0F},
+                                          {-1.0F, 0.0F, 0.0F},
+                                          {0.0F, 2.0F, 0.0F},
+                                          {0.0F, 0.0F, 3.0F}};
+    for (const std::string_view name : {"mirrored-node.glb", "mirrored-node-no-normals.glb"}) {
+        const Model model = load(testModel(name));
+        EXPECT_TRUE(hasSamePositions(model, expected)) << name;
+        EXPECT_EQ(inwardFacesAndNormals(model), 0U) << name;
     }
 }
