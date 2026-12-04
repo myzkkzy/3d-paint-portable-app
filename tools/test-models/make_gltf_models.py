@@ -1,4 +1,4 @@
-"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32）。
+"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71）。
 
 標準ライブラリだけで書き、値が分かっているモデルを作る（テストで頂点数・UV・マテリアル・変換を確かめる）。
 出力先は assets/test/models/（LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
@@ -96,12 +96,25 @@ class GltfBuilder:
         self.gltf["meshes"].append({"name": name, "primitives": [primitive]})
         return len(self.gltf["meshes"]) - 1
 
-    def add_node(self, mesh, translation=None):
-        node = {"mesh": mesh}
+    def add_node(self, mesh=None, translation=None, rotation=None, scale=None, children=None,
+                 root=True):
+        """ノードを足す。root が True ならシーンの直下に置く（False なら children で親につなぐ）。"""
+        node = {}
+        if mesh is not None:
+            node["mesh"] = mesh
         if translation is not None:
             node["translation"] = translation
+        if rotation is not None:
+            node["rotation"] = rotation  # クォータニオン (x, y, z, w)
+        if scale is not None:
+            node["scale"] = scale
+        if children is not None:
+            node["children"] = children
         self.gltf["nodes"].append(node)
-        self.gltf["scenes"][0]["nodes"].append(len(self.gltf["nodes"]) - 1)
+        index = len(self.gltf["nodes"]) - 1
+        if root:
+            self.gltf["scenes"][0]["nodes"].append(index)
+        return index
 
     def write_glb(self, path):
         self.gltf["buffers"] = [{"byteLength": len(self.binary)}]
@@ -165,12 +178,66 @@ def points_only():
     return builder
 
 
+# 軸ごとに長さの違う四面体（make_obj_fbx_models.py と同じ形）。面は外から見て反時計回り
+TETRA_POSITIONS = [(0, 0, 0), (1, 0, 0), (0, 2, 0), (0, 0, 3)]
+TETRA_FACES = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+
+
+def tetra_mesh(builder, name, with_normals):
+    """四面体のメッシュ。法線を付けるときは、面ごとに頂点を分けて面の向きの法線にする。"""
+    positions = [TETRA_POSITIONS[i] for face in TETRA_FACES for i in face]
+    normals = None
+    if with_normals:
+        normals = []
+        for face in TETRA_FACES:
+            a, b, c = (TETRA_POSITIONS[i] for i in face)
+            u = [b[i] - a[i] for i in range(3)]
+            v = [c[i] - a[i] for i in range(3)]
+            n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+            length = sum(value * value for value in n) ** 0.5
+            normals += [tuple(value / length for value in n)] * 3
+    return builder.add_mesh(name, positions, list(range(len(positions))), normals=normals)
+
+
+def nested_nodes():
+    """親子のノードの変換。子は x に +1 動かし、親は y 軸で 90 度回して 2 倍にする。
+    頂点は 親 × 子 の変換で動く：(x, y, z) → 2 × (z, y, -(x + 1))。"""
+    builder = GltfBuilder()
+    mesh = tetra_mesh(builder, "Tetra", with_normals=True)
+    child = builder.add_node(mesh, translation=[1.0, 0.0, 0.0], root=False)
+    half = 0.5 ** 0.5
+    builder.add_node(rotation=[0.0, half, 0.0, half], scale=[2.0, 2.0, 2.0], children=[child])
+    return builder
+
+
+def mirrored_node(with_normals):
+    """x を反転するノード（scale = (-1, 1, 1)）。鏡に映すと面の向きが逆になるので、読み込みで直す必要がある。"""
+    builder = GltfBuilder()
+    mesh = tetra_mesh(builder, "Tetra", with_normals=with_normals)
+    builder.add_node(mesh, scale=[-1.0, 1.0, 1.0])
+    return builder
+
+
+def scaled_nodes():
+    """とても小さい拡大率のノード（行列式 1e-15）と、y を 0 につぶすノード。
+    小さいほうは正しく読み込み、つぶれたほうは面が無いので使わない。"""
+    builder = GltfBuilder()
+    mesh = tetra_mesh(builder, "Tetra", with_normals=False)
+    builder.add_node(mesh, scale=[1e-5, 1e-5, 1e-5])
+    builder.add_node(mesh, translation=[5.0, 0.0, 0.0], scale=[1.0, 0.0, 1.0])
+    return builder
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     quad().write_glb(OUTPUT_DIR / "quad.glb")
     two_materials().write_glb(OUTPUT_DIR / "two-materials.glb")
     no_uv().write_glb(OUTPUT_DIR / "no-uv.glb")
     points_only().write_glb(OUTPUT_DIR / "points-only.glb")
+    nested_nodes().write_glb(OUTPUT_DIR / "nested-nodes.glb")
+    mirrored_node(with_normals=True).write_glb(OUTPUT_DIR / "mirrored-node.glb")
+    mirrored_node(with_normals=False).write_glb(OUTPUT_DIR / "mirrored-node-no-normals.glb")
+    scaled_nodes().write_glb(OUTPUT_DIR / "scaled-nodes.glb")
 
 
 if __name__ == "__main__":

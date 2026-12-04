@@ -1,8 +1,9 @@
-"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70）。
+"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70、#71）。
 
 - quad：make_gltf_models.py の quad.glb と同じ正方形を、OBJ（+ .mtl）と FBX（ASCII、7.4）で書く。
   3 形式で同じ値になることをテストで確かめる
 - 後処理（ADR-032）を確かめる OBJ：UV の継ぎ目・法線の生成・面積 0 の三角形
+- 座標系・単位（ADR-033）を確かめる FBX：同じ形を、軸の向き・単位・右手系／左手系の違う設定で書く
 標準ライブラリだけで書く。
 出力先は assets/test/models/（.obj・.fbx は LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
 
@@ -23,6 +24,11 @@ QUAD_NORMAL = (0, 0, 1)
 QUAD_MATERIAL = "Red"
 QUAD_COLOR = (1.0, 0.0, 0.0)
 
+# 軸ごとに長さの違う四面体（アプリの座標、m）。軸の取り違え・単位・鏡映を見分けられる。
+# 面は外から見て反時計回り
+TETRA_POSITIONS = [(0, 0, 0), (1, 0, 0), (0, 2, 0), (0, 0, 3)]
+TETRA_FACES = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+
 
 def write_text(path, text):
     # 改行は LF にそろえる（作る環境で中身が変わらないように）
@@ -33,6 +39,19 @@ def write_text(path, text):
 
 def numbers(values):
     return ",".join(f"{value:g}" for value in values)
+
+
+def subtract(a, b):
+    return [a[i] - b[i] for i in range(3)]
+
+
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def unit(vector):
+    length = math.sqrt(sum(value * value for value in vector))
+    return [value / length for value in vector]
 
 
 def quad_obj():
@@ -55,14 +74,145 @@ def quad_obj():
     return obj, mtl
 
 
-def quad_fbx():
-    """quad.fbx（ASCII、FBX 7.4）。Y-up・右手系・単位は 1（cm）の既定の設定。"""
-    positions = [value for position in QUAD_POSITIONS for value in position]
-    uvs = [value for uv in QUAD_UVS for value in uv]
-    normals = list(QUAD_NORMAL) * len(QUAD_POSITIONS)
+class FbxAxes:
+    """FBX の GlobalSettings の座標系。軸は 0 = X、1 = Y、2 = Z。符号は +1 / -1。
+    unit_scale は 1 単位が何 cm か（UnitScaleFactor。1 = cm、100 = m）。"""
+
+    def __init__(self, up, up_sign, front, front_sign, coord, coord_sign, unit_scale):
+        self.up, self.up_sign = up, up_sign
+        self.front, self.front_sign = front, front_sign
+        self.coord, self.coord_sign = coord, coord_sign
+        self.unit_scale = unit_scale
+
+    @staticmethod
+    def axis(index, sign):
+        vector = [0, 0, 0]
+        vector[index] = sign
+        return vector
+
+    def basis(self):
+        """ファイルの座標での、右（CoordAxis）・上（UpAxis）・前（FrontAxis）の向き。
+        アプリの X・Y・Z に当たる。"""
+        return (
+            self.axis(self.coord, self.coord_sign),
+            self.axis(self.up, self.up_sign),
+            self.axis(self.front, self.front_sign),
+        )
+
+    def to_file(self, vector, scale=1.0):
+        """アプリの座標（右手系・Y が上・m）のベクトルを、このファイルの座標にする。"""
+        right, up, front = self.basis()
+        return [
+            (vector[0] * right[i] + vector[1] * up[i] + vector[2] * front[i]) * scale
+            for i in range(3)
+        ]
+
+    def left_handed(self):
+        right, up, front = self.basis()
+        return sum(c * f for c, f in zip(cross(right, up), front)) < 0
+
+
+# Y-up・右手系・m（アプリと同じ。変換しなくてよい）
+FBX_Y_UP_METERS = FbxAxes(up=1, up_sign=1, front=2, front_sign=1, coord=0, coord_sign=1, unit_scale=100)
+# Z-up・右手系・cm（3ds Max や Blender の Z-up の書き出しと同じ向き。前は -Y）
+FBX_Z_UP_CENTIMETERS = FbxAxes(up=2, up_sign=1, front=1, front_sign=-1, coord=0, coord_sign=1, unit_scale=1)
+# Y-up・左手系（前が -Z）・m。アプリの座標に直すと鏡に映したように反転するので、面の向きも直す必要がある
+FBX_LEFT_HANDED = FbxAxes(up=1, up_sign=1, front=2, front_sign=-1, coord=0, coord_sign=1, unit_scale=100)
+
+
+def fbx_text(axes, name, positions, polygons, with_normals=True, uvs=None, material=None):
+    """アプリの座標（右手系・Y が上・m）で表した形を、axes の座標系・単位の FBX（ASCII、FBX 7.4）にする。
+    読み込んでアプリの座標に直すと、元の形に戻る。
+
+    polygons：外から見て反時計回りの頂点の番号の組
+    with_normals：面の法線を書くか（False なら読み込みで作る）
+    uvs：(UV の値, polygons と同じ形の UV の番号の組)
+    material：(名前, (r, g, b))
+    """
+    # 1 単位が unit_scale cm なので、m の値は 100 / unit_scale 倍の数で書く
+    scale = 100.0 / axes.unit_scale
+    file_positions = [value for position in positions for value in axes.to_file(position, scale)]
+    # 左手系のファイルでは、同じ面を表すために頂点の順番が逆になる（先頭はそのまま）
+    def file_order(polygon):
+        return [polygon[0]] + list(reversed(polygon[1:])) if axes.left_handed() else list(polygon)
+
+    ordered = [file_order(polygon) for polygon in polygons]
     # 多角形の最後の頂点は、番号を -(番号 + 1) にして終わりを示す
-    polygon = [0, 1, 2, -(3 + 1)]
-    color = numbers(QUAD_COLOR)
+    polygon_indices = [
+        value for polygon in ordered for value in polygon[:-1] + [-(polygon[-1] + 1)]
+    ]
+
+    layers = []
+    elements = ""
+    if with_normals:
+        normals = []
+        for polygon, file_polygon in zip(polygons, ordered):
+            a, b, c = (positions[i] for i in polygon[:3])
+            normal = axes.to_file(unit(cross(subtract(b, a), subtract(c, a))))
+            normals += normal * len(file_polygon)
+        elements += f"""\t\tLayerElementNormal: 0 {{
+\t\t\tVersion: 101
+\t\t\tName: ""
+\t\t\tMappingInformationType: "ByPolygonVertex"
+\t\t\tReferenceInformationType: "Direct"
+\t\t\tNormals: *{len(normals)} {{
+\t\t\t\ta: {numbers(normals)}
+\t\t\t}}
+\t\t}}
+"""
+        layers.append("LayerElementNormal")
+    if uvs is not None:
+        uv_values, uv_polygons = uvs
+        uv_flat = [value for uv in uv_values for value in uv]
+        uv_indices = [value for uv_polygon in uv_polygons for value in file_order(uv_polygon)]
+        elements += f"""\t\tLayerElementUV: 0 {{
+\t\t\tVersion: 101
+\t\t\tName: "UVMap"
+\t\t\tMappingInformationType: "ByPolygonVertex"
+\t\t\tReferenceInformationType: "IndexToDirect"
+\t\t\tUV: *{len(uv_flat)} {{
+\t\t\t\ta: {numbers(uv_flat)}
+\t\t\t}}
+\t\t\tUVIndex: *{len(uv_indices)} {{
+\t\t\t\ta: {numbers(uv_indices)}
+\t\t\t}}
+\t\t}}
+"""
+        layers.append("LayerElementUV")
+    material_object = ""
+    material_connection = ""
+    if material is not None:
+        material_name, color = material
+        elements += """\t\tLayerElementMaterial: 0 {
+\t\t\tVersion: 101
+\t\t\tName: ""
+\t\t\tMappingInformationType: "AllSame"
+\t\t\tReferenceInformationType: "IndexToDirect"
+\t\t\tMaterials: *1 {
+\t\t\t\ta: 0
+\t\t\t}
+\t\t}
+"""
+        layers.append("LayerElementMaterial")
+        material_object = f"""\tMaterial: 3000, "Material::{material_name}", "" {{
+\t\tVersion: 102
+\t\tShadingModel: "phong"
+\t\tMultiLayer: 0
+\t\tProperties70:  {{
+\t\t\tP: "DiffuseColor", "Color", "", "A",{numbers(color)}
+\t\t\tP: "DiffuseFactor", "Number", "", "A",1
+\t\t}}
+\t}}
+"""
+        material_connection = '\tC: "OO",3000,2000\n'
+    layer = "".join(
+        f"""\t\t\tLayerElement:  {{
+\t\t\t\tType: "{element}"
+\t\t\t\tTypedIndex: 0
+\t\t\t}}
+"""
+        for element in layers
+    )
     return f"""; FBX 7.4.0 project file
 ; 3DPPA test model generator
 FBXHeaderExtension:  {{
@@ -73,92 +223,57 @@ FBXHeaderExtension:  {{
 GlobalSettings:  {{
 \tVersion: 1000
 \tProperties70:  {{
-\t\tP: "UpAxis", "int", "Integer", "",1
-\t\tP: "UpAxisSign", "int", "Integer", "",1
-\t\tP: "FrontAxis", "int", "Integer", "",2
-\t\tP: "FrontAxisSign", "int", "Integer", "",1
-\t\tP: "CoordAxis", "int", "Integer", "",0
-\t\tP: "CoordAxisSign", "int", "Integer", "",1
-\t\tP: "UnitScaleFactor", "double", "Number", "",1
+\t\tP: "UpAxis", "int", "Integer", "",{axes.up}
+\t\tP: "UpAxisSign", "int", "Integer", "",{axes.up_sign}
+\t\tP: "FrontAxis", "int", "Integer", "",{axes.front}
+\t\tP: "FrontAxisSign", "int", "Integer", "",{axes.front_sign}
+\t\tP: "CoordAxis", "int", "Integer", "",{axes.coord}
+\t\tP: "CoordAxisSign", "int", "Integer", "",{axes.coord_sign}
+\t\tP: "UnitScaleFactor", "double", "Number", "",{axes.unit_scale:g}
 \t}}
 }}
 Objects:  {{
-\tGeometry: 1000, "Geometry::Quad", "Mesh" {{
-\t\tVertices: *{len(positions)} {{
-\t\t\ta: {numbers(positions)}
+\tGeometry: 1000, "Geometry::{name}", "Mesh" {{
+\t\tVertices: *{len(file_positions)} {{
+\t\t\ta: {numbers(file_positions)}
 \t\t}}
-\t\tPolygonVertexIndex: *{len(polygon)} {{
-\t\t\ta: {numbers(polygon)}
+\t\tPolygonVertexIndex: *{len(polygon_indices)} {{
+\t\t\ta: {numbers(polygon_indices)}
 \t\t}}
 \t\tGeometryVersion: 124
-\t\tLayerElementNormal: 0 {{
-\t\t\tVersion: 101
-\t\t\tName: ""
-\t\t\tMappingInformationType: "ByPolygonVertex"
-\t\t\tReferenceInformationType: "Direct"
-\t\t\tNormals: *{len(normals)} {{
-\t\t\t\ta: {numbers(normals)}
-\t\t\t}}
-\t\t}}
-\t\tLayerElementUV: 0 {{
-\t\t\tVersion: 101
-\t\t\tName: "UVMap"
-\t\t\tMappingInformationType: "ByPolygonVertex"
-\t\t\tReferenceInformationType: "IndexToDirect"
-\t\t\tUV: *{len(uvs)} {{
-\t\t\t\ta: {numbers(uvs)}
-\t\t\t}}
-\t\t\tUVIndex: *{len(QUAD_UVS)} {{
-\t\t\t\ta: {numbers(range(len(QUAD_UVS)))}
-\t\t\t}}
-\t\t}}
-\t\tLayerElementMaterial: 0 {{
-\t\t\tVersion: 101
-\t\t\tName: ""
-\t\t\tMappingInformationType: "AllSame"
-\t\t\tReferenceInformationType: "IndexToDirect"
-\t\t\tMaterials: *1 {{
-\t\t\t\ta: 0
-\t\t\t}}
-\t\t}}
-\t\tLayer: 0 {{
+{elements}\t\tLayer: 0 {{
 \t\t\tVersion: 100
-\t\t\tLayerElement:  {{
-\t\t\t\tType: "LayerElementNormal"
-\t\t\t\tTypedIndex: 0
-\t\t\t}}
-\t\t\tLayerElement:  {{
-\t\t\t\tType: "LayerElementUV"
-\t\t\t\tTypedIndex: 0
-\t\t\t}}
-\t\t\tLayerElement:  {{
-\t\t\t\tType: "LayerElementMaterial"
-\t\t\t\tTypedIndex: 0
-\t\t\t}}
-\t\t}}
+{layer}\t\t}}
 \t}}
-\tModel: 2000, "Model::Quad", "Mesh" {{
+\tModel: 2000, "Model::{name}", "Mesh" {{
 \t\tVersion: 232
 \t\tProperties70:  {{
 \t\t}}
 \t\tCulling: "CullingOff"
 \t}}
-\tMaterial: 3000, "Material::{QUAD_MATERIAL}", "" {{
-\t\tVersion: 102
-\t\tShadingModel: "phong"
-\t\tMultiLayer: 0
-\t\tProperties70:  {{
-\t\t\tP: "DiffuseColor", "Color", "", "A",{color}
-\t\t\tP: "DiffuseFactor", "Number", "", "A",1
-\t\t}}
-\t}}
-}}
+{material_object}}}
 Connections:  {{
 \tC: "OO",2000,0
 \tC: "OO",1000,2000
-\tC: "OO",3000,2000
-}}
+{material_connection}}}
 """
+
+
+def quad_fbx(axes):
+    """quad.glb と同じ正方形を、axes の座標系・単位で書いた FBX。"""
+    return fbx_text(
+        axes,
+        "Quad",
+        QUAD_POSITIONS,
+        [(0, 1, 2, 3)],
+        uvs=(QUAD_UVS, [(0, 1, 2, 3)]),
+        material=(QUAD_MATERIAL, QUAD_COLOR),
+    )
+
+
+def tetra_fbx(axes, with_normals=True):
+    """TETRA_POSITIONS の四面体を、axes の座標系・単位で書いた FBX。"""
+    return fbx_text(axes, "Tetra", TETRA_POSITIONS, TETRA_FACES, with_normals=with_normals)
 
 
 def write_obj(name, positions, faces, uvs=None):
@@ -235,7 +350,15 @@ def main():
     obj, mtl = quad_obj()
     write_text(OUTPUT_DIR / "quad.obj", obj)
     write_text(OUTPUT_DIR / "quad.mtl", mtl)
-    write_text(OUTPUT_DIR / "quad.fbx", quad_fbx())
+    write_text(OUTPUT_DIR / "quad.fbx", quad_fbx(FBX_Y_UP_METERS))
+    write_text(OUTPUT_DIR / "quad-zup-cm.fbx", quad_fbx(FBX_Z_UP_CENTIMETERS))
+    write_text(OUTPUT_DIR / "tetra-yup-m.fbx", tetra_fbx(FBX_Y_UP_METERS))
+    write_text(OUTPUT_DIR / "tetra-zup-cm.fbx", tetra_fbx(FBX_Z_UP_CENTIMETERS))
+    write_text(OUTPUT_DIR / "tetra-left-handed.fbx", tetra_fbx(FBX_LEFT_HANDED))
+    write_text(
+        OUTPUT_DIR / "tetra-left-handed-no-normals.fbx",
+        tetra_fbx(FBX_LEFT_HANDED, with_normals=False),
+    )
     two_quads_seam()
     two_quads_shared()
     two_quads_fold()

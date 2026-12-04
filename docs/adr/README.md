@@ -39,7 +39,8 @@
 | [029](029-open-model-and-file-dialog.md) | モデルは「ファイル > 開く」で同期的に読み込み、ファイルダイアログの履歴は N-01 の例外とする | 承認 |
 | [030](030-rhi-handles-and-abstraction.md) | RHI はハンドルで指す Device と CommandList に切り出し、描く中身は render に移す | 承認 |
 | [031](031-lavapipe-in-ci.md) | CI の描画テストは、mesa-dist-win の lavapipe と LunarG のローダーで実行する | 承認 |
-| [032](032-assimp-post-processing.md) | assimp の後処理を、3 形式に共通の組み合わせに固定する | 承認 |
+| [032](032-assimp-post-processing.md) | assimp の後処理を、3 形式に共通の組み合わせに固定する | 承認（PreTransformVertices は → 033） |
+| [033](033-import-coordinates-and-units.md) | 読み込むモデルの座標系・単位・ノードの変換をそろえ、鏡映でも面の向きを保つ | 承認 |
 
 ## テンプレート
 
