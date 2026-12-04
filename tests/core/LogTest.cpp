@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -40,12 +41,22 @@ LogConfig callbackConfig(std::vector<Entry>& entries, LogLevel level)
 }
 
 /// テストごとの一時フォルダ（日本語を含む。ポータブル版を日本語のフォルダに置いた場合を想定）
+/// 今のテストの名前（スイート名.テスト名。/ は _ にする）。一時フォルダの名前に使い、
+/// ctest が並列に実行しても、ほかのテストのフォルダとぶつからないようにする
+std::string currentTestName()
+{
+    const ::testing::TestInfo* info = ::testing::UnitTest::GetInstance()->current_test_info();
+    std::string name = std::string(info->test_suite_name()) + "." + info->name();
+    std::ranges::replace(name, '/', '_');
+    return name;
+}
+
 class TempDir
 {
 public:
     TempDir()
-        : m_path(std::filesystem::temp_directory_path() / std::filesystem::path(u8"ppa3d-ログテスト")
-                 / ::testing::UnitTest::GetInstance()->current_test_info()->name())
+        : m_path(std::filesystem::temp_directory_path()
+                 / (std::filesystem::path(u8"ppa3d-ログテスト-") += currentTestName()))
     {
         std::error_code error;
         std::filesystem::remove_all(m_path, error);
@@ -53,7 +64,7 @@ public:
     ~TempDir()
     {
         std::error_code error;
-        std::filesystem::remove_all(m_path.parent_path(), error);
+        std::filesystem::remove_all(m_path, error);
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
