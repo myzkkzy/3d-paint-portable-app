@@ -1,5 +1,6 @@
 # core: Qt にも Vulkan にも依存しないドメイン層
 #   spdlog はログの窓口（Log.cpp）の実装だけに使い、PRIVATE でリンクする（ADR-016）
+#   mikktspace はタンジェントの計算（Tangents.cpp）の実装だけに使い、PRIVATE でリンクする（ADR-034）
 add_library(ppa3d_core STATIC
     Bounds.h
     Camera.h
@@ -15,6 +16,8 @@ add_library(ppa3d_core STATIC
     Primitives.h
     Primitives.cpp
     StrokeSample.h
+    Tangents.h
+    Tangents.cpp
     Version.h
     Version.cpp
 )
@@ -23,6 +26,6 @@ add_library(ppa3d::core ALIAS ppa3d_core)
 target_include_directories(ppa3d_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(ppa3d_core
     PUBLIC glm::glm
-    PRIVATE spdlog::spdlog ppa3d_compile_options)
+    PRIVATE spdlog::spdlog mikktspace::mikktspace ppa3d_compile_options)
 target_compile_definitions(ppa3d_core PRIVATE
     PPA3D_VERSION_STRING="${PPA3D_VERSION_FULL}")

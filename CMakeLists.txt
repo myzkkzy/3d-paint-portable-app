@@ -84,6 +84,7 @@ qt_standard_project_setup()
 
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016）
+find_package(mikktspace CONFIG REQUIRED)  # core/Tangents.cpp だけが使う（ADR-034）
 # volk の設定ファイルは既定で find_package(Vulkan) を呼び、見つからないと $ENV{VULKAN_SDK}/include を
 # インクルードパスに足す。CI で入れる Vulkan SDK には include/ が無く configure が失敗するうえ、
 # Vulkan のヘッダは vcpkg の vulkan-headers にそろえたいので、SDK を見に行かせない（#26）

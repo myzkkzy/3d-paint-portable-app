@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/Tangents.h"
 #include "io/IImporter.h"
 
 #include <assimp/Importer.hpp>
@@ -65,7 +66,7 @@ constexpr std::array<std::string_view, 4> kSupportedExtensions{".gltf", ".glb", 
 ///     どの形式も左上原点（glTF・Vulkan と同じ）にそろえる
 ///   - ValidateDataStructure：壊れたデータを読み込みの失敗にする
 ///   使わないもの：RemoveRedundantMaterials（マテリアルはテクスチャセットの単位なので、勝手にまとめない）、
-///   CalcTangentSpace（MikkTSpace で計算する。#72）、GenUVCoords（UV が無ければ警告する。F-21）、
+///   CalcTangentSpace（MikkTSpace と違う。core::computeTangents で計算する。ADR-034）、GenUVCoords（UV が無ければ警告する。F-21）、
 ///   PreTransformVertices（鏡映の変換で面の向きを直さない。ノードの変換は collectInstances で反映する。ADR-033）
 constexpr unsigned int kPostProcess = aiProcess_Triangulate | aiProcess_SortByPType
                                       | aiProcess_FindDegenerates | aiProcess_FindInvalidData
@@ -384,16 +385,19 @@ ImportResult AssimpImporter::importModel(const std::filesystem::path& path)
         log::warning(kLogCategory, "Cannot use model {}: {}", display_path, result.error.detail);
         return result;
     }
+    // タンジェントはファイルにあっても使わず、MikkTSpace で計算し直す（変換を掛けた後の形に合わせる。ADR-034）
+    core::computeTangents(result.model->mesh);
     const core::Mesh& mesh = result.model->mesh;
     log::info(kLogCategory,
               "Model loaded: {} ({} vertices, {} triangles, {} materials, {} submeshes, UVs {}, "
-              "{} m per unit)",
+              "tangents {}, {} m per unit)",
               display_path,
               mesh.vertexCount(),
               mesh.triangleCount(),
               result.model->materials.size(),
               mesh.submeshes.size(),
               mesh.hasUvs() ? "yes" : "no",
+              mesh.hasTangents() ? "yes" : "no",
               meters_per_unit);
     return result;
 }

@@ -26,6 +26,7 @@ bool isValid(const Model& model) noexcept
     const Mesh& mesh = model.mesh;
     const std::size_t vertex_count = mesh.positions.size();
     if (mesh.normals.size() != vertex_count || (mesh.hasUvs() && mesh.uvs.size() != vertex_count)
+        || (mesh.hasTangents() && mesh.tangents.size() != vertex_count)
         || mesh.indices.size() % 3 != 0 || model.materials.empty()) {
         return false;
     }

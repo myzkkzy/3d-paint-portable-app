@@ -30,7 +30,7 @@ $licenseFiles = @(
     'licenses/README.txt',
     'licenses/qt/LGPL-3.0.txt', 'licenses/qt/GPL-3.0.txt', 'licenses/qt/THIRD-PARTY-NOTICES.txt',
     'licenses/third-party/assimp.txt', 'licenses/third-party/glm.txt', 'licenses/third-party/zlib.txt',
-    'licenses/third-party/spdlog.txt'
+    'licenses/third-party/spdlog.txt', 'licenses/third-party/mikktspace.txt'
 )
 foreach ($f in $licenseFiles) {
     if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }

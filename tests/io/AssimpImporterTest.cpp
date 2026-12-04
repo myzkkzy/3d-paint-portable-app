@@ -12,6 +12,7 @@
 #include <glm/trigonometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <algorithm>
 #include <array>
@@ -145,7 +146,8 @@ TEST(AssimpImporterTest, GeneratesNormalsWithoutUvs)
     EXPECT_TRUE(ppa3d::core::isValid(model));
     EXPECT_EQ(model.mesh.vertexCount(), 3U);
     EXPECT_FALSE(model.mesh.hasUvs());
-    EXPECT_FALSE(model.materials.empty()); // マテリアルが無くても既定のものがある
+    EXPECT_FALSE(model.mesh.hasTangents()); // UV が無ければタンジェントも無い（ADR-034）
+    EXPECT_FALSE(model.materials.empty());  // マテリアルが無くても既定のものがある
     // 三角形 (0,0,0)・(1,0,0)・(0,0,-1) は反時計回りで +Y を向く
     for (const glm::vec3& normal : model.mesh.normals) {
         EXPECT_NEAR(normal.y, 1.0F, kTolerance);
@@ -213,6 +215,21 @@ TEST_P(SameQuadInEachFormatTest, KeepsUvOriginAtTopLeft)
     EXPECT_NEAR(model.mesh.uvs[*top_left].y, 0.0F, kTolerance);
     EXPECT_NEAR(model.mesh.uvs[*bottom_right].x, 1.0F, kTolerance);
     EXPECT_NEAR(model.mesh.uvs[*bottom_right].y, 1.0F, kTolerance);
+}
+
+TEST_P(SameQuadInEachFormatTest, ComputesTangentsAlongUvs)
+{
+    // U は +x に増え、テクスチャの上は +y（ADR-034）。どの形式でも同じタンジェントになる
+    const Model model = load(testModel(GetParam()));
+    const auto& mesh = model.mesh;
+    ASSERT_TRUE(mesh.hasTangents());
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    for (const glm::vec4& tangent : mesh.tangents) {
+        EXPECT_NEAR(tangent.x, 1.0F, kTolerance);
+        EXPECT_NEAR(tangent.y, 0.0F, kTolerance);
+        EXPECT_NEAR(tangent.z, 0.0F, kTolerance);
+        EXPECT_EQ(tangent.w, 1.0F);
+    }
 }
 
 TEST_P(SameQuadInEachFormatTest, KeepsCounterClockwiseWinding)
@@ -509,4 +526,22 @@ TEST(AssimpImporterTest, KeepsTinyScaleNodesAndSkipsCollapsedNodes)
         EXPECT_TRUE(found) << position.x << ", " << position.y << ", " << position.z;
     }
     EXPECT_EQ(inwardFacesAndNormals(model), 0U);
+}
+
+TEST(AssimpImporterTest, ComputesTangentsAfterMirroredNodeTransform)
+{
+    // quad.glb を x で反転するノード。タンジェントはノードの変換を掛けた後の形で計算する：
+    // U は -x に増え、テクスチャの上は +y のままなので、w が -1 になる（ADR-034）
+    const Model model = load(testModel("mirrored-quad.glb"));
+    const auto& mesh = model.mesh;
+    ASSERT_TRUE(mesh.hasTangents());
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    for (std::size_t vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
+        const glm::vec4& tangent = mesh.tangents[vertex];
+        EXPECT_NEAR(tangent.x, -1.0F, kTolerance) << vertex;
+        EXPECT_EQ(tangent.w, -1.0F) << vertex;
+        const glm::vec3 bitangent = tangent.w
+                                    * glm::cross(mesh.normals[vertex], glm::vec3(tangent));
+        EXPECT_NEAR(bitangent.y, 1.0F, kTolerance) << vertex;
+    }
 }

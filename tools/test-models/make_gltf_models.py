@@ -131,8 +131,9 @@ class GltfBuilder:
         print(f"wrote {path} ({length} bytes)")
 
 
-def quad():
-    """xy 平面の正方形（+Z 向き、反時計回り）。UV は左上が (0, 0)。マテリアル Red。"""
+def quad(scale=None):
+    """xy 平面の正方形（+Z 向き、反時計回り）。UV は左上が (0, 0)。マテリアル Red。
+    scale を渡すと、ノードの拡大率にする（鏡映のタンジェントの確認用）。"""
     builder = GltfBuilder()
     red = builder.add_material("Red", [1.0, 0.0, 0.0, 1.0])
     mesh = builder.add_mesh(
@@ -143,7 +144,7 @@ def quad():
         indices=[0, 1, 2, 0, 2, 3],
         material=red,
     )
-    builder.add_node(mesh)
+    builder.add_node(mesh, scale=scale)
     return builder
 
 
@@ -231,6 +232,7 @@ def scaled_nodes():
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     quad().write_glb(OUTPUT_DIR / "quad.glb")
+    quad(scale=[-1.0, 1.0, 1.0]).write_glb(OUTPUT_DIR / "mirrored-quad.glb")
     two_materials().write_glb(OUTPUT_DIR / "two-materials.glb")
     no_uv().write_glb(OUTPUT_DIR / "no-uv.glb")
     points_only().write_glb(OUTPUT_DIR / "points-only.glb")

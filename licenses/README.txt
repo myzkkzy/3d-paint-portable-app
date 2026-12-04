@@ -48,6 +48,7 @@ header-only). Their license texts are in third-party/<name>.txt.
     utfcpp                 BSL-1.0
     zlib                   Zlib
   glm                      MIT (or Happy Bunny License)
+  mikktspace               Zlib-style    (license text in the header)
   spdlog                   MIT
   stb                      MIT / Public Domain
   volk                     MIT

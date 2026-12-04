@@ -35,7 +35,7 @@ struct Submesh
     std::uint32_t materialIndex = 0;
 };
 
-/// 三角形のメッシュ。positions・normals・uvs（あれば）は同じ数
+/// 三角形のメッシュ。positions・normals・uvs（あれば）・tangents（あれば）は同じ数
 struct Mesh
 {
     std::vector<glm::vec3> positions;
@@ -43,6 +43,10 @@ struct Mesh
     std::vector<glm::vec3> normals;
     /// UV（チャンネル 0）。モデルに UV が無ければ空
     std::vector<glm::vec2> uvs;
+    /// タンジェント（MikkTSpace。computeTangents で作る。ADR-034）。UV が無ければ空。
+    ///   xyz：長さ 1 で法線に直交し、U が増える向き。w：+1 か -1。
+    ///   bitangent = w × cross(normal, xyz) が、テクスチャの上（V が減る向き）を指す（glTF と同じ）
+    std::vector<glm::vec4> tangents;
     /// 三角形のリスト（3 つずつ。表は反時計回り）
     std::vector<std::uint32_t> indices;
     /// マテリアルごとの区分。indices の全体を重ならずに覆う
@@ -51,6 +55,7 @@ struct Mesh
     [[nodiscard]] std::size_t vertexCount() const noexcept { return positions.size(); }
     [[nodiscard]] std::size_t triangleCount() const noexcept { return indices.size() / 3; }
     [[nodiscard]] bool hasUvs() const noexcept { return !uvs.empty(); }
+    [[nodiscard]] bool hasTangents() const noexcept { return !tangents.empty(); }
 };
 
 /// 1 つのファイルから読み込んだモデル
