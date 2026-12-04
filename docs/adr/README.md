@@ -20,7 +20,7 @@
 | [010](010-undo-all-operations-tiles.md) | すべての編集操作をタイル単位の Undo 履歴に入れる | 承認 |
 | [011](011-ui-strings-tr.md) | UI 文字列は最初から tr() で書く | 承認 |
 | [012](012-color-space.md) | 色空間はリニアで合成し、ベースカラーは RGBA8 sRGB 形式で保持する | 承認 |
-| [013](013-normal-channel.md) | 法線は「高さから生成」と「直接編集」の両方に対応する | 承認 |
+| [013](013-normal-channel.md) | 法線は「高さから生成」と「直接編集」の両方に対応する | 承認（タンジェントの計算は → 034） |
 | [014](014-project-file-format.md) | プロジェクトファイルは zip（JSON＋画像）とし、モデルは相対パスで参照する | 承認 |
 | [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認（リリースの時期は 022 で変更） |
 | [016](016-logging.md) | ログは spdlog を使い、core の窓口に Qt のログもまとめる | 承認 |
@@ -41,6 +41,7 @@
 | [031](031-lavapipe-in-ci.md) | CI の描画テストは、mesa-dist-win の lavapipe と LunarG のローダーで実行する | 承認 |
 | [032](032-assimp-post-processing.md) | assimp の後処理を、3 形式に共通の組み合わせに固定する | 承認（PreTransformVertices は → 033） |
 | [033](033-import-coordinates-and-units.md) | 読み込むモデルの座標系・単位・ノードの変換をそろえ、鏡映でも面の向きを保つ | 承認 |
+| [034](034-mikktspace-tangents.md) | タンジェントは MikkTSpace の原作のコードで、core で計算する | 承認 |
 
 ## テンプレート
 

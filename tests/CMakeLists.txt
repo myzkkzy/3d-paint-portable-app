@@ -10,6 +10,7 @@ add_executable(ppa3d_core_tests
     core/PrimitivesTest.cpp
     core/VersionTest.cpp
     core/StrokeSampleTest.cpp
+    core/TangentsTest.cpp
 )
 target_link_libraries(ppa3d_core_tests PRIVATE
     ppa3d::core

@@ -33,7 +33,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 
 | モジュール | 依存してよいもの | 依存してはいけないもの |
 |---|---|---|
-| core | 標準ライブラリ、glm（ログの窓口の実装 `Log.cpp` だけ spdlog） | Qt、Vulkan、その他すべて |
+| core | 標準ライブラリ、glm（ログの窓口の実装 `Log.cpp` だけ spdlog、タンジェントの計算 `Tangents.cpp` だけ mikktspace） | Qt、Vulkan、その他すべて |
 | io | core、assimp、stb_image(_write) | Qt、Vulkan |
 | rhi | core（数学型のみ） | Qt、Vulkan のヘッダ |
 | rhi/vulkan | rhi、volk、VMA、Vulkan ヘッダ | Qt |
@@ -167,19 +167,21 @@ struct StrokeSample {
 `io::IImporter::importModel` がファイルを `core::Model` にして返す（失敗は `ImportErrorCode`）。
 glTF・OBJ・FBX を assimp の同じ後処理（ADR-032）に通し、同じ変換で `core::Model` にする。
 ノードの変換は io で階層をたどって頂点に反映し（鏡映なら頂点の順を逆にする）、単位は m にそろえる（ADR-033）。
+最後に `core::computeTangents` で、タンジェントを MikkTSpace で計算する（ファイルのタンジェントは使わない。ADR-034）。
 
 ```cpp
 struct Mesh {                       // モデル全体を 1 つにまとめる（ノードの変換は反映済み。単位は m）
     std::vector<glm::vec3> positions;
     std::vector<glm::vec3> normals;  // 無ければ読み込むときに作る（80 度を超える角は残す）
     std::vector<glm::vec2> uvs;      // チャンネル 0。左上が原点。無ければ空
+    std::vector<glm::vec4> tangents; // MikkTSpace。w は ±1、bitangent = w × cross(n, t) がテクスチャの上。UV が無ければ空
     std::vector<std::uint32_t> indices;  // 三角形のリスト（表は反時計回り）
     std::vector<Submesh> submeshes;  // マテリアルごとのインデックスの範囲
 };
 struct Model { Mesh mesh; std::vector<Material> materials; };
 ```
 
-描画（`render::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4 で使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
+描画（`render::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4、タンジェントは M6 の法線マップで使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
 
 「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。
 
@@ -195,6 +197,7 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 | assimp 6.x | glTF / OBJ / FBX 読込 | BSD-3（依存含め BSD / MIT / ISC） | vcpkg |
 | stb (image / image_write) | 画像入出力 | MIT / Public Domain | vcpkg |
 | spdlog | ログ（`core/Log.cpp` の中だけ。ADR-016） | MIT | vcpkg |
+| mikktspace | タンジェントの計算（`core/Tangents.cpp` の中だけ。ADR-034） | zlib 形式 | vcpkg |
 | GoogleTest | 単体テスト | BSD-3 | vcpkg |
 
 vcpkg の依存は triplet `x64-windows-static-md` で**静的リンク**する（CRT は動的）。
