@@ -1,4 +1,4 @@
-"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71）。
+"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71、#74）。
 
 標準ライブラリだけで書き、値が分かっているモデルを作る（テストで頂点数・UV・マテリアル・変換を確かめる）。
 出力先は assets/test/models/（LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
@@ -81,8 +81,9 @@ class GltfBuilder:
         materials.append({"name": name, "pbrMetallicRoughness": {"baseColorFactor": color}})
         return len(materials) - 1
 
-    def add_mesh(self, name, positions, indices=None, normals=None, uvs=None, material=None,
-                 mode=MODE_TRIANGLES):
+    def add_primitive(self, positions, indices=None, normals=None, uvs=None, material=None,
+                      mode=MODE_TRIANGLES):
+        """メッシュの部分（primitive）を作る。add_mesh_primitives に渡す。"""
         attributes = {"POSITION": self.add_floats(positions, "VEC3")}
         if normals is not None:
             attributes["NORMAL"] = self.add_floats(normals, "VEC3")
@@ -93,8 +94,17 @@ class GltfBuilder:
             primitive["indices"] = self.add_indices(indices)
         if material is not None:
             primitive["material"] = material
-        self.gltf["meshes"].append({"name": name, "primitives": [primitive]})
+        return primitive
+
+    def add_mesh_primitives(self, name, primitives):
+        """複数の primitive（マテリアルの違う部分など）からなるメッシュを足す。"""
+        self.gltf["meshes"].append({"name": name, "primitives": primitives})
         return len(self.gltf["meshes"]) - 1
+
+    def add_mesh(self, name, positions, indices=None, normals=None, uvs=None, material=None,
+                 mode=MODE_TRIANGLES):
+        primitive = self.add_primitive(positions, indices, normals, uvs, material, mode)
+        return self.add_mesh_primitives(name, [primitive])
 
     def add_node(self, mesh=None, translation=None, rotation=None, scale=None, children=None,
                  root=True):
@@ -229,6 +239,50 @@ def scaled_nodes():
     return builder
 
 
+# マテリアルの分け方の確認用（#74）：x = 0 でつないだ 2 枚の正方形（xy 平面、+Z 向き）。
+# OBJ・FBX（make_obj_fbx_models.py）でも同じ形・同じマテリアルで書く
+LEFT_QUAD = [(-1, -1, 0), (0, -1, 0), (0, 1, 0), (-1, 1, 0)]
+RIGHT_QUAD = [(0, -1, 0), (1, -1, 0), (1, 1, 0), (0, 1, 0)]
+QUAD_INDICES = [0, 1, 2, 0, 2, 3]
+QUAD_UVS = [(0, 1), (1, 1), (1, 0), (0, 0)]
+GREEN = [0.0, 1.0, 0.0, 1.0]
+BLUE = [0.0, 0.0, 1.0, 1.0]
+GRAY = [0.5, 0.5, 0.5, 1.0]
+
+
+def quad_primitive(builder, positions, material):
+    return builder.add_primitive(positions, QUAD_INDICES, [(0, 0, 1)] * 4, QUAD_UVS, material)
+
+
+def multi_primitive():
+    """1 つのメッシュの中に、マテリアルの違う 2 つの部分（primitive）がある（Blender で複数のマテリアルを
+    付けて書き出したときの形）。マテリアルの一覧には、どの面も使わない Unused が間にある。"""
+    builder = GltfBuilder()
+    left = builder.add_material("Left", GREEN)
+    builder.add_material("Unused", GRAY)
+    right = builder.add_material("Right", BLUE)
+    mesh = builder.add_mesh_primitives(
+        "TwoQuads",
+        [quad_primitive(builder, LEFT_QUAD, left), quad_primitive(builder, RIGHT_QUAD, right)],
+    )
+    builder.add_node(mesh)
+    return builder
+
+
+def shared_material():
+    """3 つのメッシュのうち、左と上の 2 つが同じマテリアル Shared を使う（1 つの区分にまとまる）。
+    右は Other。上の正方形は左の正方形をノードで y に +2 動かしたもの。"""
+    builder = GltfBuilder()
+    shared = builder.add_material("Shared", GREEN)
+    other = builder.add_material("Other", BLUE)
+    left = builder.add_mesh_primitives("Left", [quad_primitive(builder, LEFT_QUAD, shared)])
+    right = builder.add_mesh_primitives("Right", [quad_primitive(builder, RIGHT_QUAD, other)])
+    builder.add_node(left)
+    builder.add_node(right)
+    builder.add_node(left, translation=[0.0, 2.0, 0.0])
+    return builder
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     quad().write_glb(OUTPUT_DIR / "quad.glb")
@@ -240,6 +294,8 @@ def main():
     mirrored_node(with_normals=True).write_glb(OUTPUT_DIR / "mirrored-node.glb")
     mirrored_node(with_normals=False).write_glb(OUTPUT_DIR / "mirrored-node-no-normals.glb")
     scaled_nodes().write_glb(OUTPUT_DIR / "scaled-nodes.glb")
+    multi_primitive().write_glb(OUTPUT_DIR / "multi-primitive.glb")
+    shared_material().write_glb(OUTPUT_DIR / "shared-material.glb")
 
 
 if __name__ == "__main__":

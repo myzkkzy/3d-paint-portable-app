@@ -1,4 +1,4 @@
-// assimp でのモデルの読み込み（#32、#69、#70、#71、ADR-026、ADR-032、ADR-033）。GPU を使わないので CI でも実行する
+// assimp でのモデルの読み込み（#32、#69、#70、#71、#74、ADR-026、ADR-032、ADR-033）。GPU を使わないので CI でも実行する
 //   テストモデルは assets/test/models/（.glb・.obj・.fbx は LFS）。
 //   tools/test-models/make_gltf_models.py と make_obj_fbx_models.py で作る
 
@@ -544,4 +544,120 @@ TEST(AssimpImporterTest, ComputesTangentsAfterMirroredNodeTransform)
                                     * glm::cross(mesh.normals[vertex], glm::vec3(tangent));
         EXPECT_NEAR(bitangent.y, 1.0F, kTolerance) << vertex;
     }
+}
+
+namespace {
+
+/// submesh の三角形の頂点の x の範囲
+struct XRange
+{
+    float min = 0.0F;
+    float max = 0.0F;
+};
+
+XRange xRangeOf(const Model& model, const ppa3d::core::Submesh& submesh)
+{
+    const auto indices = std::span(model.mesh.indices)
+                             .subspan(submesh.firstIndex, submesh.indexCount);
+    XRange range{.min = model.mesh.positions.at(indices.front()).x,
+                 .max = model.mesh.positions.at(indices.front()).x};
+    for (const std::uint32_t index : indices) {
+        range.min = std::min(range.min, model.mesh.positions.at(index).x);
+        range.max = std::max(range.max, model.mesh.positions.at(index).x);
+    }
+    return range;
+}
+
+void expectColor(const ppa3d::core::Material& material, const glm::vec3& color)
+{
+    EXPECT_NEAR(material.baseColor.r, color.r, kTolerance) << material.name;
+    EXPECT_NEAR(material.baseColor.g, color.g, kTolerance) << material.name;
+    EXPECT_NEAR(material.baseColor.b, color.b, kTolerance) << material.name;
+}
+
+constexpr glm::vec3 kGreen{0.0F, 1.0F, 0.0F};
+constexpr glm::vec3 kBlue{0.0F, 0.0F, 1.0F};
+
+} // namespace
+
+/// x = 0 でつないだ 2 枚の正方形で、左は Left（緑）、右は Right（青）。
+/// マテリアルの一覧には、どの面も使わない Unused が間にある（#74、ADR-026）。
+///   - glTF：1 つのメッシュの中の 2 つの primitive（Blender で複数のマテリアルを付けて書き出した形）
+///   - OBJ：usemtl で分けた面
+///   - FBX：1 つのメッシュで、面ごとにマテリアルを変えたもの
+class SplitByMaterialInEachFormatTest : public ::testing::TestWithParam<std::string_view>
+{};
+
+TEST_P(SplitByMaterialInEachFormatTest, KeepsUsedMaterialsInFileOrder)
+{
+    const Model model = load(testModel(GetParam()));
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    EXPECT_EQ(model.mesh.triangleCount(), 4U);
+
+    ASSERT_EQ(model.materials.size(), 2U); // Unused は残さない
+    EXPECT_EQ(model.materials[0].name, "Left");
+    expectColor(model.materials[0], kGreen);
+    EXPECT_EQ(model.materials[1].name, "Right");
+    expectColor(model.materials[1], kBlue);
+}
+
+/// 区分 index が、マテリアル index を使う正方形 1 枚（三角形 2 つ）であること。
+/// 左（0 番、Left）は x が -1〜0、右（1 番、Right）は x が 0〜1
+void expectQuadSubmesh(const Model& model, std::uint32_t index)
+{
+    const ppa3d::core::Submesh& submesh = model.mesh.submeshes.at(index);
+    EXPECT_EQ(submesh.materialIndex, index);
+    EXPECT_EQ(submesh.indexCount, 6U);
+    const float expected_min = index == 0 ? -1.0F : 0.0F;
+    const XRange range = xRangeOf(model, submesh);
+    EXPECT_NEAR(range.min, expected_min, kTolerance) << index;
+    EXPECT_NEAR(range.max, expected_min + 1.0F, kTolerance) << index;
+}
+
+TEST_P(SplitByMaterialInEachFormatTest, SplitsTrianglesBySubmesh)
+{
+    // 左（Left）の区分は左の正方形、右（Right）の区分は右の正方形の三角形だけを持つ
+    const Model model = load(testModel(GetParam()));
+    ASSERT_EQ(model.mesh.submeshes.size(), 2U);
+    expectQuadSubmesh(model, 0);
+    expectQuadSubmesh(model, 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Formats,
+    SplitByMaterialInEachFormatTest,
+    ::testing::Values("multi-primitive.glb", "two-quads-materials.obj", "two-quads-materials.fbx"),
+    [](const ::testing::TestParamInfo<std::string_view>& info) {
+        std::string name(info.param);
+        std::ranges::replace_if(name, [](char letter) { return letter == '.' || letter == '-'; }, '_');
+        return name;
+    });
+
+TEST(AssimpImporterTest, MergesMeshesWithSameMaterialIntoOneSubmesh)
+{
+    // 左と上（左をノードで y に +2 動かしたもの）が Shared、右が Other を使う
+    const Model model = load(testModel("shared-material.glb"));
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    ASSERT_EQ(model.materials.size(), 2U);
+    EXPECT_EQ(model.materials[0].name, "Shared");
+    EXPECT_EQ(model.materials[1].name, "Other");
+    ASSERT_EQ(model.mesh.submeshes.size(), 2U);
+    EXPECT_EQ(model.mesh.submeshes[0].indexCount, 12U);
+    EXPECT_EQ(model.mesh.submeshes[1].indexCount, 6U);
+    const XRange shared = xRangeOf(model, model.mesh.submeshes[0]);
+    EXPECT_NEAR(shared.max, 0.0F, kTolerance);
+    EXPECT_TRUE(findVertex(model, {-1.0F, 3.0F, 0.0F}).has_value()); // 上の正方形の左上
+}
+
+TEST(AssimpImporterTest, GivesObjFacesBeforeFirstUsemtlThatMaterial)
+{
+    // 最初の usemtl より前の面（左）は、assimp が、その後の最初の usemtl のマテリアル（Right）にまとめる。
+    // assimp の動きをそのまま使う（assimp を更新して変わったら、このテストで気付く）
+    const Model model = load(testModel("default-material.obj"));
+    EXPECT_TRUE(ppa3d::core::isValid(model));
+    ASSERT_EQ(model.materials.size(), 1U);
+    EXPECT_EQ(model.materials[0].name, "Right");
+    expectColor(model.materials[0], kBlue);
+    ASSERT_EQ(model.mesh.submeshes.size(), 1U);
+    EXPECT_EQ(model.mesh.submeshes[0].indexCount, 12U);
 }

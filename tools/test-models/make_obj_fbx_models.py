@@ -1,9 +1,10 @@
-"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70、#71）。
+"""読み込みのテストに使う小さな OBJ・FBX モデルを作る（#69、#70、#71、#74）。
 
 - quad：make_gltf_models.py の quad.glb と同じ正方形を、OBJ（+ .mtl）と FBX（ASCII、7.4）で書く。
   3 形式で同じ値になることをテストで確かめる
 - 後処理（ADR-032）を確かめる OBJ：UV の継ぎ目・法線の生成・面積 0 の三角形
 - 座標系・単位（ADR-033）を確かめる FBX：同じ形を、軸の向き・単位・右手系／左手系の違う設定で書く
+- マテリアルの分け方（#74）を確かめる OBJ・FBX：make_gltf_models.py の multi-primitive.glb と同じ形・マテリアル
 標準ライブラリだけで書く。
 出力先は assets/test/models/（.obj・.fbx は LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
 
@@ -120,14 +121,16 @@ FBX_Z_UP_CENTIMETERS = FbxAxes(up=2, up_sign=1, front=1, front_sign=-1, coord=0,
 FBX_LEFT_HANDED = FbxAxes(up=1, up_sign=1, front=2, front_sign=-1, coord=0, coord_sign=1, unit_scale=100)
 
 
-def fbx_text(axes, name, positions, polygons, with_normals=True, uvs=None, material=None):
+def fbx_text(axes, name, positions, polygons, with_normals=True, uvs=None, material=None,
+             materials=None, polygon_materials=None):
     """アプリの座標（右手系・Y が上・m）で表した形を、axes の座標系・単位の FBX（ASCII、FBX 7.4）にする。
     読み込んでアプリの座標に直すと、元の形に戻る。
 
     polygons：外から見て反時計回りの頂点の番号の組
     with_normals：面の法線を書くか（False なら読み込みで作る）
     uvs：(UV の値, polygons と同じ形の UV の番号の組)
-    material：(名前, (r, g, b))
+    material：(名前, (r, g, b))。すべての面がこのマテリアルを使う
+    materials・polygon_materials：マテリアルの一覧と、面ごとに使うマテリアルの番号（material の代わり）
     """
     # 1 単位が unit_scale cm なので、m の値は 100 / unit_scale 倍の数で書く
     scale = 100.0 / axes.unit_scale
@@ -182,19 +185,26 @@ def fbx_text(axes, name, positions, polygons, with_normals=True, uvs=None, mater
     material_object = ""
     material_connection = ""
     if material is not None:
-        material_name, color = material
-        elements += """\t\tLayerElementMaterial: 0 {
+        materials, polygon_materials = [material], None
+    if materials is not None:
+        # 面ごとのマテリアルの番号。AllSame なら 1 つだけ書く
+        mapping = "AllSame" if polygon_materials is None else "ByPolygon"
+        material_indices = [0] if polygon_materials is None else polygon_materials
+        elements += f"""\t\tLayerElementMaterial: 0 {{
 \t\t\tVersion: 101
 \t\t\tName: ""
-\t\t\tMappingInformationType: "AllSame"
+\t\t\tMappingInformationType: "{mapping}"
 \t\t\tReferenceInformationType: "IndexToDirect"
-\t\t\tMaterials: *1 {
-\t\t\t\ta: 0
-\t\t\t}
-\t\t}
+\t\t\tMaterials: *{len(material_indices)} {{
+\t\t\t\ta: {numbers(material_indices)}
+\t\t\t}}
+\t\t}}
 """
         layers.append("LayerElementMaterial")
-        material_object = f"""\tMaterial: 3000, "Material::{material_name}", "" {{
+        # Model につなぐ順が、マテリアルの番号になる
+        for number, (material_name, color) in enumerate(materials):
+            object_id = 3000 + number
+            material_object += f"""\tMaterial: {object_id}, "Material::{material_name}", "" {{
 \t\tVersion: 102
 \t\tShadingModel: "phong"
 \t\tMultiLayer: 0
@@ -204,7 +214,7 @@ def fbx_text(axes, name, positions, polygons, with_normals=True, uvs=None, mater
 \t\t}}
 \t}}
 """
-        material_connection = '\tC: "OO",3000,2000\n'
+            material_connection += f'\tC: "OO",{object_id},2000\n'
     layer = "".join(
         f"""\t\t\tLayerElement:  {{
 \t\t\t\tType: "{element}"
@@ -345,6 +355,47 @@ def degenerate():
     write_obj("degenerate", positions, [(0, 1, 2, 3), (4, 5, 6)])
 
 
+# マテリアルの分け方の確認用（#74）：x = 0 でつないだ 2 枚の正方形。左は Left（緑）、右は Right（青）。
+# マテリアルの一覧には、どの面も使わない Unused が間にある（multi-primitive.glb と同じ）
+MATERIALS = [("Left", (0.0, 1.0, 0.0)), ("Unused", (0.5, 0.5, 0.5)), ("Right", (0.0, 0.0, 1.0))]
+SPLIT_QUAD_UVS = [(0, 0), (1, 0), (1, 1), (0, 1)]
+
+
+def two_quads_materials_obj(name, left_material):
+    """左と右の正方形を、別々のマテリアルで書いた OBJ（.mtl は two-quads-materials.mtl）。
+    left_material が None なら、左の面を最初の usemtl より前に書く
+    （assimp は、その後の最初の usemtl のマテリアルにまとめる）。"""
+    lines = ["# 3DPPA test model generator", "mtllib two-quads-materials.mtl", "o TwoQuads"]
+    lines += ["v {:g} {:g} {:g}".format(*position) for position in TWO_QUADS_POSITIONS]
+    lines += ["vt {:g} {:g}".format(*uv) for uv in SPLIT_QUAD_UVS]
+    lines.append("vn 0 0 1")
+    for material, face in ((left_material, TWO_QUADS_FACES[0]), ("Right", TWO_QUADS_FACES[1])):
+        if material is not None:
+            lines.append(f"usemtl {material}")
+        lines.append("f " + " ".join(f"{v + 1}/{t + 1}/1" for t, v in enumerate(face)))
+    write_text(OUTPUT_DIR / f"{name}.obj", "\n".join(lines) + "\n")
+
+
+def two_quads_materials_mtl():
+    lines = ["# 3DPPA test model generator"]
+    for name, color in MATERIALS:
+        lines += [f"newmtl {name}", "Kd {:g} {:g} {:g}".format(*color), "d 1"]
+    write_text(OUTPUT_DIR / "two-quads-materials.mtl", "\n".join(lines) + "\n")
+
+
+def two_quads_materials_fbx():
+    """1 つのメッシュで、面ごとにマテリアルを変えた FBX（左は 0 番の Left、右は 2 番の Right）。"""
+    return fbx_text(
+        FBX_Y_UP_METERS,
+        "TwoQuads",
+        TWO_QUADS_POSITIONS,
+        TWO_QUADS_FACES,
+        uvs=(SPLIT_QUAD_UVS, [(0, 1, 2, 3), (0, 1, 2, 3)]),
+        materials=MATERIALS,
+        polygon_materials=[0, 2],
+    )
+
+
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     obj, mtl = quad_obj()
@@ -364,6 +415,10 @@ def main():
     two_quads_fold()
     cube_no_normals()
     degenerate()
+    two_quads_materials_mtl()
+    two_quads_materials_obj("two-quads-materials", "Left")
+    two_quads_materials_obj("default-material", None)
+    write_text(OUTPUT_DIR / "two-quads-materials.fbx", two_quads_materials_fbx())
 
 
 if __name__ == "__main__":

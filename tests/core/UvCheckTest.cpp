@@ -86,6 +86,18 @@ void finish(Mesh& mesh)
                               .materialIndex = 0}};
 }
 
+/// 四角形 1 つ（インデックス 6 つ）ごとに Submesh を作り、materials の順にマテリアルの番号を付ける
+void finishWithMaterials(Mesh& mesh, std::initializer_list<std::uint32_t> materials)
+{
+    constexpr std::uint32_t kQuadIndices = 6;
+    std::uint32_t first = 0;
+    for (const std::uint32_t material : materials) {
+        mesh.submeshes.push_back(
+            Submesh{.firstIndex = first, .indexCount = kQuadIndices, .materialIndex = material});
+        first += kQuadIndices;
+    }
+}
+
 Mesh quads(std::initializer_list<UvRect> rects)
 {
     Mesh mesh;
@@ -297,4 +309,35 @@ TEST(UvCheckTest, CountsHugeUvTrianglesAsOverlapWithoutFilling)
     EXPECT_EQ(report.overlappingTriangles, 1U);
     EXPECT_DOUBLE_EQ(report.coverage, 0.25); // 広い三角形はマスを使わない
     EXPECT_DOUBLE_EQ(report.overlapRatio, 0.0);
+}
+
+// マテリアルごとに別のテクスチャを持つので（F-18）、マテリアルの違う三角形どうしは重なりに数えない（ADR-036）
+TEST(UvCheckTest, DoesNotCountOverlapAcrossMaterials)
+{
+    Mesh mesh;
+    addQuad(mesh, rect({0.0F, 0.0F}, {1.0F, 1.0F}));
+    addQuad(mesh, rect({0.0F, 0.0F}, {1.0F, 1.0F}));
+    finishWithMaterials(mesh, {0, 1});
+
+    const UvReport report = checkUvs(mesh, kOptions);
+
+    expectNoOverlap(report);
+    EXPECT_DOUBLE_EQ(report.coverage, 1.0); // どちらのマテリアルも 1 枚を全部使う
+}
+
+// 同じマテリアルなら、離れた区分どうしでも重なりに数える。
+// マテリアル 0 は同じ所を 2 回使い（重なる）、マテリアル 1 は 1 回だけ使う（重ならない）
+TEST(UvCheckTest, CountsOverlapWithinSameMaterialAcrossSubmeshes)
+{
+    Mesh mesh;
+    for (int quad = 0; quad < 3; ++quad) {
+        addQuad(mesh, rect({0.0F, 0.0F}, {1.0F, 1.0F}));
+    }
+    finishWithMaterials(mesh, {0, 1, 0});
+
+    const UvReport report = checkUvs(mesh, kOptions);
+
+    EXPECT_EQ(report.overlappingTriangles, 4U); // マテリアル 0 の 4 つだけ
+    EXPECT_DOUBLE_EQ(report.coverage, 1.0);
+    EXPECT_DOUBLE_EQ(report.overlapRatio, 0.5); // 使うマスの半分（マテリアル 0 の分）が重なる
 }
