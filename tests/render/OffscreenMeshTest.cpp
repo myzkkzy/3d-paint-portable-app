@@ -27,12 +27,14 @@
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -263,3 +265,57 @@ TEST(OffscreenMeshTest, DrawsEachSubmeshWithItsMaterialColor)
     EXPECT_NEAR(right.g, 0.0F, kLitTolerance);
     EXPECT_GT(right.b, kReferenceClearColor.b + kLitMargin);
 }
+
+/// 色付きの直方体（#75）を glTF・OBJ・FBX（Y-up・m と Z-up・cm）で読み込み、斜め上から描く。
+/// どの形式も同じ基準画像 mesh-color-cuboid と一致する（赤・緑・青の 3 面だけが見え、灰色の面は見えない）。
+/// 基準画像を作り直すときは、glTF（最初のパラメータ）で書き出す
+class SameCuboidLookInEachFormatTest : public ::testing::TestWithParam<std::string_view>
+{};
+
+TEST_P(SameCuboidLookInEachFormatTest, MatchesReferenceImage)
+{
+    ppa3d::io::AssimpImporter importer;
+    const ppa3d::io::ImportResult result = importer.importModel(
+        std::filesystem::path(PPA3D_TEST_ASSET_DIR) / "models" / GetParam());
+    ASSERT_TRUE(result.model.has_value()) << result.error.detail;
+    const ppa3d::core::Model& model = *result.model;
+
+    LogCapture capture;
+    Image actual;
+    std::string gpu_name;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        gpu_name = device->gpu().name;
+        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model);
+        {
+            OffscreenRenderer offscreen(*device, kOffscreen);
+            actual = offscreen.render(*mesh, kReferenceClearColor, obliqueCamera());
+        }
+        const std::vector<LogEntry> problems = capture.vulkanProblems();
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+    ASSERT_EQ(actual.width, kOffscreen.width);
+    ASSERT_EQ(actual.height, kOffscreen.height);
+
+    constexpr std::string_view kReference = "mesh-color-cuboid";
+    if (updateReferenceImagesRequested() && GetParam().ends_with(".glb")) {
+        const std::filesystem::path reference = referenceImagePath(kReference);
+        ASSERT_TRUE(savePng(reference, actual)) << "cannot write " << reference.string();
+        GTEST_SKIP() << "Updated the reference image with " << gpu_name << ": "
+                     << reference.string();
+    }
+    EXPECT_TRUE(matchesReference(kReference, actual, gpu_name));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Formats,
+    SameCuboidLookInEachFormatTest,
+    ::testing::Values(
+        "color-cuboid.glb", "color-cuboid.obj", "color-cuboid.fbx", "color-cuboid-zup-cm.fbx"),
+    [](const ::testing::TestParamInfo<std::string_view>& info) {
+        std::string name(info.param);
+        std::ranges::replace_if(name, [](char letter) { return letter == '.' || letter == '-'; }, '_');
+        return name;
+    });
