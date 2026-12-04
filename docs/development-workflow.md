@@ -126,6 +126,10 @@ IDE から configure すると、`QT_ROOT_DIR` が無いため Qt が見つか�
 configure するまで include のエラーは消えない（Qt・vcpkg のヘッダの場所は configure で決まり、vcpkg のヘッダは configure 中にインストールされる）。
 ファイルの追加や CMakeLists.txt・`vcpkg.json` の変更の後も、configure し直すと IntelliSense に反映される。
 
+ビルドは Ninja の既定（論理コアの数＋2）の並列数で動く。ほかの作業をしながらビルドして重いときは、
+環境変数 `CMAKE_BUILD_PARALLEL_LEVEL` に並列数（例：論理コアの半分）を設定するか、`CMakeUserPresets.json` のビルドプリセットに `"jobs"` を書く（ADR-037）。
+端末ごとに違う値なので、`CMakePresets.json` には書かない。
+
 `build/` に常に置くのは `windows-msvc-debug` だけでよい。`windows-msvc-ci`・`windows-msvc-release` は確認や配布物の作成のときだけ作り、終わったら消してよい（どれも configure し直せば作り直せる）。
 
 ### 整形と静的解析の実行方法
@@ -148,6 +152,7 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
   - 2 回目からは、変えたファイルと、変えたヘッダをインクルードするファイルだけを解析する（出力の「キャッシュで省略」が飛ばした数）
   - Ninja と、ビルドの後の `.ninja_deps` が要る（`-Ninja <ninja.exe のパス>` でも指定できる）。インクルードの一覧が取れないときは、キャッシュを使わずに全部を解析する
   - キャッシュを使わずに全部を確かめるときは `-NoCache` を付ける
+- ローカルでは、論理コアの半分の並列数と「通常以下」の優先度で動く（CI では全部のコアを使う）。並列数は `-Jobs <数>` で変えられる
   - CI も同じ仕組みを使い、`actions/cache` で保存する。PR は main の最新のキャッシュを読む
 - 誤検知でチェックを無効にするときは、`.clang-tidy` に理由をコメントで残す。1か所だけなら `// NOLINT(<チェック名>)` を使う
 
@@ -170,7 +175,7 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 | 描画 | オフスクリーンに描画し、基準画像と比較（`tests/render/`。ADR-021） | ローカル（GPU あり）・CI（lavapipe） |
 | 描画テストの道具（画像の比較・PNG の読み書き） | GoogleTest（ラベル `render`） | ローカル・CI |
 
-ctest は test プリセットの設定で 8 並列に実行する（ADR-037）。一時フォルダなどのファイルを使うテストは、テストごとに別の名前にする
+ctest は test プリセットの設定で並列に実行する（ローカルの `windows-msvc-debug` は 4、CI のプリセットは 8。ADR-037）。一時フォルダなどのファイルを使うテストは、テストごとに別の名前にする
 （スイート名・テスト名を付ける）。ほかのテストと同じフォルダを使ったり、親のフォルダごと消したりすると、並列のときに失敗する。
 
 GPU が要るテストにはラベル `gpu` を付ける。GitHub の Windows ランナーには GPU がないため、CI では次の 2 段で実行する（ADR-031）。

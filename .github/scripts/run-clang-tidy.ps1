@@ -7,6 +7,11 @@
 #         compile_commands.json のコマンド、.cpp と、インクルードしたファイル（ninja -t deps の一覧）の中身
 #   覚えるのは警告が無かったときだけ。-NoCache で全部を解析する。
 #
+# 並列数と優先度（ADR-037）：
+#   CI（環境変数 CI=true）では論理コアの数だけ並列に実行する。
+#   ローカルでは、ほかの作業を妨げないよう、論理コアの半分にし、優先度を「通常以下」にする
+#   （clang-tidy の子プロセスも「通常以下」になる）。-Jobs で並列数を変えられる。
+#
 # 前提：-BuildDir に compile_commands.json があること（Ninja のプリセットで configure 済み）。
 #       moc などの生成ファイルとインクルードの一覧（.ninja_deps）が必要なので、ビルドの後に実行する。
 # 例：  pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
@@ -14,12 +19,23 @@ param(
     [string]$BuildDir = 'build/windows-msvc-debug',
     [string]$ClangTidy = 'clang-tidy',
     [string]$Ninja = 'ninja',
-    [int]$Jobs = [Environment]::ProcessorCount,
+    # 並列数（0 は自動：CI では論理コアの数、ローカルではその半分）
+    [int]$Jobs = 0,
     # 警告の無かったファイルを覚えておくフォルダ（既定は <BuildDir>/clang-tidy-cache）
     [string]$CacheDir = '',
     [switch]$NoCache
 )
 $ErrorActionPreference = 'Stop'
+
+$isCi = $env:CI -eq 'true'
+if ($Jobs -le 0) {
+    $cores = [Environment]::ProcessorCount
+    $Jobs = if ($isCi) { $cores } else { [Math]::Max(1, [Math]::Floor($cores / 2)) }
+}
+if (-not $isCi) {
+    [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
+}
+$priority = [Diagnostics.Process]::GetCurrentProcess().PriorityClass
 
 $compileCommandsPath = Join-Path $BuildDir 'compile_commands.json'
 if (-not (Test-Path $compileCommandsPath)) {
@@ -123,7 +139,8 @@ $targets = @($files | Where-Object {
         -not ($keys.ContainsKey($_) -and (Test-Path -LiteralPath (Join-Path $CacheDir $keys[$_])))
     })
 $skipped = $files.Count - $targets.Count
-Write-Output "対象：$($files.Count) ファイル（解析 $($targets.Count)、キャッシュで省略 $skipped、並列 $Jobs）"
+Write-Output ("対象：$($files.Count) ファイル（解析 $($targets.Count)、キャッシュで省略 $skipped、" +
+    "並列 $Jobs、優先度 $priority）")
 
 # ---- 解析 ---------------------------------------------------------------------------------------
 

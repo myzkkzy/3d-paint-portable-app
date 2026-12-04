@@ -51,7 +51,7 @@
             "name": "windows-msvc-debug",
             "configurePreset": "windows-msvc-debug",
             "output": { "outputOnFailure": true },
-            "execution": { "jobs": 8 }
+            "execution": { "jobs": 4 }
         },
         {
             "name": "windows-msvc-ci",
