@@ -216,3 +216,50 @@ TEST(OffscreenMeshTest, SetModelReplacesDrawnModelAndKeepsItOnFailure)
     EXPECT_NEAR(green, 0.0F, kLitTolerance);
     EXPECT_NEAR(blue, 0.0F, kLitTolerance);
 }
+
+TEST(OffscreenMeshTest, DrawsEachSubmeshWithItsMaterialColor)
+{
+    // マテリアルごとの区分を、それぞれのマテリアルの色で描く（#74）。
+    // x = 0 でつないだ 2 枚の正方形で、左は Left（緑）、右は Right（青）。+Z の側から見る
+    ppa3d::io::AssimpImporter importer;
+    const ppa3d::io::ImportResult result = importer.importModel(
+        std::filesystem::path(PPA3D_TEST_ASSET_DIR) / "models" / "multi-primitive.glb");
+    ASSERT_TRUE(result.model.has_value());
+    const ppa3d::core::Model& model = *result.model;
+    ASSERT_EQ(model.mesh.submeshes.size(), 2U);
+
+    LogCapture capture;
+    Image actual;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model);
+        {
+            OffscreenRenderer offscreen(*device, kOffscreen);
+            actual = offscreen.render(*mesh, kReferenceClearColor, Camera{});
+        }
+        const std::vector<LogEntry> problems = capture.vulkanProblems();
+        EXPECT_TRUE(problems.empty()) << describe(problems);
+    }
+    ASSERT_EQ(actual.width, kOffscreen.width);
+    ASSERT_EQ(actual.height, kOffscreen.height);
+
+    // 画面の中央の行で、中央から左右に 1/8 の幅だけ離れた画素（どちらも正方形の中）
+    const auto linear_at = [&](std::uint32_t column) {
+        const std::size_t pixel = (static_cast<std::size_t>(actual.height / 2) * actual.width)
+                                  + column;
+        return glm::vec3(linearFromSrgb8(actual.rgba.at(pixel * 4)),
+                         linearFromSrgb8(actual.rgba.at((pixel * 4) + 1)),
+                         linearFromSrgb8(actual.rgba.at((pixel * 4) + 2)));
+    };
+    constexpr std::uint32_t kEighth = 8;
+    const glm::vec3 left = linear_at((actual.width / 2) - (actual.width / kEighth));
+    const glm::vec3 right = linear_at((actual.width / 2) + (actual.width / kEighth));
+    EXPECT_NEAR(left.r, 0.0F, kLitTolerance);
+    EXPECT_GT(left.g, kReferenceClearColor.g + kLitMargin);
+    EXPECT_NEAR(left.b, 0.0F, kLitTolerance);
+    EXPECT_NEAR(right.r, 0.0F, kLitTolerance);
+    EXPECT_NEAR(right.g, 0.0F, kLitTolerance);
+    EXPECT_GT(right.b, kReferenceClearColor.b + kLitMargin);
+}

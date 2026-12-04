@@ -167,8 +167,12 @@ struct StrokeSample {
 `io::IImporter::importModel` がファイルを `core::Model` にして返す（失敗は `ImportErrorCode`）。
 glTF・OBJ・FBX を assimp の同じ後処理（ADR-032）に通し、同じ変換で `core::Model` にする。
 ノードの変換は io で階層をたどって頂点に反映し（鏡映なら頂点の順を逆にする）、単位は m にそろえる（ADR-033）。
+三角形は使うマテリアルの順にまとめ、マテリアルごとに 1 つの区分（`Submesh`）にする。どの三角形も使わないマテリアルは残さない（ADR-026）。
+glTF の primitive・OBJ の `usemtl`・FBX の面ごとのマテリアルのどれでも同じ形になる。
+ただし OBJ で最初の `usemtl` より前にある面は、assimp がその後の最初の `usemtl` のマテリアルにまとめる（assimp の動き。テストで固定している）。
 最後に `core::computeTangents` で、タンジェントを MikkTSpace で計算する（ファイルのタンジェントは使わない。ADR-034）。
 app は表示した後に `core::checkUvs` で UV を調べ、UV が無い・面積が 0・重なっている三角形があれば警告する（F-21、ADR-035）。
+重なりは、同じマテリアル（テクスチャセット）の三角形どうしだけで数える（ADR-036）。
 
 ```cpp
 struct Mesh {                       // モデル全体を 1 つにまとめる（ノードの変換は反映済み。単位は m）
