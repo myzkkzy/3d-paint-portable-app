@@ -1,6 +1,6 @@
 # ADR-035: UV の検査は、UV の 1 枚を格子に分けて数え、読み込んだ後に警告する
 
-- 状態：承認
+- 状態：承認（重なりを数える単位は ADR-036 で置き換え）
 - 日付：2026-12-04
 - 関連：[ADR-026](026-mesh-and-gltf-import.md)（UV の持ち方）、[ADR-032](032-assimp-post-processing.md)（`GenUVCoords` を使わない）
 

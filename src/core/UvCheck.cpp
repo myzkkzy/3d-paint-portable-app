@@ -172,7 +172,8 @@ int chooseResolution(const Mesh& mesh, const UvCheckOptions& options)
     return std::max(resolution, lowest);
 }
 
-/// UV の 1 枚を分けた格子。マスごとに、最初に使った三角形と、2 回以上使われたかを持つ
+/// UV の 1 枚を分けた格子。マスごとに、最初に使った三角形と、2 回以上使われたかを持つ。
+/// テクスチャセット（マテリアル）ごとに使い直し、使ったマス・重なったマスの数を足していく
 class UvGrid
 {
 public:
@@ -210,15 +211,27 @@ public:
 
     void markOverlapping(std::uint32_t index) { m_overlapping[index] = 1; }
 
+    /// 1 つのテクスチャセットを調べ終えた。数を足し、次のテクスチャセットのために格子を空にする
+    void finishTextureSet()
+    {
+        m_usedCells += static_cast<std::size_t>(
+            std::ranges::count_if(m_owners, [](std::uint32_t owner) { return owner != kNoOwner; }));
+        m_sharedCells += static_cast<std::size_t>(std::ranges::count(m_shared, 1));
+        ++m_textureSets;
+        std::ranges::fill(m_owners, kNoOwner);
+        std::ranges::fill(m_shared, 0);
+    }
+
     void report(UvReport& result) const
     {
-        const auto used = static_cast<std::size_t>(
-            std::ranges::count_if(m_owners, [](std::uint32_t owner) { return owner != kNoOwner; }));
-        const auto shared = static_cast<std::size_t>(std::ranges::count(m_shared, 1));
+        const auto cells = static_cast<double>(m_owners.size());
         result.overlappingTriangles = static_cast<std::size_t>(std::ranges::count(m_overlapping, 1));
-        result.coverage = static_cast<double>(used) / static_cast<double>(m_owners.size());
-        result.overlapRatio = used == 0 ? 0.0
-                                        : static_cast<double>(shared) / static_cast<double>(used);
+        result.coverage = m_textureSets == 0 ? 0.0
+                                             : static_cast<double>(m_usedCells)
+                                                   / (cells * static_cast<double>(m_textureSets));
+        result.overlapRatio = m_usedCells == 0 ? 0.0
+                                               : static_cast<double>(m_sharedCells)
+                                                     / static_cast<double>(m_usedCells);
         result.resolution = m_resolution;
     }
 
@@ -249,7 +262,61 @@ private:
     std::vector<std::uint32_t> m_owners;
     std::vector<std::uint8_t> m_shared;
     std::vector<std::uint8_t> m_overlapping;
+    std::size_t m_usedCells = 0;
+    std::size_t m_sharedCells = 0;
+    std::size_t m_textureSets = 0;
 };
+
+/// 三角形 index を分類し、格子に塗るか数える
+void checkTriangle(const Mesh& mesh, std::size_t index, UvGrid& grid, UvReport& result)
+{
+    const auto triangle_id = static_cast<std::uint32_t>(index);
+    const Classified item = classify(mesh, index);
+    switch (item.kind) {
+    case Kind::Normal:
+        grid.fill(item.triangle, triangle_id);
+        break;
+    case Kind::Collapsed:
+        ++result.collapsedTriangles;
+        break;
+    case Kind::TooWide:
+        grid.markOverlapping(triangle_id);
+        break;
+    }
+}
+
+/// マテリアルの番号ごとに、その区分（Submesh）の三角形を調べる。区分が無ければ、全体を 1 つのマテリアルとみなす
+void checkEachTextureSet(const Mesh& mesh, UvGrid& grid, UvReport& result)
+{
+    if (mesh.submeshes.empty()) {
+        for (std::size_t index = 0; index < mesh.triangleCount(); ++index) {
+            checkTriangle(mesh, index, grid, result);
+        }
+        grid.finishTextureSet();
+        return;
+    }
+    std::vector<std::uint32_t> materials;
+    materials.reserve(mesh.submeshes.size());
+    for (const Submesh& submesh : mesh.submeshes) {
+        materials.push_back(submesh.materialIndex);
+    }
+    std::ranges::sort(materials);
+    const auto duplicates = std::ranges::unique(materials);
+    materials.erase(duplicates.begin(), duplicates.end());
+    for (const std::uint32_t material : materials) {
+        for (const Submesh& submesh : mesh.submeshes) {
+            if (submesh.materialIndex != material) {
+                continue;
+            }
+            const std::size_t first = submesh.firstIndex / 3;
+            const std::size_t last = first + (submesh.indexCount / 3);
+            for (std::size_t index = first; index < last && index < mesh.triangleCount(); ++index) {
+                checkTriangle(mesh, index, grid, result);
+            }
+        }
+        grid.finishTextureSet();
+    }
+}
 
 } // namespace
 
@@ -263,21 +330,7 @@ UvReport checkUvs(const Mesh& mesh, const UvCheckOptions& options)
     }
 
     UvGrid grid(chooseResolution(mesh, options), mesh);
-    for (std::size_t index = 0; index < result.triangleCount; ++index) {
-        const auto triangle_id = static_cast<std::uint32_t>(index);
-        const Classified item = classify(mesh, index);
-        switch (item.kind) {
-        case Kind::Normal:
-            grid.fill(item.triangle, triangle_id);
-            break;
-        case Kind::Collapsed:
-            ++result.collapsedTriangles;
-            break;
-        case Kind::TooWide:
-            grid.markOverlapping(triangle_id);
-            break;
-        }
-    }
+    checkEachTextureSet(mesh, grid, result);
     grid.report(result);
     return result;
 }

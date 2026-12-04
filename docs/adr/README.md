@@ -42,7 +42,8 @@
 | [032](032-assimp-post-processing.md) | assimp の後処理を、3 形式に共通の組み合わせに固定する | 承認（PreTransformVertices は → 033） |
 | [033](033-import-coordinates-and-units.md) | 読み込むモデルの座標系・単位・ノードの変換をそろえ、鏡映でも面の向きを保つ | 承認 |
 | [034](034-mikktspace-tangents.md) | タンジェントは MikkTSpace の原作のコードで、core で計算する | 承認 |
-| [035](035-uv-check.md) | UV の検査は、UV の 1 枚を格子に分けて数え、読み込んだ後に警告する | 承認 |
+| [035](035-uv-check.md) | UV の検査は、UV の 1 枚を格子に分けて数え、読み込んだ後に警告する | 承認（重なりを数える単位は → 036） |
+| [036](036-uv-overlap-per-material.md) | UV の重なりは、マテリアル（テクスチャセット）ごとに数える | 承認 |
 
 ## テンプレート
 
