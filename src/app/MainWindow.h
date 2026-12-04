@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Mesh.h"
+#include "core/UvCheck.h"
 #include "viewport/ViewportWidget.h"
 
 #include <QMainWindow>
@@ -55,6 +56,8 @@ private:
     void openModel();
     /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す
     void loadModel(const QString& path);
+    /// 読み込んだモデルの UV の検査の結果をログに書き、問題があれば警告する（#73、F-21）
+    void reportUvProblems(const QString& file_name, const core::UvReport& report);
     void createStatusBar();
     void restoreWindowState();
     void saveWindowState();

@@ -4,6 +4,7 @@
 #include "core/Bounds.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/UvCheck.h"
 #include "io/AssimpImporter.h"
 #include "io/IImporter.h"
 
@@ -19,7 +20,9 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
+#include <QStringList>
 
+#include <algorithm>
 #include <filesystem>
 #include <utility>
 
@@ -33,6 +36,9 @@ constexpr int kDefaultHeight = 800;
 
 /// settings.ini のキー：最後にモデルを開いたフォルダ
 constexpr const char* kLastOpenFolderKey = "paths/lastOpenFolder";
+
+/// 割合（0〜1）を百分率にする
+constexpr double kPercent = 100.0;
 
 /// 読み込みに失敗した理由を利用者向けの文言にする（ADR-011。io はエラーコードだけを返す）
 QString importErrorText(io::ImportErrorCode code)
@@ -55,6 +61,35 @@ QString importErrorText(io::ImportErrorCode code)
         break;
     }
     return MainWindow::tr("The model could not be loaded.");
+}
+
+/// UV の問題を、利用者向けの文言にする（F-21、ADR-035）。問題が無ければ空
+QString uvWarningText(const core::UvReport& report)
+{
+    if (!report.isPaintable()) {
+        return MainWindow::tr("This model has no usable UVs, so it cannot be painted.\n\n"
+                              "Create UVs in a modeling application such as Blender, "
+                              "then open the model again.");
+    }
+    const QLocale locale;
+    QStringList problems;
+    if (report.hasOverlap()) {
+        // 0.1% に満たない重なりも 0.0% と出さない
+        constexpr double kSmallestShown = 0.1;
+        const double percent = std::max(report.overlapRatio * kPercent, kSmallestShown);
+        problems << MainWindow::tr("The UVs overlap: %1% of the used UV area is shared by more "
+                                   "than one place (%2 of %3 triangles). Painting one of these "
+                                   "places also paints the others.")
+                        .arg(locale.toString(percent, 'f', 1),
+                             locale.toString(static_cast<qulonglong>(report.overlappingTriangles)),
+                             locale.toString(static_cast<qulonglong>(report.triangleCount)));
+    }
+    if (report.collapsedTriangles > 0) {
+        problems << MainWindow::tr("%1 of %2 triangles have no UV area and cannot be painted.")
+                        .arg(locale.toString(static_cast<qulonglong>(report.collapsedTriangles)),
+                             locale.toString(static_cast<qulonglong>(report.triangleCount)));
+    }
+    return problems.join(QStringLiteral("\n\n"));
 }
 
 /// QString のパス → std::filesystem::path（日本語などを含むパスを失わないよう UTF-16 のまま渡す）
@@ -149,6 +184,8 @@ void MainWindow::loadModel(const QString& path)
     const io::ImportResult result = importer.importModel(toPath(path));
     const bool uploaded = result.model.has_value() && m_modelUploader
                           && m_modelUploader(*result.model);
+    const core::UvReport uv_report = uploaded ? core::checkUvs(result.model->mesh)
+                                              : core::UvReport{};
     QGuiApplication::restoreOverrideCursor();
 
     if (!result.model) {
@@ -181,6 +218,31 @@ void MainWindow::loadModel(const QString& path)
             .arg(file_name,
                  QLocale().toString(static_cast<qulonglong>(model.mesh.triangleCount())),
                  QLocale().toString(static_cast<qulonglong>(model.materials.size()))));
+    reportUvProblems(file_name, uv_report);
+}
+
+void MainWindow::reportUvProblems(const QString& file_name, const core::UvReport& report)
+{
+    core::log::info("app",
+                    "UV check of {}: UVs {}, {} triangles, {} collapsed, {} overlapping "
+                    "({:.2f}% of the used area), {:.1f}% of the tile used, grid {}",
+                    file_name.toStdString(),
+                    report.hasUvs ? "yes" : "no",
+                    report.triangleCount,
+                    report.collapsedTriangles,
+                    report.overlappingTriangles,
+                    report.overlapRatio * kPercent,
+                    report.coverage * kPercent,
+                    report.resolution);
+    const QString text = uvWarningText(report);
+    if (text.isEmpty()) {
+        return;
+    }
+    // モデルは表示したまま、塗れない・塗ると困る所があることを知らせる
+    QMessageBox::warning(this,
+                         tr("Open Model"),
+                         tr("\"%1\" was loaded, but there is a problem with its UVs.\n\n%2")
+                             .arg(file_name, text));
 }
 
 void MainWindow::createStatusBar()

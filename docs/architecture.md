@@ -15,7 +15,7 @@ src/
 ├─ render/     描く中身（今は MeshRenderer・TriangleRenderer。今後 PaintPass など）。rhi/ と core/ だけに依存
 ├─ rhi/        自作 RHI インターフェース
 │  └─ vulkan/  Vulkan バックエンド（vulkan.h / volk / VMA に依存するのはここだけ）
-├─ core/       Scene、Mesh、Material、Document / TextureSet / Layer / Channel、Brush、StrokeSample、Undo、BVH、ログの窓口（Log）
+├─ core/       Scene、Mesh、Material、UV の検査、Document / TextureSet / Layer / Channel、Brush、StrokeSample、Undo、BVH、ログの窓口（Log）
 └─ io/         IImporter（glTF / OBJ / FBX）、画像の入出力、プロジェクトファイル、プリセット
 shaders/       GLSL ソース（ビルド時に glslc で SPIR-V へ変換）
 tests/         core / io の単体テスト、オフスクリーン描画テスト
@@ -168,6 +168,7 @@ struct StrokeSample {
 glTF・OBJ・FBX を assimp の同じ後処理（ADR-032）に通し、同じ変換で `core::Model` にする。
 ノードの変換は io で階層をたどって頂点に反映し（鏡映なら頂点の順を逆にする）、単位は m にそろえる（ADR-033）。
 最後に `core::computeTangents` で、タンジェントを MikkTSpace で計算する（ファイルのタンジェントは使わない。ADR-034）。
+app は表示した後に `core::checkUvs` で UV を調べ、UV が無い・面積が 0・重なっている三角形があれば警告する（F-21、ADR-035）。
 
 ```cpp
 struct Mesh {                       // モデル全体を 1 つにまとめる（ノードの変換は反映済み。単位は m）

@@ -18,6 +18,8 @@ add_library(ppa3d_core STATIC
     StrokeSample.h
     Tangents.h
     Tangents.cpp
+    UvCheck.h
+    UvCheck.cpp
     Version.h
     Version.cpp
 )
