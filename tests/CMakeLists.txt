@@ -3,6 +3,7 @@ include(GoogleTest)
 
 add_executable(ppa3d_core_tests
     core/CameraTest.cpp
+    core/CommandTest.cpp
     core/DocumentTest.cpp
     core/LogTest.cpp
     core/MeshTest.cpp
