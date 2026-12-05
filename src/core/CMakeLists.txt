@@ -17,12 +17,16 @@ add_library(ppa3d_core STATIC
     Log.cpp
     Mesh.h
     Mesh.cpp
+    MeshBvh.h
+    MeshBvh.cpp
     NewDocument.h
     NewDocument.cpp
     OrbitCamera.h
     OrbitCamera.cpp
     Primitives.h
     Primitives.cpp
+    Ray.h
+    Ray.cpp
     StrokeCommand.h
     StrokeCommand.cpp
     StrokeSample.h
