@@ -1,8 +1,11 @@
 #include "viewport/ViewportWidget.h"
 
 #include "core/Bounds.h"
+#include "core/Brush.h"
 #include "core/Log.h"
+#include "core/MeshBvh.h"
 #include "core/OrbitCamera.h"
+#include "core/Ray.h"
 
 #include <QEvent>
 #include <QMouseEvent>
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -35,6 +39,8 @@ constexpr std::string_view kLogCategory = "viewport";
 constexpr float kOrbitRadiansPerPixel = glm::radians(0.4F);
 /// ホイールの 1 段（角度 15°）の angleDelta の値（Qt の約束）
 constexpr float kWheelStepAngle = 120.0F;
+/// ブラシカーソルの輪の線の太さ（論理ピクセル）
+constexpr float kBrushCursorLineWidth = 1.5F;
 
 /// 押したボタンと修飾キーから、ドラッグで何をするかを決める（ADR-027）
 ViewportWidget::DragMode dragModeFor(Qt::MouseButton button, Qt::KeyboardModifiers modifiers)
@@ -100,6 +106,8 @@ ViewportWidget::ViewportWidget(SurfaceFactory surface_factory, QWidget* parent)
     setAttribute(Qt::WA_PaintOnScreen);
     setAttribute(Qt::WA_NoSystemBackground);
     setFocusPolicy(Qt::StrongFocus);
+    // ボタンを押していなくても mouseMoveEvent を受ける（ブラシカーソル。#80）
+    setMouseTracking(true);
 }
 
 ViewportWidget::~ViewportWidget()
@@ -164,7 +172,9 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 {
+    m_hoverPosition = event->position();
     if (m_dragMode == DragMode::None) {
+        update(); // ブラシカーソルを動かす
         QWidget::mouseMoveEvent(event);
         return;
     }
@@ -187,6 +197,7 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
     if (m_dragMode != DragMode::None && event->buttons() == Qt::NoButton) {
         m_dragMode = DragMode::None;
         event->accept();
+        update(); // カメラの操作の間は隠していたブラシカーソルを出す
         return;
     }
     QWidget::mouseReleaseEvent(event);
@@ -203,6 +214,44 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
     m_camera.zoom(steps);
     event->accept();
     update();
+}
+
+void ViewportWidget::leaveEvent(QEvent* event)
+{
+    m_hoverPosition.reset();
+    update(); // ブラシカーソルを消す
+    QWidget::leaveEvent(event);
+}
+
+void ViewportWidget::setPickingBvh(core::MeshBvh bvh)
+{
+    m_pickingBvh = std::move(bvh);
+    update();
+}
+
+void ViewportWidget::setBrushRadius(float radius)
+{
+    m_brushRadius = core::clampBrushRadius(radius);
+    update();
+}
+
+std::optional<core::BrushCursor> ViewportWidget::brushCursor() const
+{
+    if (!m_hoverPosition || m_dragMode != DragMode::None || width() <= 0 || height() <= 0) {
+        return std::nullopt;
+    }
+    const glm::vec2 pixel{static_cast<float>(m_hoverPosition->x()),
+                          static_cast<float>(m_hoverPosition->y())};
+    const glm::vec2 size{static_cast<float>(width()), static_cast<float>(height())};
+    // 円の中心がモデルの上にあるときだけ出す（モデルの外では出さない）
+    if (!m_pickingBvh.raycast(core::viewportRay(m_camera.camera(), pixel, size))) {
+        return std::nullopt;
+    }
+    // 描画は物理ピクセルなので、高 DPI の拡大率を掛ける
+    const auto ratio = static_cast<float>(devicePixelRatio());
+    return core::BrushCursor{.center = pixel * ratio,
+                             .radius = m_brushRadius * ratio,
+                             .lineWidth = kBrushCursorLineWidth * ratio};
 }
 
 void ViewportWidget::setSceneBounds(const core::Bounds& bounds)
@@ -266,6 +315,7 @@ void ViewportWidget::renderFrame()
         m_frameOnNextRender = false;
     }
     frame.camera = m_camera.camera();
+    frame.brushCursor = brushCursor();
 
     // swapchain の作り直し（リサイズ・OUT_OF_DATE・SUBOPTIMAL）は Surface の中で行う
     const rhi::FrameResult result = m_surface->renderFrame(frame);

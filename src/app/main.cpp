@@ -4,6 +4,7 @@
 #include "core/Bounds.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/MeshBvh.h"
 #include "core/Primitives.h"
 #include "core/Version.h"
 #include "render/MeshRenderer.h"
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace {
 
@@ -111,6 +113,8 @@ struct VulkanContext
     std::unique_ptr<ppa3d::render::MeshRenderer> mesh;
     /// 表示するモデルの範囲（最初はこれが収まるようにカメラを置く）
     ppa3d::core::Bounds bounds;
+    /// 表示するモデルの BVH（ブラシカーソルの当たり判定。#80）
+    ppa3d::core::MeshBvh bvh;
 };
 
 /// シェーダー（.spv）の置き場所：実行ファイルの隣の shaders/（architecture.md 4.3）
@@ -162,6 +166,7 @@ bool createVulkan(VulkanContext& context)
                                                            shaderDirectory(),
                                                            model);
         context.bounds = ppa3d::core::computeBounds(model.mesh);
+        context.bvh = ppa3d::core::MeshBvh(model.mesh);
         return true;
     } catch (const ppa3d::rhi::InitError& e) {
         ppa3d::core::log::critical("app", "Vulkan initialization failed: {}", e.what());
@@ -263,6 +268,7 @@ int run(int argc, char** argv)
                                           surface_factory,
                                           model_uploader);
             window.viewport()->setSceneBounds(vulkan.bounds);
+            window.viewport()->setPickingBvh(std::move(vulkan.bvh));
             window.show();
             exit_code = QApplication::exec();
         }

@@ -2,8 +2,10 @@
 
 #include "app/PortableSettings.h"
 #include "core/Bounds.h"
+#include "core/Brush.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/MeshBvh.h"
 #include "core/NewDocument.h"
 #include "core/UvCheck.h"
 #include "io/AssimpImporter.h"
@@ -50,6 +52,11 @@ constexpr std::uint32_t kRgba8Bytes = 4;
 
 /// 割合（0〜1）を百分率にする
 constexpr double kPercent = 100.0;
+
+/// ステータスバーに一時的なメッセージを出す時間（ミリ秒）
+constexpr int kTransientMessageMs = 2000;
+/// 半径から直径にする倍率
+constexpr float kDiameterPerRadius = 2.0F;
 
 /// 読み込みに失敗した理由を利用者向けの文言にする（ADR-011。io はエラーコードだけを返す）
 QString importErrorText(io::ImportErrorCode code)
@@ -127,6 +134,7 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     // UI 文字列は tr() で書き、元の文字列は英語（ADR-011）。日本語は 1.0 で翻訳ファイルから与える
     m_viewport = new viewport::ViewportWidget(std::move(surface_factory), this);
     setCentralWidget(m_viewport);
+    m_viewport->setBrushRadius(m_brush.radius);
 
     createMenus();
     createStatusBar();
@@ -158,10 +166,28 @@ void MainWindow::createMenus()
     frame_action->setShortcut(QKeySequence(Qt::Key_F));
     connect(frame_action, &QAction::triggered, m_viewport, &viewport::ViewportWidget::frameScene);
 
+    // ブラシの大きさ（#80、F-49）。設定のパネルは #84
+    QMenu* brush_menu = menuBar()->addMenu(tr("&Brush"));
+    QAction* larger_action = brush_menu->addAction(tr("&Increase Size"));
+    larger_action->setShortcut(QKeySequence(Qt::Key_BracketRight));
+    connect(larger_action, &QAction::triggered, this, [this] { stepBrushSize(1); });
+    QAction* smaller_action = brush_menu->addAction(tr("&Decrease Size"));
+    smaller_action->setShortcut(QKeySequence(Qt::Key_BracketLeft));
+    connect(smaller_action, &QAction::triggered, this, [this] { stepBrushSize(-1); });
+
     QMenu* help_menu = menuBar()->addMenu(tr("&Help"));
     QAction* about_action = help_menu->addAction(
         tr("&About %1").arg(QApplication::applicationName()));
     connect(about_action, &QAction::triggered, this, &MainWindow::showAbout);
+}
+
+void MainWindow::stepBrushSize(int steps)
+{
+    m_brush.radius = core::stepBrushRadius(m_brush, steps);
+    m_viewport->setBrushRadius(m_brush.radius);
+    // 直径で見せる（画面上の円の大きさ）
+    statusBar()->showMessage(tr("Brush size: %1 px").arg(qRound(m_brush.radius * kDiameterPerRadius)),
+                             kTransientMessageMs);
 }
 
 void MainWindow::openModel()
@@ -223,6 +249,8 @@ void MainWindow::loadModel(const QString& path)
 
     const core::Model& model = *result.model;
     m_viewport->setSceneBounds(core::computeBounds(model.mesh)); // 次に描くときにフレーミングする
+    // ブラシカーソルの当たり判定（#79、#80）。10 万ポリゴンで Release なら数十 ms（ADR-041）
+    m_viewport->setPickingBvh(core::MeshBvh(model.mesh));
     setWindowTitle(tr("%1 - %2").arg(file_name, QApplication::applicationName()));
 
     // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。

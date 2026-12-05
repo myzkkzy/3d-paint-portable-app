@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Brush.h"
 #include "core/Document.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
@@ -55,6 +56,8 @@ protected:
 
 private:
     void createMenus();
+    /// ブラシの大きさを steps 段（正で大きく）変え、ステータスバーに出す（#80、[ ]）
+    void stepBrushSize(int steps);
     /// 「ファイル > 開く」：ファイルを選んで読み込み、表示する（#35）
     void openModel();
     /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す
@@ -74,6 +77,8 @@ private:
     /// 開いているモデルのドキュメント（#77、ADR-038、ADR-039）。塗れないモデルなら空。
     /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る
     std::optional<core::Document> m_document;
+    /// ブラシの設定（#80。パネルは #84）
+    core::Brush m_brush;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };
