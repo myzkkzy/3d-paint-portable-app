@@ -11,6 +11,8 @@ add_library(ppa3d_core STATIC
     Log.cpp
     Mesh.h
     Mesh.cpp
+    NewDocument.h
+    NewDocument.cpp
     OrbitCamera.h
     OrbitCamera.cpp
     Primitives.h
