@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Document.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
 #include "core/UvCheck.h"
@@ -70,9 +71,9 @@ private:
     std::unique_ptr<QSettings> m_settings;
     GpuDisplayInfo m_gpu;
     ModelUploader m_modelUploader;
-    /// 開いているモデルから作るドキュメントの中身（#76、ADR-038）。塗れないモデルなら空。
-    /// ドキュメントの実体（#77）と GPU のテクスチャ（#81）は、これを受け取って作る
-    std::optional<core::NewDocumentPlan> m_documentPlan;
+    /// 開いているモデルのドキュメント（#77、ADR-038、ADR-039）。塗れないモデルなら空。
+    /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る
+    std::optional<core::Document> m_document;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };
