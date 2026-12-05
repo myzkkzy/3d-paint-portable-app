@@ -6,8 +6,12 @@
 //   描くのは必要なときだけ（Qt の paintEvent：表示・露出・リサイズ・update()）。
 //   カメラの操作（#33、ADR-027）：マウスの入力をここで core::OrbitCamera の操作に直し、
 //   カメラを rhi::FrameDesc に載せて描く。
+//   ブラシカーソル（#80、ADR-042）：マウスの位置からレイを飛ばし、モデル（core::MeshBvh）に当たるときだけ、
+//   画面上の円（ブラシの半径）を rhi::FrameDesc に載せる。描くたびに今のカメラで求め直す
 
 #include "core/Bounds.h"
+#include "core/Brush.h"
+#include "core/MeshBvh.h"
 #include "core/OrbitCamera.h"
 #include "rhi/Surface.h"
 
@@ -55,6 +59,13 @@ public:
 
     [[nodiscard]] const core::OrbitCamera& camera() const noexcept { return m_camera; }
 
+    /// マウスの下の面を求める BVH（表示しているモデルから作ったもの）。ブラシカーソルを出すかを決めるのに使う
+    void setPickingBvh(core::MeshBvh bvh);
+
+    /// ブラシの半径（論理ピクセル）。範囲に収めて使う
+    void setBrushRadius(float radius);
+    [[nodiscard]] float brushRadius() const noexcept { return m_brushRadius; }
+
     /// マウスのドラッグで何をするか
     enum class DragMode : std::uint8_t {
         None,
@@ -71,6 +82,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     void createSurface();
@@ -78,6 +90,9 @@ private:
     void renderFrame();
     /// 画面の縦横比（幅 ÷ 高さ。大きさが無ければ 1）
     [[nodiscard]] float aspectRatio() const;
+    /// 今のマウスの位置とカメラで描くブラシカーソル（物理ピクセル）。
+    /// マウスが外にある・カメラを動かしている・モデルに当たらなければ空
+    [[nodiscard]] std::optional<core::BrushCursor> brushCursor() const;
 
     SurfaceFactory m_surfaceFactory;
     std::unique_ptr<rhi::Surface> m_surface;
@@ -91,6 +106,10 @@ private:
     DragMode m_dragMode = DragMode::None;
     /// 前のマウスの位置（論理ピクセル）
     QPointF m_lastMousePosition;
+    /// ビューポートの上にあるマウスの位置（論理ピクセル）。外に出たら空
+    std::optional<QPointF> m_hoverPosition;
+    core::MeshBvh m_pickingBvh;
+    float m_brushRadius = core::kDefaultBrushRadius;
 };
 
 } // namespace ppa3d::viewport

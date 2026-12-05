@@ -7,6 +7,7 @@
 //   光の向き（カメラの左上・後ろ。ADR-028）に応じて面ごとに明るさが違う。
 //   カリングや投影の向きを間違えると、奥の面（水色・紫・黄）が見えたり、上下が逆になったりする
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 #include "core/Lighting.h"
 #include "core/Log.h"
@@ -25,6 +26,7 @@
 #include <gtest/gtest.h>
 
 #include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <algorithm>
@@ -319,3 +321,133 @@ INSTANTIATE_TEST_SUITE_P(
         std::ranges::replace_if(name, [](char letter) { return letter == '.' || letter == '-'; }, '_');
         return name;
     });
+
+namespace {
+
+/// 画素（column, row）の RGB（0〜255）
+glm::ivec3 pixelAt(const Image& image, std::uint32_t column, std::uint32_t row)
+{
+    const std::size_t pixel = (static_cast<std::size_t>(row) * image.width) + column;
+    return {image.rgba.at(pixel * 4),
+            image.rgba.at((pixel * 4) + 1),
+            image.rgba.at((pixel * 4) + 2)};
+}
+
+/// cursor を付けたときと付けないときの quad.glb（赤い正方形を +Z の側から見る）を描く
+struct CursorImages
+{
+    Image plain;
+    Image withCursor;
+};
+
+CursorImages renderQuadWithCursor(const ppa3d::core::BrushCursor& cursor)
+{
+    ppa3d::io::AssimpImporter importer;
+    const ppa3d::io::ImportResult quad = importer.importModel(
+        std::filesystem::path(PPA3D_TEST_ASSET_DIR) / "models" / "quad.glb");
+    if (!quad.model) {
+        ADD_FAILURE() << "cannot load quad.glb";
+        return {};
+    }
+    LogCapture capture;
+    CursorImages images;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, *quad.model);
+        OffscreenRenderer offscreen(*device, kOffscreen);
+        images.plain = offscreen.render(*mesh, kReferenceClearColor, Camera{});
+        images.withCursor = offscreen.render(*mesh, kReferenceClearColor, Camera{}, cursor);
+    }
+    const std::vector<LogEntry> problems = capture.vulkanProblems();
+    EXPECT_TRUE(problems.empty()) << describe(problems);
+    return images;
+}
+
+/// 中心が描画先の真ん中にあるカーソル
+ppa3d::core::BrushCursor centeredCursor(float radius)
+{
+    constexpr float kLineWidth = 2.0F;
+    constexpr float kHalf = 0.5F;
+    const glm::vec2 size{static_cast<float>(kOffscreen.width),
+                         static_cast<float>(kOffscreen.height)};
+    return ppa3d::core::BrushCursor{.center = size * kHalf,
+                                    .radius = radius,
+                                    .lineWidth = kLineWidth};
+}
+
+/// 画素（column, row）が白い（輪の線の上）
+::testing::AssertionResult isWhiteAt(const Image& image, std::uint32_t column, std::uint32_t row)
+{
+    constexpr int kWhite = 240;
+    const glm::ivec3 color = pixelAt(image, column, row);
+    if (color.r >= kWhite && color.g >= kWhite && color.b >= kWhite) {
+        return ::testing::AssertionSuccess();
+    }
+    return ::testing::AssertionFailure() << "(" << column << ", " << row << ") is (" << color.r
+                                         << ", " << color.g << ", " << color.b << ")";
+}
+
+/// 画素（column, row）がカーソルを付けても変わらない
+::testing::AssertionResult isUnchangedAt(const CursorImages& images,
+                                         std::uint32_t column,
+                                         std::uint32_t row)
+{
+    if (pixelAt(images.withCursor, column, row) == pixelAt(images.plain, column, row)) {
+        return ::testing::AssertionSuccess();
+    }
+    return ::testing::AssertionFailure() << "(" << column << ", " << row << ") changed";
+}
+
+} // namespace
+
+TEST(OffscreenMeshTest, BrushCursorDrawsARingOnTheSurface)
+{
+    // ブラシカーソル（#80、ADR-042）：画面上の円周の画素は白くなり、円の中と外は変わらない
+    constexpr std::uint32_t kRadius = 30;
+    const CursorImages images = renderQuadWithCursor(centeredCursor(static_cast<float>(kRadius)));
+    ASSERT_EQ(images.withCursor.width, kOffscreen.width);
+    ASSERT_EQ(images.plain.width, kOffscreen.width);
+
+    const std::uint32_t center_x = kOffscreen.width / 2;
+    const std::uint32_t center_y = kOffscreen.height / 2;
+    EXPECT_TRUE(isWhiteAt(images.withCursor, center_x + kRadius, center_y));
+    EXPECT_TRUE(isWhiteAt(images.withCursor, center_x - kRadius, center_y));
+    EXPECT_TRUE(isWhiteAt(images.withCursor, center_x, center_y + kRadius));
+    EXPECT_TRUE(isWhiteAt(images.withCursor, center_x, center_y - kRadius));
+    // 中心と、縁の外（半径の半分・1.5 倍）は塗った面の色のまま
+    constexpr std::uint32_t kInside = kRadius / 2;
+    constexpr std::uint32_t kOutside = kRadius + (kRadius / 2);
+    EXPECT_TRUE(isUnchangedAt(images, center_x, center_y));
+    EXPECT_TRUE(isUnchangedAt(images, center_x + kInside, center_y));
+    EXPECT_TRUE(isUnchangedAt(images, center_x + kOutside, center_y));
+}
+
+TEST(OffscreenMeshTest, BrushCursorIsOnlyDrawnOnTheModel)
+{
+    // 円がモデルの外にはみ出しても、背景（モデルの無い画素）には描かない。
+    // 正方形は画面の高さの約半分（半分の幅が約 58 ピクセル、角まで約 82 ピクセル）なので、
+    // 半径 70 の円は、辺の近くでは背景を、角の近くでは正方形の上を通る
+    constexpr std::uint32_t kRadius = 70;
+    const CursorImages images = renderQuadWithCursor(centeredCursor(static_cast<float>(kRadius)));
+    ASSERT_EQ(images.withCursor.rgba.size(), images.plain.rgba.size());
+
+    const glm::ivec3 background = pixelAt(images.plain, 0, 0);
+    // 円が背景を通っていること（真上の円周の画素は背景）
+    EXPECT_EQ(pixelAt(images.plain, kOffscreen.width / 2, (kOffscreen.height / 2) - kRadius),
+              background);
+    std::size_t changed_background_pixels = 0;
+    std::size_t changed_model_pixels = 0;
+    for (std::uint32_t row = 0; row < kOffscreen.height; ++row) {
+        for (std::uint32_t column = 0; column < kOffscreen.width; ++column) {
+            const glm::ivec3 before = pixelAt(images.plain, column, row);
+            if (pixelAt(images.withCursor, column, row) == before) {
+                continue;
+            }
+            ++(before == background ? changed_background_pixels : changed_model_pixels);
+        }
+    }
+    EXPECT_GT(changed_model_pixels, 0U);
+    EXPECT_EQ(changed_background_pixels, 0U);
+}

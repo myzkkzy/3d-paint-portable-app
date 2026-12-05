@@ -2,6 +2,7 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
 add_executable(ppa3d_core_tests
+    core/BrushTest.cpp
     core/CameraTest.cpp
     core/CommandTest.cpp
     core/DocumentTest.cpp

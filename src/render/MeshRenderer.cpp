@@ -1,5 +1,6 @@
 #include "render/MeshRenderer.h"
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 #include "core/Lighting.h"
 #include "core/Log.h"
@@ -42,8 +43,19 @@ struct FrameUniforms
     glm::vec4 directionToLight{0.0F};
     /// x：環境光、y：平行光源の強さ
     glm::vec4 lightIntensity{0.0F};
+    /// ブラシカーソル（#80、ADR-042。物理ピクセル）。xy：中心、z：半径、w：線の太さ（0 なら描かない）
+    glm::vec4 brushCursor{0.0F};
 };
-static_assert(sizeof(FrameUniforms) == sizeof(glm::mat4) + (sizeof(glm::vec4) * 2));
+static_assert(sizeof(FrameUniforms) == sizeof(glm::mat4) + (sizeof(glm::vec4) * 3));
+
+/// カーソルを UBO の形にする（無ければ線の太さ 0 で、描かない）
+glm::vec4 brushCursorUniform(const std::optional<core::BrushCursor>& cursor) noexcept
+{
+    if (!cursor || cursor->radius <= 0.0F || cursor->lineWidth <= 0.0F) {
+        return glm::vec4(0.0F);
+    }
+    return {cursor->center, cursor->radius, cursor->lineWidth};
+}
 
 /// mesh.frag の push constant（区分ごとのマテリアル）
 struct MaterialConstants
@@ -299,7 +311,8 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
                                  .lightIntensity = glm::vec4(lighting.ambient,
                                                              lighting.diffuse,
                                                              0.0F,
-                                                             0.0F)};
+                                                             0.0F),
+                                 .brushCursor = brushCursorUniform(frame.brushCursor)};
     if (!m_device->writeBuffer(m_frameBuffers.at(frame.frameIndex),
                                std::as_bytes(std::span(&uniforms, 1)),
                                0)) {

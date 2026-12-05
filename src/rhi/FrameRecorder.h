@@ -5,10 +5,12 @@
 //   その内側で何を描くかをこれに任せる。オフスクリーンの描画先（#28）でも同じものを使う。
 //   描く中身（render）は rhi の抽象（CommandList・Device）だけで書く（#36）。
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 #include "rhi/Types.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace ppa3d::rhi {
 
@@ -25,6 +27,8 @@ struct FrameContext
     std::uint32_t frameIndex = 0;
     /// 描くときのカメラ（#33。rhi::FrameDesc から渡す）
     core::Camera camera;
+    /// ブラシカーソル（#80、ADR-042。物理ピクセル）。モデルの上にマウスが無ければ空
+    std::optional<core::BrushCursor> brushCursor;
 };
 
 /// dynamic rendering の内側の描画を記録する（描く中身）。

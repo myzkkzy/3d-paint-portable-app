@@ -111,7 +111,8 @@ public:
         return FrameDesc{.width = static_cast<std::uint32_t>(rect.right - rect.left),
                          .height = static_cast<std::uint32_t>(rect.bottom - rect.top),
                          .clearColor = color,
-                         .camera = ppa3d::core::Camera{}};
+                         .camera = ppa3d::core::Camera{},
+                         .brushCursor = std::nullopt};
     }
 
 private:

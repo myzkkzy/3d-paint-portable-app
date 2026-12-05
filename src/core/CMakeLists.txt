@@ -3,6 +3,8 @@
 #   mikktspace はタンジェントの計算（Tangents.cpp）の実装だけに使い、PRIVATE でリンクする（ADR-034）
 add_library(ppa3d_core STATIC
     Bounds.h
+    Brush.h
+    Brush.cpp
     Camera.h
     Camera.cpp
     Channel.h
