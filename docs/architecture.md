@@ -130,6 +130,7 @@ Document
 - 合成とシェーディングはリニアで行い、表示・書き出しで sRGB に変換する
 - 法線は専用の合成式（RNM など）で合成し、高さから作った法線を最後に重ねる
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）
+- 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K）。ベースカラーはマテリアルの基本色で塗りつぶして始める。塗れないモデル（UV が無いなど）ではドキュメントを作らない
 
 ### 5.2 ストロークの処理（ADR-009）
 
@@ -189,7 +190,7 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 
 描画（`render::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4、タンジェントは M6 の法線マップで使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
 
-「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。
+「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。読み込んだら、そのモデルで新しいドキュメントを作る（5.1、ADR-038）。
 
 ## 8. 依存ライブラリ
 

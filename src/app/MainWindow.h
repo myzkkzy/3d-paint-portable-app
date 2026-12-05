@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Mesh.h"
+#include "core/NewDocument.h"
 #include "core/UvCheck.h"
 #include "viewport/ViewportWidget.h"
 
@@ -9,6 +10,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QSettings;
 class QLabel;
@@ -58,6 +60,8 @@ private:
     void loadModel(const QString& path);
     /// 読み込んだモデルの UV の検査の結果をログに書き、問題があれば警告する（#73、F-21）
     void reportUvProblems(const QString& file_name, const core::UvReport& report);
+    /// settings.ini の既定のテクスチャ解像度（無い・読めなければ 2K。ADR-038）
+    [[nodiscard]] core::TextureResolution defaultTextureResolution() const;
     void createStatusBar();
     void restoreWindowState();
     void saveWindowState();
@@ -66,6 +70,9 @@ private:
     std::unique_ptr<QSettings> m_settings;
     GpuDisplayInfo m_gpu;
     ModelUploader m_modelUploader;
+    /// 開いているモデルから作るドキュメントの中身（#76、ADR-038）。塗れないモデルなら空。
+    /// ドキュメントの実体（#77）と GPU のテクスチャ（#81）は、これを受け取って作る
+    std::optional<core::NewDocumentPlan> m_documentPlan;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };

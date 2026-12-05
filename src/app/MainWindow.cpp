@@ -4,6 +4,7 @@
 #include "core/Bounds.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/NewDocument.h"
 #include "core/UvCheck.h"
 #include "io/AssimpImporter.h"
 #include "io/IImporter.h"
@@ -21,9 +22,12 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QStringList>
+#include <QVariant>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
+#include <string>
 #include <utility>
 
 namespace ppa3d::app {
@@ -36,6 +40,13 @@ constexpr int kDefaultHeight = 800;
 
 /// settings.ini のキー：最後にモデルを開いたフォルダ
 constexpr const char* kLastOpenFolderKey = "paths/lastOpenFolder";
+/// settings.ini のキー：新規作成のテクスチャの既定の解像度（"256"〜"8K"。ADR-038）
+constexpr const char* kDefaultTextureResolutionKey = "document/defaultTextureResolution";
+
+/// 1 MiB
+constexpr double kMebibyte = 1024.0 * 1024.0;
+/// RGBA8 の 1 テクセルのバイト数
+constexpr std::uint32_t kRgba8Bytes = 4;
 
 /// 割合（0〜1）を百分率にする
 constexpr double kPercent = 100.0;
@@ -213,12 +224,54 @@ void MainWindow::loadModel(const QString& path)
     const core::Model& model = *result.model;
     m_viewport->setSceneBounds(core::computeBounds(model.mesh)); // 次に描くときにフレーミングする
     setWindowTitle(tr("%1 - %2").arg(file_name, QApplication::applicationName()));
-    statusBar()->showMessage(
-        tr("Loaded %1 (%2 triangles, %3 materials)")
-            .arg(file_name,
-                 QLocale().toString(static_cast<qulonglong>(model.mesh.triangleCount())),
-                 QLocale().toString(static_cast<qulonglong>(model.materials.size()))));
+
+    // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
+    // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
+    m_documentPlan = core::planNewDocument(model, uv_report, defaultTextureResolution());
+    const QString triangles = QLocale().toString(
+        static_cast<qulonglong>(model.mesh.triangleCount()));
+    const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));
+    if (m_documentPlan) {
+        const core::TextureResolution resolution = m_documentPlan->resolution;
+        const std::uint32_t size = core::textureSize(resolution);
+        // MVP で描くベースカラー（RGBA8）の 1 枚の大きさ。ログで見積もりの目安にする
+        const auto base_color_bytes = core::textureBytes(resolution, kRgba8Bytes, false);
+        const double base_color_mib = static_cast<double>(base_color_bytes) / kMebibyte;
+        core::log::info("app",
+                        "New document: {} texture sets, {} x {} ({}), base color {:.1f} MiB per "
+                        "texture set",
+                        m_documentPlan->textureSets.size(),
+                        size,
+                        size,
+                        core::toString(resolution),
+                        base_color_mib);
+        statusBar()->showMessage(tr("Loaded %1 (%2 triangles, %3 materials, %4 x %4 textures)")
+                                     .arg(file_name, triangles, materials)
+                                     .arg(size));
+    } else {
+        core::log::info("app", "No document: the model cannot be painted");
+        statusBar()->showMessage(
+            tr("Loaded %1 (%2 triangles, %3 materials)").arg(file_name, triangles, materials));
+    }
     reportUvProblems(file_name, uv_report);
+}
+
+core::TextureResolution MainWindow::defaultTextureResolution() const
+{
+    const QVariant value = m_settings->value(kDefaultTextureResolutionKey);
+    if (!value.isValid()) {
+        return core::kDefaultTextureResolution;
+    }
+    const std::string text = value.toString().toStdString();
+    if (const auto resolution = core::parseTextureResolution(text)) {
+        return *resolution;
+    }
+    core::log::warning("app",
+                       "Ignoring {}={} in settings.ini (use 256, 512, 1K, 2K, 4K or 8K); using {}",
+                       kDefaultTextureResolutionKey,
+                       text,
+                       core::toString(core::kDefaultTextureResolution));
+    return core::kDefaultTextureResolution;
 }
 
 void MainWindow::reportUvProblems(const QString& file_name, const core::UvReport& report)
