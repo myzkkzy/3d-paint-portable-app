@@ -5,12 +5,11 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace ppa3d::core {
@@ -20,7 +19,9 @@ namespace {
 /// 文字列の前後の空白を除く
 std::string_view trim(std::string_view text) noexcept
 {
-    const auto is_space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+    const auto is_space = [](char letter) {
+        return std::isspace(static_cast<unsigned char>(letter)) != 0;
+    };
     while (!text.empty() && is_space(text.front())) {
         text.remove_prefix(1);
     }
@@ -31,11 +32,11 @@ std::string_view trim(std::string_view text) noexcept
 }
 
 /// 大文字・小文字を区別せずに比べる（ASCII だけ）
-bool equalsIgnoreCase(std::string_view a, std::string_view b) noexcept
+bool equalsIgnoreCase(std::string_view left, std::string_view right) noexcept
 {
-    return std::ranges::equal(a, b, [](char x, char y) {
-        return std::tolower(static_cast<unsigned char>(x))
-               == std::tolower(static_cast<unsigned char>(y));
+    return std::ranges::equal(left, right, [](char left_letter, char right_letter) {
+        return std::tolower(static_cast<unsigned char>(left_letter))
+               == std::tolower(static_cast<unsigned char>(right_letter));
     });
 }
 
@@ -74,14 +75,9 @@ std::optional<TextureResolution> parseTextureResolution(std::string_view text)
             return resolution;
         }
     }
-    // 1 辺の画素数（"2048" など）。数字だけで、候補のどれかと同じときに受け付ける
-    std::uint32_t size = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), size);
-    if (text.empty() || error != std::errc{} || end != text.data() + text.size()) {
-        return std::nullopt;
-    }
+    // 1 辺の画素数（"2048" など）。候補の画素数と、文字列としてそのまま同じときだけ受け付ける
     for (const TextureResolution resolution : kTextureResolutions) {
-        if (textureSize(resolution) == size) {
+        if (text == std::to_string(textureSize(resolution))) {
             return resolution;
         }
     }

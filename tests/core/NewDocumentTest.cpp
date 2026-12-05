@@ -11,7 +11,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -22,12 +24,22 @@ using ppa3d::core::Model;
 using ppa3d::core::NewDocumentPlan;
 using ppa3d::core::parseTextureResolution;
 using ppa3d::core::planNewDocument;
-using ppa3d::core::Submesh;
 using ppa3d::core::textureBytes;
 using ppa3d::core::TextureResolution;
 using ppa3d::core::textureSize;
 using ppa3d::core::toString;
 using ppa3d::core::UvReport;
+
+/// 三角形 1 つのインデックスの数
+constexpr std::uint32_t kTriangle = 3;
+/// 半透明（アルファ）
+constexpr float kHalf = 0.5F;
+/// RGBA8 の 1 テクセルのバイト数
+constexpr std::uint32_t kRgba8 = 4;
+/// 1 MiB
+constexpr std::uint64_t kMebibyte = std::uint64_t{1024} * 1024;
+/// Undo のタイルの 1 辺（ADR-010）
+constexpr std::uint32_t kUndoTile = 128;
 
 /// 塗れるモデルの UV の検査の結果
 UvReport paintableReport()
@@ -43,13 +55,24 @@ Model threeTriangles(std::uint32_t first, std::uint32_t second, std::uint32_t th
     model.mesh.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
     model.mesh.uvs = {{0, 0}, {1, 0}, {0, 1}};
     model.mesh.indices = {0, 1, 2, 0, 1, 2, 0, 1, 2};
-    model.mesh.submeshes = {{.firstIndex = 0, .indexCount = 3, .materialIndex = first},
-                            {.firstIndex = 3, .indexCount = 3, .materialIndex = second},
-                            {.firstIndex = 6, .indexCount = 3, .materialIndex = third}};
+    model.mesh.submeshes
+        = {{.firstIndex = 0, .indexCount = kTriangle, .materialIndex = first},
+           {.firstIndex = kTriangle, .indexCount = kTriangle, .materialIndex = second},
+           {.firstIndex = 2 * kTriangle, .indexCount = kTriangle, .materialIndex = third}};
     model.materials = {Material{.name = "Red", .baseColor = {1, 0, 0, 1}},
                        Material{.name = "Green", .baseColor = {0, 1, 0, 1}},
-                       Material{.name = "Blue", .baseColor = {0, 0, 1, 0.5F}}};
+                       Material{.name = "Blue", .baseColor = {0, 0, 1, kHalf}}};
     return model;
+}
+
+/// 塗れるモデルの計画を作る（作れなければ例外にしてテストを失敗させる）
+NewDocumentPlan plan(const Model& model, TextureResolution resolution = kDefaultTextureResolution)
+{
+    std::optional<NewDocumentPlan> result = planNewDocument(model, paintableReport(), resolution);
+    if (!result) {
+        throw std::runtime_error("planNewDocument returned no plan");
+    }
+    return std::move(*result);
 }
 
 } // namespace
@@ -60,19 +83,24 @@ TEST(NewDocumentTest, DefaultIs2K)
     EXPECT_EQ(textureSize(kDefaultTextureResolution), 2048U);
 }
 
-TEST(NewDocumentTest, SizesArePowersOfTwoFrom256To8K)
+TEST(NewDocumentTest, SizesFrom256To8K)
 {
     EXPECT_EQ(textureSize(TextureResolution::Size256), 256U);
     EXPECT_EQ(textureSize(TextureResolution::Size512), 512U);
     EXPECT_EQ(textureSize(TextureResolution::Size1K), 1024U);
     EXPECT_EQ(textureSize(TextureResolution::Size4K), 4096U);
     EXPECT_EQ(textureSize(TextureResolution::Size8K), 8192U);
-    // 小さい順に並び、Undo のタイル（128 × 128。ADR-010）で割り切れる
+}
+
+TEST(NewDocumentTest, SizesIncreaseAndFitUndoTiles)
+{
+    // 小さい順に並び、Undo のタイルで割り切れる
     std::uint32_t previous = 0;
     for (const TextureResolution resolution : kTextureResolutions) {
-        EXPECT_GT(textureSize(resolution), previous);
-        EXPECT_EQ(textureSize(resolution) % 128U, 0U);
-        previous = textureSize(resolution);
+        const std::uint32_t size = textureSize(resolution);
+        EXPECT_GT(size, previous);
+        EXPECT_EQ(size % kUndoTile, 0U);
+        previous = size;
     }
 }
 
@@ -104,73 +132,70 @@ TEST(NewDocumentTest, RejectsUnknownText)
     EXPECT_EQ(parseTextureResolution("16K"), std::nullopt);
     EXPECT_EQ(parseTextureResolution("2048px"), std::nullopt);
     EXPECT_EQ(parseTextureResolution("-2048"), std::nullopt);
+    EXPECT_EQ(parseTextureResolution("02048"), std::nullopt);
 }
 
 TEST(NewDocumentTest, TextureBytes)
 {
-    constexpr std::uint32_t kRgba8 = 4;
-    // 2K の RGBA8 は 16MiB、4K は 64MiB
-    EXPECT_EQ(textureBytes(TextureResolution::Size2K, kRgba8, false), 16ULL * 1024 * 1024);
-    EXPECT_EQ(textureBytes(TextureResolution::Size4K, kRgba8, false), 64ULL * 1024 * 1024);
-    // ミップマップ込み：256 × 256 から 1 × 1 までの合計（4 / 3 倍に近い）
+    // 2K の RGBA8 は 16MiB、4K は 64MiB、8K は 256MiB（64 ビットで数える）
+    EXPECT_EQ(textureBytes(TextureResolution::Size2K, kRgba8, false), 16 * kMebibyte);
+    EXPECT_EQ(textureBytes(TextureResolution::Size4K, kRgba8, false), 64 * kMebibyte);
+    EXPECT_EQ(textureBytes(TextureResolution::Size8K, kRgba8, false), 256 * kMebibyte);
+}
+
+TEST(NewDocumentTest, TextureBytesWithMipmaps)
+{
+    // 256 × 256 から 1 × 1 までの合計（4 / 3 倍に近い）
     std::uint64_t expected = 0;
-    for (std::uint64_t size = 256; size >= 1; size /= 2) {
+    for (std::uint64_t size = textureSize(TextureResolution::Size256); size >= 1; size /= 2) {
         expected += size * size;
     }
     EXPECT_EQ(textureBytes(TextureResolution::Size256, 1, true), expected);
-    // 8K の RGBA8 は 32 ビットに収まらない大きさにもなりうるので、64 ビットで数える
-    EXPECT_EQ(textureBytes(TextureResolution::Size8K, kRgba8, false), 256ULL * 1024 * 1024);
 }
 
 TEST(NewDocumentTest, OneTextureSetPerUsedMaterial)
 {
     // マテリアル 0 と 2 が使われ、1 は使われない。0 は離れた 2 つの区分にある（ADR-036）
-    const Model model = threeTriangles(2, 0, 0);
-    const std::optional<NewDocumentPlan> plan = planNewDocument(model,
-                                                                paintableReport(),
-                                                                TextureResolution::Size1K);
-    ASSERT_TRUE(plan.has_value());
-    EXPECT_EQ(plan->resolution, TextureResolution::Size1K);
-    ASSERT_EQ(plan->textureSets.size(), 2U);
+    const NewDocumentPlan result = plan(threeTriangles(2, 0, 0), TextureResolution::Size1K);
+    EXPECT_EQ(result.resolution, TextureResolution::Size1K);
+    ASSERT_EQ(result.textureSets.size(), 2U);
     // マテリアルの番号の順
-    EXPECT_EQ(plan->textureSets.at(0).materialIndex, 0U);
-    EXPECT_EQ(plan->textureSets.at(0).name, "Red");
-    EXPECT_EQ(plan->textureSets.at(0).initialBaseColor, glm::vec4(1, 0, 0, 1));
-    EXPECT_EQ(plan->textureSets.at(1).materialIndex, 2U);
-    EXPECT_EQ(plan->textureSets.at(1).name, "Blue");
-    EXPECT_EQ(plan->textureSets.at(1).initialBaseColor, glm::vec4(0, 0, 1, 0.5F));
+    EXPECT_EQ(result.textureSets.at(0).materialIndex, 0U);
+    EXPECT_EQ(result.textureSets.at(0).name, "Red");
+    EXPECT_EQ(result.textureSets.at(0).initialBaseColor, glm::vec4(1, 0, 0, 1));
+    EXPECT_EQ(result.textureSets.at(1).materialIndex, 2U);
+    EXPECT_EQ(result.textureSets.at(1).name, "Blue");
+    EXPECT_EQ(result.textureSets.at(1).initialBaseColor, glm::vec4(0, 0, 1, kHalf));
 }
 
 TEST(NewDocumentTest, AllMaterialsUsed)
 {
-    const Model model = threeTriangles(0, 1, 2);
-    const auto plan = planNewDocument(model, paintableReport(), kDefaultTextureResolution);
-    ASSERT_TRUE(plan.has_value());
-    ASSERT_EQ(plan->textureSets.size(), 3U);
+    const NewDocumentPlan result = plan(threeTriangles(0, 1, 2));
+    EXPECT_EQ(result.resolution, kDefaultTextureResolution);
+    ASSERT_EQ(result.textureSets.size(), 3U);
     for (std::uint32_t index = 0; index < 3; ++index) {
-        EXPECT_EQ(plan->textureSets.at(index).materialIndex, index);
+        EXPECT_EQ(result.textureSets.at(index).materialIndex, index);
     }
 }
 
 TEST(NewDocumentTest, EmptySubmeshIsIgnored)
 {
     Model model = threeTriangles(0, 0, 0);
-    model.mesh.submeshes.push_back({.firstIndex = 9, .indexCount = 0, .materialIndex = 1});
-    const auto plan = planNewDocument(model, paintableReport(), kDefaultTextureResolution);
-    ASSERT_TRUE(plan.has_value());
-    ASSERT_EQ(plan->textureSets.size(), 1U);
-    EXPECT_EQ(plan->textureSets.front().materialIndex, 0U);
+    model.mesh.submeshes.push_back(
+        {.firstIndex = 3 * kTriangle, .indexCount = 0, .materialIndex = 1});
+    const NewDocumentPlan result = plan(model);
+    ASSERT_EQ(result.textureSets.size(), 1U);
+    EXPECT_EQ(result.textureSets.front().materialIndex, 0U);
 }
 
 TEST(NewDocumentTest, NoSubmeshesMeansMaterialZero)
 {
     Model model = threeTriangles(0, 1, 2);
     model.mesh.submeshes.clear();
-    const auto plan = planNewDocument(model, paintableReport(), kDefaultTextureResolution);
-    ASSERT_TRUE(plan.has_value());
-    ASSERT_EQ(plan->textureSets.size(), 1U);
-    EXPECT_EQ(plan->textureSets.front().materialIndex, 0U);
-    EXPECT_EQ(plan->textureSets.front().name, "Red");
+    const NewDocumentPlan result = plan(model);
+    ASSERT_EQ(result.textureSets.size(), 1U);
+    EXPECT_EQ(result.textureSets.front().materialIndex, 0U);
+    EXPECT_EQ(result.textureSets.front().name, "Red");
 }
 
 TEST(NewDocumentTest, NoDocumentWhenNotPaintable)
