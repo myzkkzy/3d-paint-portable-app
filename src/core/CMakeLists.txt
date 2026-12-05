@@ -5,6 +5,10 @@ add_library(ppa3d_core STATIC
     Bounds.h
     Camera.h
     Camera.cpp
+    Channel.h
+    Channel.cpp
+    Document.h
+    Document.cpp
     Lighting.h
     Lighting.cpp
     Log.h

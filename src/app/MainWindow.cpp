@@ -227,12 +227,16 @@ void MainWindow::loadModel(const QString& path)
 
     // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
     // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
-    m_documentPlan = core::planNewDocument(model, uv_report, defaultTextureResolution());
+    const auto plan = core::planNewDocument(model, uv_report, defaultTextureResolution());
+    m_document.reset();
+    if (plan) {
+        m_document = core::Document::create(*plan, tr("Layer 1").toStdString());
+    }
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
     const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));
-    if (m_documentPlan) {
-        const core::TextureResolution resolution = m_documentPlan->resolution;
+    if (m_document) {
+        const core::TextureResolution resolution = m_document->resolution();
         const std::uint32_t size = core::textureSize(resolution);
         // MVP で描くベースカラー（RGBA8）の 1 枚の大きさ。ログで見積もりの目安にする
         const auto base_color_bytes = core::textureBytes(resolution, kRgba8Bytes, false);
@@ -240,7 +244,7 @@ void MainWindow::loadModel(const QString& path)
         core::log::info("app",
                         "New document: {} texture sets, {} x {} ({}), base color {:.1f} MiB per "
                         "texture set",
-                        m_documentPlan->textureSets.size(),
+                        m_document->textureSets().size(),
                         size,
                         size,
                         core::toString(resolution),

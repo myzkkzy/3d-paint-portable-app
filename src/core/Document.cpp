@@ -1,0 +1,146 @@
+#include "core/Document.h"
+
+#include "core/Channel.h"
+#include "core/NewDocument.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace ppa3d::core {
+
+Layer::Layer(LayerId layer_id, std::string name)
+    : m_id(layer_id)
+    , m_name(std::move(name))
+{}
+
+void Layer::setOpacity(float opacity) noexcept
+{
+    m_opacity = std::isnan(opacity) ? 1.0F : std::clamp(opacity, 0.0F, 1.0F);
+}
+
+bool Layer::isAllocated(Channel channel) const noexcept
+{
+    return m_allocated.at(channelIndex(channel));
+}
+
+bool Layer::allocate(Channel channel) noexcept
+{
+    const std::size_t index = channelIndex(channel);
+    if (m_allocated.at(index)) {
+        return false;
+    }
+    m_allocated.at(index) = true;
+    m_enabled.at(index) = true;
+    return true;
+}
+
+void Layer::release(Channel channel) noexcept
+{
+    m_allocated.at(channelIndex(channel)) = false;
+}
+
+bool Layer::isEnabled(Channel channel) const noexcept
+{
+    return m_enabled.at(channelIndex(channel));
+}
+
+void Layer::setEnabled(Channel channel, bool enabled) noexcept
+{
+    m_enabled.at(channelIndex(channel)) = enabled;
+}
+
+std::size_t Layer::allocatedCount() const noexcept
+{
+    return static_cast<std::size_t>(std::ranges::count(m_allocated, true));
+}
+
+std::size_t TextureSet::indexOf(LayerId layer_id) const noexcept
+{
+    const auto found = std::ranges::find(layers, layer_id, &Layer::id);
+    return static_cast<std::size_t>(std::distance(layers.begin(), found));
+}
+
+Document::Document(TextureResolution resolution) noexcept
+    : m_resolution(resolution)
+{}
+
+Document Document::create(const NewDocumentPlan& plan, std::string_view first_layer_name)
+{
+    Document document(plan.resolution);
+    document.m_textureSets.reserve(plan.textureSets.size());
+    for (const TextureSetPlan& set_plan : plan.textureSets) {
+        TextureSet set{.materialIndex = set_plan.materialIndex,
+                       .name = set_plan.name,
+                       .baseValues = defaultChannelValues(),
+                       .layers = {},
+                       .activeLayer = {}};
+        set.baseValues.at(channelIndex(Channel::BaseColor)) = set_plan.initialBaseColor;
+        document.m_textureSets.push_back(std::move(set));
+        document.addLayer(document.m_textureSets.size() - 1, std::string(first_layer_name), 0);
+    }
+    return document;
+}
+
+LayerId Document::addLayer(std::size_t texture_set, std::string name, std::size_t position)
+{
+    TextureSet& set = m_textureSets.at(texture_set);
+    const LayerId layer_id = issueLayerId();
+    const std::size_t clamped = std::min(position, set.layers.size());
+    set.layers.emplace(std::next(set.layers.begin(), static_cast<std::ptrdiff_t>(clamped)),
+                       layer_id,
+                       std::move(name));
+    set.activeLayer = layer_id;
+    return layer_id;
+}
+
+Layer* Document::findLayer(LayerId layer_id) noexcept
+{
+    for (TextureSet& set : m_textureSets) {
+        const std::size_t index = set.indexOf(layer_id);
+        if (index < set.layers.size()) {
+            return &set.layers.at(index);
+        }
+    }
+    return nullptr;
+}
+
+const Layer* Document::findLayer(LayerId layer_id) const noexcept
+{
+    for (const TextureSet& set : m_textureSets) {
+        const std::size_t index = set.indexOf(layer_id);
+        if (index < set.layers.size()) {
+            return &set.layers.at(index);
+        }
+    }
+    return nullptr;
+}
+
+std::uint64_t Document::allocatedTextureBytes() const noexcept
+{
+    std::uint64_t bytes = 0;
+    for (const TextureSet& set : m_textureSets) {
+        for (const Layer& layer : set.layers) {
+            for (const Channel channel : kChannels) {
+                if (layer.isAllocated(channel)) {
+                    bytes += textureBytes(m_resolution,
+                                          bytesPerTexel(channelFormat(channel)),
+                                          false);
+                }
+            }
+        }
+    }
+    return bytes;
+}
+
+LayerId Document::issueLayerId() noexcept
+{
+    return LayerId{m_nextLayerId++};
+}
+
+} // namespace ppa3d::core
