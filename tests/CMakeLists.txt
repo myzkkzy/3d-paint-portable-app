@@ -7,6 +7,7 @@ add_executable(ppa3d_core_tests
     core/DocumentTest.cpp
     core/LogTest.cpp
     core/MeshTest.cpp
+    core/MeshBvhTest.cpp
     core/NewDocumentTest.cpp
     core/OrbitCameraTest.cpp
     core/LightingTest.cpp
