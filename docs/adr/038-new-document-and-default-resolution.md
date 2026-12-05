@@ -1,6 +1,6 @@
 # ADR-038: モデルを開くと既定の解像度（2K）でドキュメントを作り、解像度は 256〜8K から選べるようにする
 
-- 状態：承認
+- 状態：承認（ベースカラーの塗りつぶし方は [ADR-039](039-document-structure.md) で決定）
 - 日付：2026-12-05
 - 関連：[ADR-005](005-integrated-gpu-baseline.md)（オンボード GPU を基準にする）、[ADR-008](008-pbr-multichannel-layers.md)（テクスチャセットと複数チャンネル）、[ADR-010](010-undo-all-operations-tiles.md)（タイル単位の Undo）、[ADR-012](012-color-space.md)（色空間）、[ADR-029](029-open-model-and-file-dialog.md)（モデルを開く流れ）、[ADR-036](036-uv-overlap-per-material.md)（テクスチャセットの単位）
 
