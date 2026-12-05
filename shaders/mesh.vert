@@ -10,6 +10,8 @@ layout(set = 0, binding = 0) uniform FrameUniforms
     vec4 directionToLight;
     // x：環境光の強さ、y：平行光源の強さ（ADR-028）
     vec4 lightIntensity;
+    // ブラシカーソル（mesh.frag だけが使う）
+    vec4 brushCursor;
 }
 frame;
 

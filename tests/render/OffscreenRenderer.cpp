@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -196,7 +197,8 @@ void OffscreenRenderer::destroy() noexcept
 
 Image OffscreenRenderer::render(rhi::FrameRecorder& recorder,
                                 const rhi::Color& clear_color,
-                                const core::Camera& camera)
+                                const core::Camera& camera,
+                                const std::optional<core::BrushCursor>& brush_cursor)
 {
     if (!m_depth) {
         throw std::runtime_error("The offscreen target has no depth buffer");
@@ -212,7 +214,7 @@ Image OffscreenRenderer::render(rhi::FrameRecorder& recorder,
     begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(m_commandBuffer, &begin_info), "vkBeginCommandBuffer");
-    record(recorder, clear_color, camera);
+    record(recorder, clear_color, camera, brush_cursor);
     check(vkEndCommandBuffer(m_commandBuffer), "vkEndCommandBuffer");
 
     VkCommandBufferSubmitInfo command_info{};
@@ -247,7 +249,8 @@ Image OffscreenRenderer::render(rhi::FrameRecorder& recorder,
 
 void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
                                const rhi::Color& clear_color,
-                               const core::Camera& camera) const
+                               const core::Camera& camera,
+                               const std::optional<core::BrushCursor>& brush_cursor) const
 {
     const VkExtent2D extent{.width = m_desc.width, .height = m_desc.height};
 
@@ -295,7 +298,8 @@ void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
                     rhi::FrameContext{.extent = rhi::Extent2D{.width = extent.width,
                                                               .height = extent.height},
                                       .frameIndex = 0,
-                                      .camera = camera});
+                                      .camera = camera,
+                                      .brushCursor = brush_cursor});
     vkCmdEndRendering(m_commandBuffer);
 
     // 描き終わってから、バッファへ写せる layout に移す

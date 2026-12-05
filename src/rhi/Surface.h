@@ -4,9 +4,11 @@
 //   viewport は Vulkan のヘッダを見られないので、ウィンドウのハンドルは void* で渡し、
 //   バックエンド（rhi::vk::Surface）が実際の surface・swapchain・フレームの同期を持つ。
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace ppa3d::rhi {
 
@@ -36,6 +38,8 @@ struct FrameDesc
     Color clearColor;
     /// 描くときのカメラ（#33。viewport の操作で変わる）。縦横比は描画先の大きさから決める
     core::Camera camera;
+    /// ブラシカーソル（#80、ADR-042。物理ピクセル）。描かなければ空
+    std::optional<core::BrushCursor> brushCursor;
 };
 
 /// 1 フレームの結果（フレーム中の失敗は例外ではなく戻り値で返す）

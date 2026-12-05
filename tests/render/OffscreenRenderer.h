@@ -4,6 +4,7 @@
 //   テスト専用。fence で GPU を待ってから読む（同期の読み戻し）ので、アプリ本体では使わない。
 //   描く中身は Surface と同じ rhi::FrameRecorder（ADR-019、ADR-030）で、描画先だけを画面から画像に替える。
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 #include "render/Image.h"
 #include "rhi/Surface.h"
@@ -47,16 +48,19 @@ public:
     OffscreenRenderer& operator=(OffscreenRenderer&&) = delete;
 
     /// clear_color（リニア）と深度（reverse-Z の 0）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
+    /// brush_cursor はブラシカーソル（#80。描画先の物理ピクセル）。
     /// recorder.prepare に描画先の形式（色と、Device::depthFormat() の深度）を渡してから記録する。失敗したら std::runtime_error を投げる
     [[nodiscard]] Image render(rhi::FrameRecorder& recorder,
                                const rhi::Color& clear_color,
-                               const core::Camera& camera = core::Camera{});
+                               const core::Camera& camera = core::Camera{},
+                               const std::optional<core::BrushCursor>& brush_cursor = std::nullopt);
 
 private:
     void destroy() noexcept;
     void record(rhi::FrameRecorder& recorder,
                 const rhi::Color& clear_color,
-                const core::Camera& camera) const;
+                const core::Camera& camera,
+                const std::optional<core::BrushCursor>& brush_cursor) const;
 
     const rhi::vk::Device* m_device = nullptr;
     OffscreenDesc m_desc;

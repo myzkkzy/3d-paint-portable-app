@@ -650,7 +650,8 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
                            FrameContext{.extent = Extent2D{.width = m_extent.width,
                                                            .height = m_extent.height},
                                         .frameIndex = m_frameIndex,
-                                        .camera = frame.camera});
+                                        .camera = frame.camera,
+                                        .brushCursor = frame.brushCursor});
     }
     vkCmdEndRendering(command_buffer);
 
