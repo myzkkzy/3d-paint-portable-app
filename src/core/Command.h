@@ -1,0 +1,108 @@
+#pragma once
+
+// 編集操作のコマンドと Undo の履歴（#78、ADR-010、ADR-040）
+//   ドキュメントを変える操作はすべてコマンドにし、CommandHistory に入れて取り消し・やり直しできるようにする。
+//   カメラ操作・表示の切替など、ドキュメントを変えない操作は入れない（ADR-010）。
+//   コマンドはレイヤーを ID で指す（レイヤーの並びが変わっても壊れないように）。Qt・Vulkan に依存しない。
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace ppa3d::core {
+
+class Document;
+
+/// コマンドの種類。Undo 履歴パネル（#140）やメニューの表示名は、app がこれから tr() で作る（ADR-011）。
+/// コマンドを足すときに値を足す
+enum class CommandType : std::uint8_t {
+    Stroke, ///< ブラシのストローク（StrokeCommand）
+};
+
+/// 編集操作 1 回分。undo と redo は、ドキュメントを実行の前と後の状態に交互に戻す
+class Command
+{
+public:
+    Command() = default;
+    virtual ~Command() = default;
+
+    Command(const Command&) = delete;
+    Command& operator=(const Command&) = delete;
+    Command(Command&&) = delete;
+    Command& operator=(Command&&) = delete;
+
+    [[nodiscard]] virtual CommandType type() const noexcept = 0;
+
+    /// 初めて実行する（CommandHistory::execute が呼ぶ）。実行できなければ false を返し、何も変えない。
+    /// 既定は redo と同じ
+    [[nodiscard]] virtual bool execute(Document& document)
+    {
+        redo(document);
+        return true;
+    }
+
+    /// 実行の前の状態に戻す
+    virtual void undo(Document& document) = 0;
+    /// 実行の後の状態にする
+    virtual void redo(Document& document) = 0;
+
+    /// 取り消しのために持っているデータの大きさ（バイト。タイルの差分など）。履歴のメモリ上限（N-09、#147）に使う
+    [[nodiscard]] virtual std::size_t memoryBytes() const noexcept { return 0; }
+};
+
+/// Undo の履歴。ドキュメント 1 つに 1 つ持つ
+class CommandHistory
+{
+public:
+    /// command を実行し、成功したら履歴に入れる。実行できなかったら（または command が空なら）false で、何も入れない。
+    /// やり直しの履歴は捨てる
+    bool execute(std::unique_ptr<Command> command, Document& document);
+
+    /// すでにドキュメントに反映した操作を、実行せずに履歴に入れる。
+    /// ストロークのように、操作の途中で直接反映し、終わってからまとめて入れるものに使う（ADR-040）。
+    /// やり直しの履歴は捨てる。command が空なら何もしない
+    void push(std::unique_ptr<Command> command);
+
+    /// 最後の操作を取り消す。取り消せるものが無ければ false
+    bool undo(Document& document);
+    /// 取り消した操作をやり直す。やり直せるものが無ければ false
+    bool redo(Document& document);
+
+    [[nodiscard]] bool canUndo() const noexcept { return m_position > 0; }
+    [[nodiscard]] bool canRedo() const noexcept { return m_position < m_commands.size(); }
+    /// 取り消せる操作の数
+    [[nodiscard]] std::size_t undoCount() const noexcept { return m_position; }
+    /// やり直せる操作の数
+    [[nodiscard]] std::size_t redoCount() const noexcept { return m_commands.size() - m_position; }
+
+    /// 次に取り消す操作（メニューの「Undo ○○」の表示用）。無ければ nullptr
+    [[nodiscard]] const Command* nextUndo() const noexcept;
+    /// 次にやり直す操作。無ければ nullptr
+    [[nodiscard]] const Command* nextRedo() const noexcept;
+
+    /// 履歴をすべて捨てる（新しいドキュメントを開いたときなど）。今の状態を保存済みとみなす
+    void clear() noexcept;
+
+    /// 今の状態を保存済みにする（保存したときに呼ぶ）
+    void markClean() noexcept { m_cleanPosition = m_position; }
+    /// 保存済みの状態と同じか（未保存の変更の確認 #98 に使う）。
+    /// 保存した後に取り消してから別の操作をすると、保存済みの状態には戻れないので false のまま
+    [[nodiscard]] bool isClean() const noexcept { return m_cleanPosition == m_position; }
+
+    /// 履歴の全コマンドの memoryBytes の合計
+    [[nodiscard]] std::size_t memoryBytes() const noexcept;
+
+private:
+    /// やり直しの履歴（m_position から後）を捨てる
+    void dropRedo() noexcept;
+
+    /// 先頭が一番古い。[0, m_position) が実行済み、[m_position, size) が取り消し済み
+    std::vector<std::unique_ptr<Command>> m_commands;
+    std::size_t m_position = 0;
+    /// 保存済みの状態の位置。保存済みの状態に戻れなくなったら空
+    std::optional<std::size_t> m_cleanPosition = 0;
+};
+
+} // namespace ppa3d::core

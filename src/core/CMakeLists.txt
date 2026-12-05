@@ -7,6 +7,8 @@ add_library(ppa3d_core STATIC
     Camera.cpp
     Channel.h
     Channel.cpp
+    Command.h
+    Command.cpp
     Document.h
     Document.cpp
     Lighting.h
@@ -21,6 +23,8 @@ add_library(ppa3d_core STATIC
     OrbitCamera.cpp
     Primitives.h
     Primitives.cpp
+    StrokeCommand.h
+    StrokeCommand.cpp
     StrokeSample.h
     Tangents.h
     Tangents.cpp
