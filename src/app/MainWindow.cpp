@@ -3,6 +3,8 @@
 #include "app/PortableSettings.h"
 #include "core/Bounds.h"
 #include "core/Brush.h"
+#include "core/Channel.h"
+#include "core/Document.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/MeshBvh.h"
@@ -134,7 +136,8 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     // UI 文字列は tr() で書き、元の文字列は英語（ADR-011）。日本語は 1.0 で翻訳ファイルから与える
     m_viewport = new viewport::ViewportWidget(std::move(surface_factory), this);
     setCentralWidget(m_viewport);
-    m_viewport->setBrushRadius(m_brush.radius);
+    m_viewport->setBrush(m_brush);
+    connect(m_viewport, &viewport::ViewportWidget::strokeStarted, this, &MainWindow::prepareStroke);
 
     createMenus();
     createStatusBar();
@@ -190,10 +193,25 @@ void MainWindow::createMenus()
 void MainWindow::stepBrushSize(int steps)
 {
     m_brush.radius = core::stepBrushRadius(m_brush, steps);
-    m_viewport->setBrushRadius(m_brush.radius);
+    m_viewport->setBrush(m_brush);
     // 直径で見せる（画面上の円の大きさ）
     statusBar()->showMessage(tr("Brush size: %1 px").arg(qRound(m_brush.radius * kDiameterPerRadius)),
                              kTransientMessageMs);
+}
+
+void MainWindow::prepareStroke()
+{
+    if (!m_document) {
+        return;
+    }
+    // 塗るレイヤーのベースカラーを、最初に塗るときに確保する（F-17。MVP で塗るのはベースカラーだけ）。
+    // ロックしたレイヤーには塗らない。どのレイヤーに塗るかは render が同じ条件で選ぶ（ADR-044）
+    for (core::TextureSet& texture_set : m_document->textureSets()) {
+        core::Layer* layer = m_document->findLayer(texture_set.activeLayer);
+        if (layer != nullptr && !layer->isLocked()) {
+            static_cast<void>(layer->allocate(core::Channel::BaseColor));
+        }
+    }
 }
 
 void MainWindow::openModel()
@@ -262,6 +280,7 @@ void MainWindow::loadModel(const QString& path)
     // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
     // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
     // モデルを替えた時点で描画からは外れている（MeshRenderer::setModel）
+    m_viewport->setPaintEnabled(false);
     m_document.reset();
     const auto plan = core::planNewDocument(model, uv_report, fittedTextureResolution());
     if (plan) {
@@ -274,6 +293,7 @@ void MainWindow::loadModel(const QString& path)
             m_document.reset();
         }
     }
+    m_viewport->setPaintEnabled(m_document.has_value());
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
     const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));
