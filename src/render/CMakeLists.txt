@@ -3,6 +3,8 @@
 add_library(ppa3d_render STATIC
     MeshRenderer.h
     MeshRenderer.cpp
+    PaintTextures.h
+    PaintTextures.cpp
     ShaderLoading.h
     ShaderLoading.cpp
     TriangleRenderer.h

@@ -11,6 +11,7 @@
 #include "rhi/InitError.h"
 
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
@@ -57,16 +58,11 @@ glm::vec4 brushCursorUniform(const std::optional<core::BrushCursor>& cursor) noe
     return {cursor->center, cursor->radius, cursor->lineWidth};
 }
 
-/// mesh.frag の push constant（区分ごとのマテリアル）
-struct MaterialConstants
-{
-    glm::vec4 baseColor{1.0F};
-};
-
-/// 位置（binding 0）と法線（binding 1）は別のバッファで渡す（core::Mesh と同じ持ち方。ADR-026）
+/// 位置（binding 0）・法線（binding 1）・UV（binding 2）は別のバッファで渡す（core::Mesh と同じ持ち方。ADR-026）
 constexpr std::array kVertexBindings{
     rhi::VertexBinding{.binding = 0, .stride = sizeof(glm::vec3)},
     rhi::VertexBinding{.binding = 1, .stride = sizeof(glm::vec3)},
+    rhi::VertexBinding{.binding = 2, .stride = sizeof(glm::vec2)},
 };
 constexpr std::array kVertexAttributes{
     rhi::VertexAttribute{.location = 0,
@@ -77,11 +73,10 @@ constexpr std::array kVertexAttributes{
                          .binding = 1,
                          .format = rhi::Format::R32G32B32Float,
                          .offset = 0},
-};
-constexpr std::array kPushConstantRanges{
-    rhi::PushConstantRange{.stages = rhi::ShaderStage::Fragment,
-                           .offset = 0,
-                           .size = sizeof(MaterialConstants)},
+    rhi::VertexAttribute{.location = 2,
+                         .binding = 2,
+                         .format = rhi::Format::R32G32Float,
+                         .offset = 0},
 };
 /// set 0：binding 0 にフレームの UBO（カメラは頂点シェーダー、ライティングはフラグメントシェーダーで使う）
 constexpr std::array kFrameLayoutEntries{
@@ -134,12 +129,17 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
     renderer->m_vertexShader = loadShaderOrThrow(device, shader_dir / "mesh.vert.spv");
     renderer->m_fragmentShader = loadShaderOrThrow(device, shader_dir / "mesh.frag.spv");
     log::debug(kLogCategory, "Mesh shaders loaded from {}", shader_dir.string());
+    renderer->m_paint = PaintTextures::create(device, shader_dir);
 
     std::optional<GpuModel> gpu = renderer->uploadModel(model);
     if (!gpu) {
         throwResourceError("the mesh data on the GPU (the model is empty, invalid or too large)");
     }
     renderer->m_model = std::move(*gpu);
+    renderer->m_materials = model.materials;
+    if (!renderer->m_paint->rebuild(renderer->m_materials, nullptr)) {
+        throwResourceError("the composite textures");
+    }
     renderer->createFrameResources();
     return renderer;
 }
@@ -156,6 +156,7 @@ MeshRenderer::~MeshRenderer()
         m_device->destroyBuffer(buffer);
     }
     destroyModel(m_model);
+    m_paint.reset();
     m_device->destroyShader(m_fragmentShader);
     m_device->destroyShader(m_vertexShader);
 }
@@ -176,11 +177,17 @@ std::optional<MeshRenderer::GpuModel> MeshRenderer::uploadModel(const core::Mode
                                   asBytes(mesh.normals),
                                   rhi::BufferUsage::Vertex,
                                   "Mesh normal buffer");
+    // UV の無いモデル（塗れない。ADR-036）は 0 で埋める。合成のテクスチャは 1×1 なので、どこを読んでも同じ色
+    const std::vector<glm::vec2> no_uvs(mesh.hasUvs() ? 0 : mesh.positions.size(), glm::vec2(0.0F));
+    gpu.uvs = createAndUpload(*m_device,
+                              asBytes(mesh.hasUvs() ? mesh.uvs : no_uvs),
+                              rhi::BufferUsage::Vertex,
+                              "Mesh UV buffer");
     gpu.indices = createAndUpload(*m_device,
                                   asBytes(mesh.indices),
                                   rhi::BufferUsage::Index,
                                   "Mesh index buffer");
-    if (!gpu.positions.valid() || !gpu.normals.valid() || !gpu.indices.valid()) {
+    if (!gpu.positions.valid() || !gpu.normals.valid() || !gpu.uvs.valid() || !gpu.indices.valid()) {
         log::error(kLogCategory, "Cannot upload the model to the GPU");
         destroyModel(gpu);
         return std::nullopt;
@@ -190,10 +197,9 @@ std::optional<MeshRenderer::GpuModel> MeshRenderer::uploadModel(const core::Mode
         if (submesh.indexCount == 0) {
             continue;
         }
-        gpu.draws.push_back(
-            DrawRange{.firstIndex = submesh.firstIndex,
-                      .indexCount = submesh.indexCount,
-                      .baseColor = model.materials.at(submesh.materialIndex).baseColor});
+        gpu.draws.push_back(DrawRange{.firstIndex = submesh.firstIndex,
+                                      .indexCount = submesh.indexCount,
+                                      .materialIndex = submesh.materialIndex});
     }
     log::debug(kLogCategory,
                "Mesh uploaded: {} vertices, {} triangles, {} materials",
@@ -207,6 +213,7 @@ void MeshRenderer::destroyModel(const GpuModel& model) noexcept
 {
     // 無効なハンドルは Device が無視する
     m_device->destroyBuffer(model.indices);
+    m_device->destroyBuffer(model.uvs);
     m_device->destroyBuffer(model.normals);
     m_device->destroyBuffer(model.positions);
 }
@@ -224,7 +231,19 @@ bool MeshRenderer::setModel(const core::Model& model)
     }
     destroyModel(m_model);
     m_model = std::move(*gpu);
+    m_materials = model.materials;
+    // 前のドキュメントは前のモデルのものなので外す。作れなかったマテリアルは描かない（理由はログに出す）
+    static_cast<void>(m_paint->rebuild(m_materials, nullptr));
     return true;
+}
+
+bool MeshRenderer::setDocument(const core::Document* document)
+{
+    // 前のフレームが古い合成のテクスチャを読んでいるかもしれないので、GPU の処理の完了を待ってから作り直す
+    if (!m_device->waitIdle()) {
+        return false; // 理由はログに出ている
+    }
+    return m_paint->rebuild(m_materials, document);
 }
 
 void MeshRenderer::createFrameResources()
@@ -275,7 +294,7 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
         m_formats = rhi::RenderTargetFormats{};
     }
 
-    const std::array layouts{m_frameLayout};
+    const std::array layouts{m_frameLayout, m_paint->materialLayout()};
     rhi::GraphicsPipelineDesc desc;
     desc.vertexShader = m_vertexShader;
     desc.fragmentShader = m_fragmentShader;
@@ -284,7 +303,6 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
     desc.vertexBindings = kVertexBindings;
     desc.vertexAttributes = kVertexAttributes;
     desc.bindGroupLayouts = layouts;
-    desc.pushConstantRanges = kPushConstantRanges;
     desc.cullMode = rhi::CullMode::Back;
     desc.name = "Mesh pipeline";
     m_pipeline = m_device->createGraphicsPipeline(desc);
@@ -293,6 +311,12 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
     }
     m_formats = formats;
     return true;
+}
+
+void MeshRenderer::recordOffscreen(rhi::CommandList& commands, const rhi::FrameContext& frame)
+{
+    static_cast<void>(frame);
+    m_paint->recordComposite(commands);
 }
 
 void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& frame)
@@ -325,14 +349,15 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
                                        .height = static_cast<float>(extent.height)});
     commands.setScissor(rhi::Rect2D{.extent = extent});
 
-    const std::array vertex_buffers{m_model.positions, m_model.normals};
+    const std::array vertex_buffers{m_model.positions, m_model.normals, m_model.uvs};
     commands.bindVertexBuffers(0, vertex_buffers);
     commands.bindIndexBuffer(m_model.indices, rhi::IndexType::Uint32);
     for (const DrawRange& draw : m_model.draws) {
-        const MaterialConstants material{.baseColor = draw.baseColor};
-        commands.pushConstants(rhi::ShaderStage::Fragment,
-                               0,
-                               std::as_bytes(std::span(&material, 1)));
+        const rhi::BindGroupHandle material = m_paint->materialGroup(draw.materialIndex);
+        if (!material.valid()) {
+            continue; // 合成のテクスチャを作れなかった（理由はログに出ている）
+        }
+        commands.bindBindGroup(1, material);
         commands.drawIndexed(draw.indexCount, draw.firstIndex, 0);
     }
 }

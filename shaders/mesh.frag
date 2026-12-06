@@ -1,5 +1,6 @@
 #version 460
-// メッシュ（#34、ADR-028）。平行光源＋環境光の拡散反射（Lambert）で、マテリアルの基本色に陰を付ける
+// メッシュ（#34、#81、ADR-028、ADR-043）。平行光源＋環境光の拡散反射（Lambert）で、
+//   マテリアルの合成のテクスチャ（ペイントしたベースカラー）の色に陰を付ける
 //   計算はリニアで行い、swapchain の sRGB 形式が書き込み時に sRGB に戻す（ADR-012）
 //   ブラシカーソル（#80、ADR-042）：画面上の円（ブラシが当たる範囲。ADR-009）の輪を、モデルの表面にだけ重ねる
 
@@ -13,15 +14,12 @@ layout(set = 0, binding = 0) uniform FrameUniforms
 }
 frame;
 
-// 描く区分（Submesh）ごとのマテリアル（rhi/vulkan/MeshRenderer.cpp の MaterialConstants）
-layout(push_constant) uniform MaterialConstants
-{
-    // 基本色（リニア）
-    vec4 baseColor;
-}
-material;
+// 描く区分（Submesh）のマテリアルの合成のテクスチャ（render/PaintTextures.h）。
+//   sRGB の形式なので、読むとリニアになる（ADR-012）。マテリアルの基本色は合成の始めに入っているので、ここでは掛けない
+layout(set = 1, binding = 0) uniform sampler2D base_color_texture;
 
 layout(location = 0) in vec3 in_normal;
+layout(location = 1) in vec2 in_uv;
 
 layout(location = 0) out vec4 out_color;
 
@@ -59,5 +57,6 @@ void main()
     }
     const float lambert = max(dot(normal, frame.directionToLight.xyz), 0.0);
     const float light = frame.lightIntensity.x + frame.lightIntensity.y * lambert;
-    out_color = vec4(drawBrushCursor(material.baseColor.rgb * light), material.baseColor.a);
+    const vec4 base_color = texture(base_color_texture, in_uv);
+    out_color = vec4(drawBrushCursor(base_color.rgb * light), base_color.a);
 }
