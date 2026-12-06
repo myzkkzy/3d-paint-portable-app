@@ -52,6 +52,11 @@ inline constexpr TextureResolution kDefaultTextureResolution = TextureResolution
 /// 1 辺の画素数（"2048" など）を受け付ける。前後の空白は無視する。それ以外は nullopt
 [[nodiscard]] std::optional<TextureResolution> parseTextureResolution(std::string_view text);
 
+/// requested を、1 辺が max_size 以下になるまで下げた解像度（GPU の上限 maxImageDimension2D に合わせる。#81）。
+/// requested が収まればそのまま。どれも収まらなければ一番小さい解像度
+[[nodiscard]] TextureResolution fitTextureResolution(TextureResolution requested,
+                                                     std::uint32_t max_size) noexcept;
+
 /// テクスチャ 1 枚の大きさ（バイト）。mipmaps なら、1×1 までのミップマップを含める
 [[nodiscard]] std::uint64_t textureBytes(TextureResolution resolution,
                                          std::uint32_t bytes_per_texel,

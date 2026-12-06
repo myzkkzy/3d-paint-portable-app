@@ -84,6 +84,17 @@ std::optional<TextureResolution> parseTextureResolution(std::string_view text)
     return std::nullopt;
 }
 
+TextureResolution fitTextureResolution(TextureResolution requested, std::uint32_t max_size) noexcept
+{
+    TextureResolution fitted = kTextureResolutions.front();
+    for (const TextureResolution resolution : kTextureResolutions) {
+        if (resolution <= requested && textureSize(resolution) <= max_size) {
+            fitted = resolution;
+        }
+    }
+    return fitted;
+}
+
 std::uint64_t textureBytes(TextureResolution resolution,
                            std::uint32_t bytes_per_texel,
                            bool mipmaps) noexcept
