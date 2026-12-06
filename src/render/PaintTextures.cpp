@@ -30,12 +30,18 @@ constexpr std::string_view kLogCategory = "render";
 
 /// 合成のテクスチャの形式（ベースカラー。ADR-012）
 constexpr rhi::Format kCompositeFormat = rhi::Format::R8G8B8A8Srgb;
+/// ストロークのマスクの形式（濃さ 0〜1）
+constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
+/// MVP で塗るチャンネル
+constexpr core::Channel kPaintChannel = core::Channel::BaseColor;
 
 /// composite.frag の push constant（レイヤーごと）
 struct LayerConstants
 {
     /// x：不透明度
     glm::vec4 opacity{1.0F};
+    /// rgb：ストロークの色（リニア）、a：ストロークの不透明度（塗っていなければ 0）
+    glm::vec4 stroke{0.0F};
 };
 
 constexpr std::array kPushConstantRanges{
@@ -43,9 +49,18 @@ constexpr std::array kPushConstantRanges{
                            .offset = 0,
                            .size = sizeof(LayerConstants)},
 };
-/// binding 0 にテクスチャとサンプラー（メッシュの set 1、合成の set 0 で同じ形）
-constexpr std::array kTextureLayoutEntries{
+/// メッシュの set 1：binding 0 に合成のテクスチャ
+constexpr std::array kMaterialLayoutEntries{
     rhi::BindGroupLayoutEntry{.binding = 0,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+};
+/// 合成の set 0：binding 0 にレイヤー、binding 1 にストロークのマスク
+constexpr std::array kLayerLayoutEntries{
+    rhi::BindGroupLayoutEntry{.binding = 0,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+    rhi::BindGroupLayoutEntry{.binding = 1,
                               .type = rhi::BindingType::SampledTexture,
                               .stages = rhi::ShaderStage::Fragment},
 };
@@ -77,17 +92,55 @@ rhi::Color toColor(const glm::vec4& value) noexcept
     return rhi::Color{.r = value.r, .g = value.g, .b = value.b, .a = value.a};
 }
 
-/// texture をサンプラーと組にして、layout（kTextureLayoutEntries）の BindGroup を作る
-rhi::BindGroupHandle createTextureGroup(rhi::Device& device,
-                                        rhi::BindGroupLayoutHandle layout,
-                                        rhi::TextureHandle texture,
-                                        rhi::SamplerHandle sampler,
-                                        std::string_view name)
+/// メッシュの set 1 の BindGroup（合成のテクスチャ）
+rhi::BindGroupHandle createMaterialGroup(rhi::Device& device,
+                                         rhi::BindGroupLayoutHandle layout,
+                                         rhi::TextureHandle texture,
+                                         rhi::SamplerHandle sampler,
+                                         std::string_view name)
 {
     const std::array entries{
         rhi::BindGroupEntry{.binding = 0, .texture = texture, .sampler = sampler},
     };
     return device.createBindGroup(layout, entries, name);
+}
+
+/// 合成の set 0 に結び付けるテクスチャ
+struct LayerBinding
+{
+    rhi::TextureHandle layer;
+    rhi::TextureHandle mask;
+};
+
+/// 合成の set 0 の BindGroup（レイヤーとストロークのマスク）
+rhi::BindGroupHandle createLayerGroup(rhi::Device& device,
+                                      rhi::BindGroupLayoutHandle layout,
+                                      const LayerBinding& binding,
+                                      rhi::SamplerHandle sampler,
+                                      std::string_view name)
+{
+    const std::array entries{
+        rhi::BindGroupEntry{.binding = 0, .texture = binding.layer, .sampler = sampler},
+        rhi::BindGroupEntry{.binding = 1, .texture = binding.mask, .sampler = sampler},
+    };
+    return device.createBindGroup(layout, entries, name);
+}
+
+/// 描画先にもでき、シェーダーから読めるテクスチャ（ミップマップなし）を作る
+rhi::TextureHandle createPaintTexture(rhi::Device& device,
+                                      rhi::Format format,
+                                      std::uint32_t size,
+                                      std::string_view name,
+                                      rhi::TextureUsage extra_usage = rhi::TextureUsage::None)
+{
+    return device.createTexture(rhi::TextureDesc{.width = size,
+                                                 .height = size,
+                                                 .format = format,
+                                                 .usage = rhi::TextureUsage::Sampled
+                                                          | rhi::TextureUsage::ColorTarget
+                                                          | extra_usage,
+                                                 .mipLevels = 1,
+                                                 .name = name});
 }
 
 } // namespace
@@ -104,6 +157,8 @@ PaintTextures::~PaintTextures()
 {
     // 使う側から順に壊す：テクスチャと BindGroup → pipeline → layout → サンプラー → シェーダー
     destroyTextures();
+    m_device->destroyTexture(m_emptyMask);
+    m_device->destroyPipeline(m_commitPipeline);
     m_device->destroyPipeline(m_pipeline);
     m_device->destroyBindGroupLayout(m_layerLayout);
     m_device->destroyBindGroupLayout(m_materialLayout);
@@ -130,12 +185,17 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     if (!m_meshSampler.valid() || !m_layerSampler.valid()) {
         throwResourceError("samplers");
     }
-    m_materialLayout = m_device->createBindGroupLayout(kTextureLayoutEntries,
+    m_materialLayout = m_device->createBindGroupLayout(kMaterialLayoutEntries,
                                                        "Paint material bind group layout");
-    m_layerLayout = m_device->createBindGroupLayout(kTextureLayoutEntries,
+    m_layerLayout = m_device->createBindGroupLayout(kLayerLayoutEntries,
                                                     "Paint layer bind group layout");
     if (!m_materialLayout.valid() || !m_layerLayout.valid()) {
         throwResourceError("bind group layouts");
+    }
+    // 作った直後は透明な黒（0）なので、塗っていないレイヤーのマスクにそのまま使える
+    m_emptyMask = createPaintTexture(*m_device, kMaskFormat, 1, "Paint empty stroke mask");
+    if (!m_emptyMask.valid()) {
+        throwResourceError("the empty stroke mask");
     }
 
     const std::array layouts{m_layerLayout};
@@ -148,8 +208,12 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     desc.blend = rhi::BlendState::AlphaBlend;
     desc.name = "Paint composite pipeline";
     m_pipeline = m_device->createGraphicsPipeline(desc);
-    if (!m_pipeline.valid()) {
-        throwResourceError("the composite pipeline");
+    // 塗り終わったときの書き込みは、レイヤーとストロークを重ねた結果で上書きする
+    desc.blend = rhi::BlendState::None;
+    desc.name = "Paint stroke commit pipeline";
+    m_commitPipeline = m_device->createGraphicsPipeline(desc);
+    if (!m_pipeline.valid() || !m_commitPipeline.valid()) {
+        throwResourceError("the composite pipelines");
     }
 }
 
@@ -169,11 +233,11 @@ std::optional<PaintTextures::Composite> PaintTextures::createComposite(std::uint
         return std::nullopt;
     }
     const std::string group_name = std::format("Paint material bind group {}", material);
-    composite.group = createTextureGroup(*m_device,
-                                         m_materialLayout,
-                                         composite.texture,
-                                         m_meshSampler,
-                                         group_name);
+    composite.group = createMaterialGroup(*m_device,
+                                          m_materialLayout,
+                                          composite.texture,
+                                          m_meshSampler,
+                                          group_name);
     if (!composite.group.valid()) {
         destroyComposite(composite);
         return std::nullopt;
@@ -196,6 +260,16 @@ void PaintTextures::destroyLayerTexture(const LayerTexture& layer) noexcept
 
 void PaintTextures::destroyTextures() noexcept
 {
+    m_strokeTargets.clear();
+    for (const auto& [layer, group] : m_strokeGroups) {
+        m_device->destroyBindGroup(group);
+    }
+    m_strokeGroups.clear();
+    for (const StrokeTextures& stroke : m_strokeTextures) {
+        m_device->destroyTexture(stroke.scratch);
+        m_device->destroyTexture(stroke.mask);
+    }
+    m_strokeTextures.clear();
     for (const Composite& composite : m_composites) {
         destroyComposite(composite);
     }
@@ -222,6 +296,9 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
                    document_size,
                    m_device->maxTextureDimension());
         m_document = nullptr;
+    }
+    if (m_document != nullptr) {
+        m_strokeTextures.resize(m_document->textureSets().size());
     }
 
     bool succeeded = true;
@@ -252,10 +329,9 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
             composite = Composite{}; // 描かない（番号をそろえるために空で入れる）
         }
         const auto& material_color = materials[material].baseColor;
-        composite->baseColor = texture_set
-                                   ? m_document->textureSets()[*texture_set]
-                                         .baseValues[core::channelIndex(core::Channel::BaseColor)]
-                                   : material_color;
+        composite->baseColor = texture_set ? m_document->textureSets()[*texture_set]
+                                                 .baseValues[core::channelIndex(kPaintChannel)]
+                                           : material_color;
         composite->textureSet = texture_set;
         composite->dirty = true;
         m_composites.push_back(*composite);
@@ -282,22 +358,20 @@ rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, cor
                                                  static_cast<std::uint32_t>(layer_id),
                                                  core::channelName(channel));
     LayerTexture layer;
-    layer.texture = m_device->createTexture(
-        rhi::TextureDesc{.width = size,
-                         .height = size,
-                         .format = toRhiFormat(core::channelFormat(channel)),
-                         .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::ColorTarget,
-                         .mipLevels = 1,
-                         .name = texture_name});
+    // 塗り終わったときに書き込み用のテクスチャから写すので、写す先にもなる（作った Texture はいつも写せる）
+    layer.texture = createPaintTexture(*m_device,
+                                       toRhiFormat(core::channelFormat(channel)),
+                                       size,
+                                       texture_name);
     if (layer.texture.valid()) {
         const std::string group_name = std::format("Paint layer {} {} bind group",
                                                    static_cast<std::uint32_t>(layer_id),
                                                    core::channelName(channel));
-        layer.group = createTextureGroup(*m_device,
-                                         m_layerLayout,
-                                         layer.texture,
-                                         m_layerSampler,
-                                         group_name);
+        layer.group = createLayerGroup(*m_device,
+                                       m_layerLayout,
+                                       LayerBinding{.layer = layer.texture, .mask = m_emptyMask},
+                                       m_layerSampler,
+                                       group_name);
     }
     if (!layer.texture.valid() || !layer.group.valid()) {
         log::error(kLogCategory, "Cannot create the texture of {}", texture_name);
@@ -331,6 +405,125 @@ void PaintTextures::markAllDirty() noexcept
     }
 }
 
+const PaintTextures::StrokeTextures* PaintTextures::ensureStrokeTextures(std::size_t texture_set)
+{
+    StrokeTextures& stroke = m_strokeTextures.at(texture_set);
+    if (stroke.mask.valid() && stroke.scratch.valid()) {
+        return &stroke;
+    }
+    const std::uint32_t size = core::textureSize(m_document->resolution());
+    const std::string mask_name = std::format("Paint stroke mask {}", texture_set);
+    const std::string scratch_name = std::format("Paint stroke scratch {}", texture_set);
+    stroke.mask = createPaintTexture(*m_device, kMaskFormat, size, mask_name);
+    stroke.scratch = createPaintTexture(*m_device,
+                                        toRhiFormat(core::channelFormat(kPaintChannel)),
+                                        size,
+                                        scratch_name,
+                                        rhi::TextureUsage::TransferSource);
+    if (!stroke.mask.valid() || !stroke.scratch.valid()) {
+        log::error(kLogCategory, "Cannot create the stroke textures of texture set {}", texture_set);
+        m_device->destroyTexture(stroke.scratch);
+        m_device->destroyTexture(stroke.mask);
+        stroke = StrokeTextures{};
+        return nullptr;
+    }
+    return &stroke;
+}
+
+rhi::BindGroupHandle PaintTextures::ensureStrokeGroup(core::LayerId layer, rhi::TextureHandle mask)
+{
+    if (const auto found = m_strokeGroups.find(layer); found != m_strokeGroups.end()) {
+        return found->second;
+    }
+    const std::string group_name = std::format("Paint stroke bind group {}",
+                                               static_cast<std::uint32_t>(layer));
+    const rhi::BindGroupHandle group
+        = createLayerGroup(*m_device,
+                           m_layerLayout,
+                           LayerBinding{.layer = layerTexture(layer, kPaintChannel), .mask = mask},
+                           m_layerSampler,
+                           group_name);
+    if (group.valid()) {
+        m_strokeGroups.emplace(layer, group);
+    }
+    return group;
+}
+
+bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
+{
+    m_strokeTargets.clear();
+    if (m_document == nullptr) {
+        return false;
+    }
+    m_stroke = glm::vec4(color, opacity);
+    const auto& sets = m_document->textureSets();
+    for (std::size_t i = 0; i < sets.size(); ++i) {
+        const core::Layer* layer = m_document->findLayer(sets[i].activeLayer);
+        if (layer == nullptr || layer->isLocked() || !layer->isAllocated(kPaintChannel)) {
+            continue;
+        }
+        const StrokeTextures* stroke = ensureStrokeTextures(i);
+        if (stroke == nullptr || !ensureLayerTexture(layer->id(), kPaintChannel).valid()
+            || !ensureStrokeGroup(layer->id(), stroke->mask).valid()) {
+            continue; // 理由はログに出ている
+        }
+        m_strokeTargets.push_back(StrokeTarget{.textureSet = i,
+                                               .materialIndex = sets[i].materialIndex,
+                                               .layer = layer->id(),
+                                               .mask = stroke->mask});
+    }
+    return isStroking();
+}
+
+void PaintTextures::recordClearMasks(rhi::CommandList& commands)
+{
+    for (const StrokeTarget& target : m_strokeTargets) {
+        if (commands.beginRendering(
+                rhi::TextureRenderDesc{.target = target.mask,
+                                       .clearColor = rhi::Color{.r = 0.0F, .a = 0.0F},
+                                       .depthTarget = rhi::TextureHandle{},
+                                       .clearDepth = std::nullopt})) {
+            commands.endRendering();
+        }
+    }
+}
+
+void PaintTextures::markStrokeDirty() noexcept
+{
+    for (const StrokeTarget& target : m_strokeTargets) {
+        markDirty(target.textureSet);
+    }
+}
+
+void PaintTextures::recordCommitStroke(rhi::CommandList& commands)
+{
+    // レイヤーとストロークを重ねた結果を書き込み用のテクスチャに描き、レイヤーに写す
+    // （レイヤーを読みながら同じレイヤーには描けないため）
+    for (const StrokeTarget& target : m_strokeTargets) {
+        const rhi::TextureHandle scratch = m_strokeTextures.at(target.textureSet).scratch;
+        const rhi::TextureHandle layer = layerTexture(target.layer, kPaintChannel);
+        const auto group = m_strokeGroups.find(target.layer);
+        if (group == m_strokeGroups.end()
+            || !commands.beginRendering(rhi::TextureRenderDesc{.target = scratch,
+                                                               .clearColor = rhi::Color{},
+                                                               .depthTarget = rhi::TextureHandle{},
+                                                               .clearDepth = std::nullopt})) {
+            continue;
+        }
+        const LayerConstants constants{.opacity = glm::vec4(1.0F), .stroke = m_stroke};
+        commands.bindPipeline(m_commitPipeline);
+        commands.bindBindGroup(0, group->second);
+        commands.pushConstants(rhi::ShaderStage::Fragment,
+                               0,
+                               std::as_bytes(std::span(&constants, 1)));
+        commands.draw(3, 0);
+        commands.endRendering();
+        commands.copyTexture(rhi::TextureCopy{.source = scratch, .destination = layer});
+        markDirty(target.textureSet);
+    }
+    m_strokeTargets.clear();
+}
+
 void PaintTextures::recordComposite(rhi::CommandList& commands)
 {
     for (Composite& composite : m_composites) {
@@ -340,11 +533,13 @@ void PaintTextures::recordComposite(rhi::CommandList& commands)
         // ベースの値で塗りつぶしてから、レイヤーを下から重ねる（ADR-039）
         if (!commands.beginRendering(
                 rhi::TextureRenderDesc{.target = composite.texture,
-                                       .clearColor = toColor(composite.baseColor)})) {
+                                       .clearColor = toColor(composite.baseColor),
+                                       .depthTarget = rhi::TextureHandle{},
+                                       .clearDepth = std::nullopt})) {
             continue; // 理由はログに出ている
         }
         if (composite.textureSet && m_document != nullptr) {
-            drawLayers(commands, m_document->textureSets().at(*composite.textureSet));
+            drawLayers(commands, *composite.textureSet);
         }
         commands.endRendering();
         commands.generateMipmaps(composite.texture);
@@ -352,26 +547,39 @@ void PaintTextures::recordComposite(rhi::CommandList& commands)
     }
 }
 
-void PaintTextures::drawLayers(rhi::CommandList& commands, const core::TextureSet& texture_set) const
+rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set, core::LayerId layer) const
 {
-    constexpr core::Channel kChannel = core::Channel::BaseColor;
+    for (const StrokeTarget& target : m_strokeTargets) {
+        if (target.textureSet == texture_set && target.layer == layer) {
+            const auto found = m_strokeGroups.find(layer);
+            return found != m_strokeGroups.end() ? found->second : rhi::BindGroupHandle{};
+        }
+    }
+    const auto found = m_layers.find(LayerKey{layer, kPaintChannel});
+    return found != m_layers.end() ? found->second.group : rhi::BindGroupHandle{};
+}
+
+void PaintTextures::drawLayers(rhi::CommandList& commands, std::size_t texture_set) const
+{
     bool pipeline_bound = false;
-    for (const core::Layer& layer : texture_set.layers) {
-        if (!layer.isVisible() || !layer.isAllocated(kChannel) || !layer.isEnabled(kChannel)
-            || layer.opacity() <= 0.0F) {
+    for (const core::Layer& layer : m_document->textureSets().at(texture_set).layers) {
+        if (!layer.isVisible() || !layer.isAllocated(kPaintChannel)
+            || !layer.isEnabled(kPaintChannel) || layer.opacity() <= 0.0F) {
             continue;
         }
-        const auto found = m_layers.find(LayerKey{layer.id(), kChannel});
-        if (found == m_layers.end()) {
+        const rhi::BindGroupHandle group = layerGroup(texture_set, layer.id());
+        if (!group.valid()) {
             continue; // 確保済みでも、まだテクスチャを作っていない（塗っていない）
         }
         if (!pipeline_bound) {
             commands.bindPipeline(m_pipeline);
             pipeline_bound = true;
         }
+        // 塗っている最中のレイヤーなら、マスクでストロークの色を重ねる（それ以外はマスクが 0）。
         // 重ね方は通常だけ（ほかの重ね方は #92）
-        const LayerConstants constants{.opacity = glm::vec4(layer.opacity(), 0.0F, 0.0F, 0.0F)};
-        commands.bindBindGroup(0, found->second.group);
+        const LayerConstants constants{.opacity = glm::vec4(layer.opacity(), 0.0F, 0.0F, 0.0F),
+                                       .stroke = m_stroke};
+        commands.bindBindGroup(0, group);
         commands.pushConstants(rhi::ShaderStage::Fragment,
                                0,
                                std::as_bytes(std::span(&constants, 1)));
