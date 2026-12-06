@@ -7,7 +7,9 @@
 //   カメラの操作（#33、ADR-027）：マウスの入力をここで core::OrbitCamera の操作に直し、
 //   カメラを rhi::FrameDesc に載せて描く。
 //   ブラシカーソル（#80、ADR-042）：マウスの位置からレイを飛ばし、モデル（core::MeshBvh）に当たるときだけ、
-//   画面上の円（ブラシの半径）を rhi::FrameDesc に載せる。描くたびに今のカメラで求め直す
+//   画面上の円（ブラシの半径）を rhi::FrameDesc に載せる。描くたびに今のカメラで求め直す。
+//   ペイント（#82、ADR-044）：左ボタンのドラッグでストロークを描く。マウスの位置ごとにスタンプを当てて、
+//   次に描くフレームの rhi::FrameDesc に載せる（塗るのは render）。ストロークの間はカメラを動かさない
 
 #include "core/Bounds.h"
 #include "core/Brush.h"
@@ -17,6 +19,8 @@
 
 #include <QPointF>
 #include <QWidget>
+
+#include <glm/vec2.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -62,16 +66,28 @@ public:
     /// マウスの下の面を求める BVH（表示しているモデルから作ったもの）。ブラシカーソルを出すかを決めるのに使う
     void setPickingBvh(core::MeshBvh bvh);
 
-    /// ブラシの半径（論理ピクセル）。範囲に収めて使う
-    void setBrushRadius(float radius);
-    [[nodiscard]] float brushRadius() const noexcept { return m_brushRadius; }
+    /// ブラシの設定（半径は論理ピクセル）。範囲に収めて使う。塗っている最中なら、次のストロークから使う
+    void setBrush(const core::Brush& brush);
+    [[nodiscard]] const core::Brush& brush() const noexcept { return m_brush; }
+
+    /// 左ボタンのドラッグで塗るか（塗れるドキュメントがあるときだけ true にする）。
+    /// false にしたとき塗っている最中なら、そのストロークを終える
+    void setPaintEnabled(bool enabled);
+    [[nodiscard]] bool isPaintEnabled() const noexcept { return m_paintEnabled; }
 
     /// マウスのドラッグで何をするか
     enum class DragMode : std::uint8_t {
         None,
         Orbit, ///< 中ボタン、Alt＋左ボタン
         Pan,   ///< Shift＋中ボタン、右ボタン
+        Paint, ///< 左ボタン（塗れるとき）
     };
+
+signals:
+    /// ストロークを始める直前（塗るレイヤーのチャンネルを確保するのに使う。この後のフレームで塗り始める）
+    void strokeStarted();
+    /// ストロークを終えた（終わりを載せたフレームを描いた後とは限らない）
+    void strokeFinished();
 
 protected:
     bool event(QEvent* event) override;
@@ -93,6 +109,14 @@ private:
     /// 今のマウスの位置とカメラで描くブラシカーソル（物理ピクセル）。
     /// マウスが外にある・カメラを動かしている・モデルに当たらなければ空
     [[nodiscard]] std::optional<core::BrushCursor> brushCursor() const;
+    /// position（論理ピクセル）でストロークを始める
+    void beginStroke(QPointF position);
+    /// position（論理ピクセル）にスタンプを足す
+    void continueStroke(QPointF position);
+    /// ストロークを終える（次のフレームで、塗った分をレイヤーに書き込む）
+    void endStroke();
+    /// 次に描くフレームのストローク（無ければ作る）
+    core::StrokeFrame& pendingStroke();
 
     SurfaceFactory m_surfaceFactory;
     std::unique_ptr<rhi::Surface> m_surface;
@@ -109,7 +133,14 @@ private:
     /// ビューポートの上にあるマウスの位置（論理ピクセル）。外に出たら空
     std::optional<QPointF> m_hoverPosition;
     core::MeshBvh m_pickingBvh;
-    float m_brushRadius = core::kDefaultBrushRadius;
+    core::Brush m_brush;
+    /// 塗っているストロークのブラシ（ストロークの間は変えない）
+    core::Brush m_strokeBrush;
+    bool m_paintEnabled = false;
+    /// 前にスタンプを当てた所（物理ピクセル。同じ所に続けて当てない）
+    glm::vec2 m_lastStamp{0.0F};
+    /// 次に描くフレームに載せるストローク（塗っていないフレームでは空）
+    std::optional<core::StrokeFrame> m_pendingStroke;
 };
 
 } // namespace ppa3d::viewport
