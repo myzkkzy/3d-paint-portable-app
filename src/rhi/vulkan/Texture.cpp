@@ -31,11 +31,22 @@ bool supportsMipmapBlit(const Device& device, VkFormat format)
 
 } // namespace
 
+bool isDepthFormat(VkFormat format) noexcept
+{
+    return format == VK_FORMAT_D16_UNORM || format == VK_FORMAT_X8_D24_UNORM_PACK32
+           || format == VK_FORMAT_D32_SFLOAT;
+}
+
 std::uint32_t texelSize(VkFormat format) noexcept
 {
     switch (format) {
     case VK_FORMAT_R8_UNORM:
         return 1;
+    case VK_FORMAT_D16_UNORM:
+        return 2;
+    case VK_FORMAT_X8_D24_UNORM_PACK32:
+    case VK_FORMAT_D32_SFLOAT:
+        return 4;
     case VK_FORMAT_R8G8_UNORM:
     case VK_FORMAT_R16_UNORM:
         return 2;
@@ -69,7 +80,8 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
                    static_cast<int>(desc.format));
         return std::nullopt;
     }
-    std::uint32_t mip_levels = desc.mipLevels == 0 ? 1U : desc.mipLevels;
+    const bool depth = isDepthFormat(desc.format);
+    std::uint32_t mip_levels = desc.mipLevels == 0 || depth ? 1U : desc.mipLevels;
     if (mip_levels > 1 && !supportsMipmapBlit(device, desc.format)) {
         log::warning(kLogCategory,
                      "Texture {}: the GPU cannot blit format {}, so it has no mipmaps",
@@ -106,6 +118,8 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
     texture.m_height = desc.height;
     texture.m_mipLevels = mip_levels;
     texture.m_colorTarget = (desc.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
+    texture.m_depthTarget = (desc.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+    texture.m_aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     texture.m_name = desc.name;
 
     VkResult result = vmaCreateImage(device.allocator(),
@@ -132,7 +146,7 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
     view_info.image = texture.m_image;
     view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view_info.format = desc.format;
-    view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    view_info.subresourceRange.aspectMask = texture.m_aspect;
     view_info.subresourceRange.levelCount = mip_levels;
     view_info.subresourceRange.layerCount = 1;
     result = vkCreateImageView(device.handle(), &view_info, nullptr, &texture.m_view);
@@ -191,6 +205,8 @@ Texture::Texture(Texture&& other) noexcept
     , m_height(std::exchange(other.m_height, 0))
     , m_mipLevels(std::exchange(other.m_mipLevels, 1))
     , m_colorTarget(std::exchange(other.m_colorTarget, false))
+    , m_depthTarget(std::exchange(other.m_depthTarget, false))
+    , m_aspect(std::exchange(other.m_aspect, VK_IMAGE_ASPECT_COLOR_BIT))
     , m_name(std::move(other.m_name))
 {}
 
@@ -209,6 +225,8 @@ Texture& Texture::operator=(Texture&& other) noexcept
         m_height = std::exchange(other.m_height, 0);
         m_mipLevels = std::exchange(other.m_mipLevels, 1);
         m_colorTarget = std::exchange(other.m_colorTarget, false);
+        m_depthTarget = std::exchange(other.m_depthTarget, false);
+        m_aspect = std::exchange(other.m_aspect, VK_IMAGE_ASPECT_COLOR_BIT);
         m_name = std::move(other.m_name);
     }
     return *this;

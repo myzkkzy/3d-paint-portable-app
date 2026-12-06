@@ -48,19 +48,21 @@ public:
     OffscreenRenderer& operator=(OffscreenRenderer&&) = delete;
 
     /// clear_color（リニア）と深度（reverse-Z の 0）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
-    /// brush_cursor はブラシカーソル（#80。描画先の物理ピクセル）。
+    /// brush_cursor はブラシカーソル（#80。描画先の物理ピクセル）、stroke はこのフレームで塗るストローク（#82）。
     /// recorder.prepare に描画先の形式（色と、Device::depthFormat() の深度）を渡してから記録する。失敗したら std::runtime_error を投げる
     [[nodiscard]] Image render(rhi::FrameRecorder& recorder,
                                const rhi::Color& clear_color,
                                const core::Camera& camera = core::Camera{},
-                               const std::optional<core::BrushCursor>& brush_cursor = std::nullopt);
+                               const std::optional<core::BrushCursor>& brush_cursor = std::nullopt,
+                               const std::optional<core::StrokeFrame>& stroke = std::nullopt);
 
 private:
     void destroy() noexcept;
     void record(rhi::FrameRecorder& recorder,
                 const rhi::Color& clear_color,
                 const core::Camera& camera,
-                const std::optional<core::BrushCursor>& brush_cursor) const;
+                const std::optional<core::BrushCursor>& brush_cursor,
+                const std::optional<core::StrokeFrame>& stroke) const;
 
     const rhi::vk::Device* m_device = nullptr;
     OffscreenDesc m_desc;

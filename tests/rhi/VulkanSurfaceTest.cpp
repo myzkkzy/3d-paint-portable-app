@@ -112,7 +112,8 @@ public:
                          .height = static_cast<std::uint32_t>(rect.bottom - rect.top),
                          .clearColor = color,
                          .camera = ppa3d::core::Camera{},
-                         .brushCursor = std::nullopt};
+                         .brushCursor = std::nullopt,
+                         .stroke = std::nullopt};
     }
 
 private:

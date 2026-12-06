@@ -29,6 +29,8 @@ struct FrameContext
     core::Camera camera;
     /// ブラシカーソル（#80、ADR-042。物理ピクセル）。モデルの上にマウスが無ければ空
     std::optional<core::BrushCursor> brushCursor;
+    /// このフレームで塗るストローク（#82、ADR-044）。塗らなければ空。recordOffscreen で塗る
+    std::optional<core::StrokeFrame> stroke;
 };
 
 /// dynamic rendering の内側の描画を記録する（描く中身）。

@@ -52,6 +52,8 @@ public:
         = 0;
     /// 作れるテクスチャの幅・高さの最大（maxImageDimension2D。Vulkan 1.3 が保証するのは 4096 以上）
     [[nodiscard]] virtual std::uint32_t maxTextureDimension() const noexcept = 0;
+    /// 深度のテクスチャ・深度バッファの形式（深度の描画先にでき、シェーダーから読める。#82）
+    [[nodiscard]] virtual Format depthTextureFormat() const noexcept = 0;
 
     // サンプラー
 

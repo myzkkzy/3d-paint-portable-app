@@ -32,6 +32,8 @@ struct FrameDesc
     core::Camera camera;
     /// ブラシカーソル（#80、ADR-042。物理ピクセル）。描かなければ空
     std::optional<core::BrushCursor> brushCursor;
+    /// このフレームで塗るストローク（#82、ADR-044）。塗らなければ空
+    std::optional<core::StrokeFrame> stroke;
 };
 
 /// 1 フレームの結果（フレーム中の失敗は例外ではなく戻り値で返す）

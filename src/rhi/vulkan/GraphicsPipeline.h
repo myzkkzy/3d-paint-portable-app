@@ -4,6 +4,8 @@
 //   dynamic rendering 用（VkPipelineRenderingCreateInfo で描画先の形式を渡す。RenderPass は使わない）。
 //   viewport と scissor は動的に設定する（描画先の大きさが変わっても作り直さない）。
 
+#include "rhi/Types.h"
+
 #include <volk.h>
 
 #include <optional>
@@ -34,8 +36,8 @@ struct GraphicsPipelineDesc
     std::span<const VkPushConstantRange> pushConstantRanges;
     /// 隠す面（VK_CULL_MODE_BACK_BIT で裏向きの面を描かない）。表は反時計回り（glTF と同じ。ADR-025）
     VkCullModeFlags cullMode = VK_CULL_MODE_NONE;
-    /// 不透明度で重ねるか（false なら上書き。rhi::BlendState::AlphaBlend）
-    bool alphaBlend = false;
+    /// 色の混ぜ方（None なら上書き）
+    BlendState blend = BlendState::None;
     /// デバッグ用の名前（debug utils）
     std::string_view name;
 };

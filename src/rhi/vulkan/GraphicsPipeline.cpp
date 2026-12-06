@@ -94,11 +94,12 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-    // 既定は上書き。alphaBlend なら、色は src × a + dst × (1 − a)、不透明度は a + dst × (1 − a)
+    // 既定は上書き。AlphaBlend なら、色は src × a + dst × (1 − a)、不透明度は a + dst × (1 − a)。
+    // Max なら成分ごとに大きいほう（係数は使わない）
     VkPipelineColorBlendAttachmentState blend_attachment{};
     blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
                                       | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    if (desc.alphaBlend) {
+    if (desc.blend == BlendState::AlphaBlend) {
         blend_attachment.blendEnable = VK_TRUE;
         blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -106,10 +107,20 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
         blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (desc.blend == BlendState::Max) {
+        blend_attachment.blendEnable = VK_TRUE;
+        blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend_attachment.colorBlendOp = VK_BLEND_OP_MAX;
+        blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend_attachment.alphaBlendOp = VK_BLEND_OP_MAX;
     }
+    // 深度だけに描くパイプライン（#82）は色の描画先を持たない
+    const bool has_color = desc.colorFormat != VK_FORMAT_UNDEFINED;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
+    blend.attachmentCount = has_color ? 1 : 0;
     blend.pAttachments = &blend_attachment;
 
     const std::array<VkDynamicState, 2> dynamic_states{VK_DYNAMIC_STATE_VIEWPORT,
@@ -122,7 +133,7 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     // dynamic rendering：RenderPass の代わりに描画先の形式を渡す
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
+    rendering.colorAttachmentCount = has_color ? 1 : 0;
     rendering.pColorAttachmentFormats = &desc.colorFormat;
     rendering.depthAttachmentFormat = desc.depthFormat;
 

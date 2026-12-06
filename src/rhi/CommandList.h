@@ -57,6 +57,9 @@ public:
     virtual void endRendering() = 0;
     /// texture の 0 段目を縮小して、1 段目以降を作り直す（縮小コピー。コンピュートシェーダーは使わない）
     virtual void generateMipmaps(TextureHandle texture) = 0;
+    /// copy.source の 0 段目を copy.destination の 0 段目に写す（同じ大きさ・形式。#82）。
+    /// 描画中・合わないときは記録しない（理由はログに出す）
+    virtual void copyTexture(const TextureCopy& copy) = 0;
 };
 
 } // namespace ppa3d::rhi
