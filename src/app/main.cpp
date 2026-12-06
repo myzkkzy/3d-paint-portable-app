@@ -260,13 +260,20 @@ int run(int argc, char** argv)
                                                        desc,
                                                        vulkan.mesh.get());
             };
-            // 「ファイル > 開く」で読み込んだモデルを描画に渡す
-            auto model_uploader = [&vulkan](const ppa3d::core::Model& model) {
-                return vulkan.mesh->setModel(model);
-            };
+            // 「ファイル > 開く」で読み込んだモデルと、そのドキュメント（#81）を描画に渡す
+            ppa3d::app::RenderLink
+                render_link{.uploadModel =
+                                [&vulkan](const ppa3d::core::Model& model) {
+                                    return vulkan.mesh->setModel(model);
+                                },
+                            .bindDocument =
+                                [&vulkan](const ppa3d::core::Document* document) {
+                                    return vulkan.mesh->setDocument(document);
+                                },
+                            .maxTextureSize = vulkan.device->maxTextureDimension()};
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()),
                                           surface_factory,
-                                          model_uploader);
+                                          std::move(render_link));
             window.viewport()->setSceneBounds(vulkan.bounds);
             window.viewport()->setPickingBvh(std::move(vulkan.bvh));
             window.show();
