@@ -6,6 +6,7 @@
 #include "rhi/Handle.h"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -15,9 +16,20 @@ namespace ppa3d::rhi {
 /// frames-in-flight の数（フレームごとに持つ UBO などの数）
 inline constexpr std::uint32_t kFramesInFlight = 2;
 
+/// 色（リニア。ADR-012）。sRGB の形式に書くときは GPU が変換する
+struct Color
+{
+    float r = 0.0F;
+    float g = 0.0F;
+    float b = 0.0F;
+    float a = 1.0F;
+};
+
 /// 画素・頂点の形式
 enum class Format : std::uint8_t {
     Undefined,
+    R8Unorm,
+    R16Unorm,
     R8G8B8A8Unorm,
     R8G8B8A8Srgb,
     B8G8R8A8Unorm,
@@ -106,9 +118,31 @@ enum class CullMode : std::uint8_t {
     Front,
 };
 
-/// BindGroup に結び付けるものの種類（今は UBO だけ。テクスチャは M4 で足す）
+/// BindGroup に結び付けるものの種類
 enum class BindingType : std::uint8_t {
     UniformBuffer,
+    /// テクスチャとサンプラーの組（GLSL の sampler2D。#81）
+    SampledTexture,
+};
+
+/// テクスチャを読むときの補間
+enum class Filter : std::uint8_t {
+    Nearest,
+    Linear,
+};
+
+/// UV が 0〜1 の外に出たときの読み方
+enum class AddressMode : std::uint8_t {
+    Repeat,
+    ClampToEdge,
+};
+
+/// 描くときの色の混ぜ方
+enum class BlendState : std::uint8_t {
+    /// 上書きする
+    None,
+    /// 不透明度で重ねる（色：src × a + dst × (1 − a)、不透明度：a + dst × (1 − a)。#81）
+    AlphaBlend,
 };
 
 struct Extent2D
@@ -140,13 +174,36 @@ struct BufferDesc
     std::string_view name;
 };
 
-/// 2D・mip 1 段のテクスチャ
+/// 2D のテクスチャ。作った直後は透明な黒で、シェーダーから読める
 struct TextureDesc
 {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     Format format = Format::R8G8B8A8Srgb;
     TextureUsage usage = TextureUsage::Sampled;
+    /// ミップマップの段数（1 以上。mipLevelCount で全段の数を求める）。
+    /// GPU がその形式の縮小コピー（blit）に対応していなければ 1 段で作る（ログに出す）
+    std::uint32_t mipLevels = 1;
+    std::string_view name;
+};
+
+/// 幅 × 高さのテクスチャのミップマップの全段の数（1×1 まで）
+[[nodiscard]] constexpr std::uint32_t mipLevelCount(std::uint32_t width,
+                                                    std::uint32_t height) noexcept
+{
+    std::uint32_t levels = 1;
+    for (std::uint32_t size = width > height ? width : height; size > 1; size /= 2) {
+        ++levels;
+    }
+    return levels;
+}
+
+struct SamplerDesc
+{
+    Filter filter = Filter::Linear;
+    AddressMode addressMode = AddressMode::Repeat;
+    /// ミップマップを段の間で補間して読むか（false なら 0 段目だけを読む）
+    bool mipmaps = true;
     std::string_view name;
 };
 
@@ -177,14 +234,16 @@ struct BindGroupLayoutEntry
     ShaderStage stages = ShaderStage::Vertex;
 };
 
-/// BindGroup に結び付けるもの 1 つ
+/// BindGroup に結び付けるもの 1 つ。UBO なら buffer、テクスチャなら texture と sampler を指定する
 struct BindGroupEntry
 {
     std::uint32_t binding = 0;
-    BufferHandle buffer;
+    BufferHandle buffer{};
     std::uint64_t offset = 0;
     /// バイト数。0 ならバッファの最後まで
     std::uint64_t size = 0;
+    TextureHandle texture{};
+    SamplerHandle sampler{};
 };
 
 struct PushConstantRange
@@ -209,6 +268,7 @@ struct GraphicsPipelineDesc
     std::span<const BindGroupLayoutHandle> bindGroupLayouts;
     std::span<const PushConstantRange> pushConstantRanges;
     CullMode cullMode = CullMode::None;
+    BlendState blend = BlendState::None;
     std::string_view name;
 };
 
@@ -227,6 +287,15 @@ struct Rect2D
     std::int32_t x = 0;
     std::int32_t y = 0;
     Extent2D extent;
+};
+
+/// テクスチャへの描画（CommandList::beginRendering）
+struct TextureRenderDesc
+{
+    /// 描画先（TextureUsage::ColorTarget で作ったもの）。0 段目に描く
+    TextureHandle target;
+    /// 始めに塗りつぶす色。空なら前の中身に重ねる
+    std::optional<Color> clearColor;
 };
 
 } // namespace ppa3d::rhi

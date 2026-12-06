@@ -111,7 +111,7 @@ VkImageMemoryBarrier2 colorImageBarrier(VkImage image)
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
     barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS; // ミップマップの全段
     barrier.subresourceRange.layerCount = 1;
     return barrier;
 }
@@ -292,6 +292,38 @@ bool Uploader::upload(const Buffer& dst, std::span<const std::byte> data, VkDevi
         log::trace(kLogCategory, "Uploaded {} bytes to {} via staging", data.size(), dst.name());
     }
     return done;
+}
+
+bool Uploader::clear(const Texture& dst)
+{
+    return submit([&](VkCommandBuffer command_buffer) {
+        VkImageMemoryBarrier2 to_transfer = colorImageBarrier(dst.handle());
+        to_transfer.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_transfer.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+        to_transfer.srcAccessMask = VK_ACCESS_2_NONE;
+        to_transfer.dstStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+        to_transfer.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        imageBarrier(command_buffer, to_transfer);
+
+        const VkClearColorValue transparent_black{};
+        const VkImageSubresourceRange range = to_transfer.subresourceRange;
+        vkCmdClearColorImage(command_buffer,
+                             dst.handle(),
+                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                             &transparent_black,
+                             1,
+                             &range);
+
+        VkImageMemoryBarrier2 to_shader = colorImageBarrier(dst.handle());
+        to_shader.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_shader.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        to_shader.srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+        to_shader.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        to_shader.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        to_shader.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        imageBarrier(command_buffer, to_shader);
+    });
 }
 
 bool Uploader::upload(const Texture& dst, std::span<const std::byte> data)

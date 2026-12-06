@@ -253,6 +253,15 @@ void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
                                const std::optional<core::BrushCursor>& brush_cursor) const
 {
     const VkExtent2D extent{.width = m_desc.width, .height = m_desc.height};
+    // 1 フレームずつ描いて完了を待つので、いつもフレーム 0 を使う
+    const rhi::FrameContext context{.extent = rhi::Extent2D{.width = extent.width,
+                                                            .height = extent.height},
+                                    .frameIndex = 0,
+                                    .camera = camera,
+                                    .brushCursor = brush_cursor};
+    rhi::vk::CommandList commands(*m_device, m_commandBuffer);
+    // 画面に描く前に、テクスチャへの描画（ペイントの合成など。#81）を記録する
+    recorder.recordOffscreen(commands, context);
 
     // 前の内容は要らない（全体をクリアする）ので UNDEFINED から移す
     VkImageMemoryBarrier2 to_attachment = colorImageBarrier(m_image);
@@ -292,14 +301,7 @@ void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
         rendering.pDepthAttachment = &depth_attachment;
     }
     vkCmdBeginRendering(m_commandBuffer, &rendering);
-    // 1 フレームずつ描いて完了を待つので、いつもフレーム 0 を使う
-    rhi::vk::CommandList commands(*m_device, m_commandBuffer);
-    recorder.record(commands,
-                    rhi::FrameContext{.extent = rhi::Extent2D{.width = extent.width,
-                                                              .height = extent.height},
-                                      .frameIndex = 0,
-                                      .camera = camera,
-                                      .brushCursor = brush_cursor});
+    recorder.record(commands, context);
     vkCmdEndRendering(m_commandBuffer);
 
     // 描き終わってから、バッファへ写せる layout に移す

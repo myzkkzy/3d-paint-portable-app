@@ -26,6 +26,7 @@ struct ShaderTag;
 struct PipelineTag;
 struct BindGroupLayoutTag;
 struct BindGroupTag;
+struct SamplerTag;
 
 using BufferHandle = Handle<BufferTag>;
 using TextureHandle = Handle<TextureTag>;
@@ -35,5 +36,7 @@ using PipelineHandle = Handle<PipelineTag>;
 using BindGroupLayoutHandle = Handle<BindGroupLayoutTag>;
 /// descriptor set に当たる
 using BindGroupHandle = Handle<BindGroupTag>;
+/// テクスチャの読み方（補間・端の扱い）
+using SamplerHandle = Handle<SamplerTag>;
 
 } // namespace ppa3d::rhi

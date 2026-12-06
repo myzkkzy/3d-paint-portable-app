@@ -27,6 +27,8 @@ add_library(ppa3d_rhi_vulkan STATIC
     GraphicsPipeline.cpp
     Instance.h
     Instance.cpp
+    Sampler.h
+    Sampler.cpp
     ShaderModule.h
     ShaderModule.cpp
     Surface.h

@@ -11,6 +11,7 @@
 #include "rhi/vulkan/BindGroup.h"
 #include "rhi/vulkan/Buffer.h"
 #include "rhi/vulkan/GraphicsPipeline.h"
+#include "rhi/vulkan/Sampler.h"
 #include "rhi/vulkan/ShaderModule.h"
 #include "rhi/vulkan/Texture.h"
 #include "rhi/vulkan/Uploader.h"
@@ -45,6 +46,8 @@ struct GpuInfo
     std::string driverInfo;
     /// ドライバの種類（VkPhysicalDeviceDriverProperties::driverID。不明なら 0）
     VkDriverId driverId = static_cast<VkDriverId>(0);
+    /// 作れるテクスチャの幅・高さの最大（VkPhysicalDeviceLimits::maxImageDimension2D）
+    std::uint32_t maxImageDimension2D = 0;
 };
 
 struct DeviceDesc
@@ -119,6 +122,9 @@ public:
     void destroyTexture(TextureHandle texture) override;
     [[nodiscard]] bool uploadTexture(TextureHandle texture,
                                      std::span<const std::byte> data) override;
+    [[nodiscard]] std::uint32_t maxTextureDimension() const noexcept override;
+    [[nodiscard]] SamplerHandle createSampler(const rhi::SamplerDesc& desc) override;
+    void destroySampler(SamplerHandle sampler) override;
 
     [[nodiscard]] ShaderHandle createShader(std::span<const std::uint32_t> spirv,
                                             std::string_view name) override;
@@ -146,6 +152,7 @@ public:
     [[nodiscard]] const Texture* texture(TextureHandle handle) const noexcept;
     [[nodiscard]] const GraphicsPipeline* pipeline(PipelineHandle handle) const noexcept;
     [[nodiscard]] const BindGroup* bindGroup(BindGroupHandle handle) const noexcept;
+    [[nodiscard]] const Sampler* sampler(SamplerHandle handle) const noexcept;
 
 private:
     /// 送るための Uploader（最初に送るときに作る）。作れなければ nullptr
@@ -165,6 +172,7 @@ private:
     // ハンドルで作ったリソース（#36）。allocator・device より先に、destroyResources で破棄する
     rhi::ResourcePool<Buffer, rhi::BufferTag> m_buffers;
     rhi::ResourcePool<Texture, rhi::TextureTag> m_textures;
+    rhi::ResourcePool<Sampler, rhi::SamplerTag> m_samplers;
     rhi::ResourcePool<ShaderModule, rhi::ShaderTag> m_shaders;
     rhi::ResourcePool<BindGroupLayout, rhi::BindGroupLayoutTag> m_bindGroupLayouts;
     rhi::ResourcePool<BindGroup, rhi::BindGroupTag> m_bindGroups;

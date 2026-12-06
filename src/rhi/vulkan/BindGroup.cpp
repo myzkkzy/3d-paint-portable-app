@@ -4,9 +4,13 @@
 #include "rhi/vulkan/Buffer.h"
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
+#include "rhi/vulkan/Sampler.h"
+#include "rhi/vulkan/Texture.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,6 +23,44 @@ namespace {
 namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "vulkan";
+
+/// resources が layout のすべての binding にちょうど 1 つずつあり、種類が合うか
+/// （未設定の descriptor は Validation のエラーになる）
+bool matchesLayout(std::span<const BindGroupLayoutEntry> entries,
+                   std::span<const BoundResource> resources)
+{
+    if (resources.size() != entries.size()) {
+        return false;
+    }
+    return std::ranges::all_of(entries, [&](const BindGroupLayoutEntry& entry) {
+        const bool is_texture = entry.type == BindingType::SampledTexture;
+        return std::ranges::count_if(resources,
+                                     [&](const BoundResource& bound) {
+                                         const bool has_texture = bound.texture != nullptr
+                                                                  && bound.sampler != nullptr;
+                                         const bool has_buffer = bound.buffer != nullptr;
+                                         return bound.binding == entry.binding
+                                                && (is_texture ? has_texture : has_buffer);
+                                     })
+               == 1;
+    });
+}
+
+/// layout の binding の種類ごとの数
+std::vector<VkDescriptorPoolSize> poolSizes(std::span<const BindGroupLayoutEntry> entries)
+{
+    std::vector<VkDescriptorPoolSize> sizes;
+    for (const BindGroupLayoutEntry& entry : entries) {
+        const VkDescriptorType type = toVkDescriptorType(entry.type);
+        const auto found = std::ranges::find(sizes, type, &VkDescriptorPoolSize::type);
+        if (found != sizes.end()) {
+            ++found->descriptorCount;
+        } else {
+            sizes.push_back(VkDescriptorPoolSize{.type = type, .descriptorCount = 1});
+        }
+    }
+    return sizes;
+}
 
 } // namespace
 
@@ -93,41 +135,25 @@ void BindGroupLayout::reset() noexcept
 
 std::optional<BindGroup> BindGroup::create(const Device& device,
                                            const BindGroupLayout& layout,
-                                           std::span<const BoundBuffer> buffers,
+                                           std::span<const BoundResource> resources,
                                            std::string_view name)
 {
-    // layout のすべての binding に、ちょうど 1 つずつ結び付ける（未設定の descriptor は Validation のエラーになる）
-    const std::vector<BindGroupLayoutEntry>& entries = layout.entries();
-    const bool matches = buffers.size() == entries.size()
-                         && std::ranges::all_of(entries, [&](const BindGroupLayoutEntry& entry) {
-                                return std::ranges::count_if(buffers,
-                                                             [&](const BoundBuffer& bound) {
-                                                                 return bound.binding
-                                                                            == entry.binding
-                                                                        && bound.buffer != nullptr;
-                                                             })
-                                       == 1;
-                            });
-    if (!matches) {
+    if (!matchesLayout(layout.entries(), resources)) {
         log::error(kLogCategory,
-                   "Cannot create {}: the buffers do not match the layout's bindings",
+                   "Cannot create {}: the resources do not match the layout's bindings",
                    name);
         return std::nullopt;
     }
 
     BindGroup group;
     group.m_device = device.handle();
-
-    // 今は UBO だけ（BindingType::UniformBuffer）
-    const VkDescriptorPoolSize pool_size{
-        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = static_cast<std::uint32_t>(entries.size()),
-    };
+    // 種類ごとの数だけ確保できる pool（set は 1 つだけ）
+    const std::vector<VkDescriptorPoolSize> pool_sizes = poolSizes(layout.entries());
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.maxSets = 1;
-    pool_info.poolSizeCount = entries.empty() ? 0U : 1U;
-    pool_info.pPoolSizes = &pool_size;
+    pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
+    pool_info.pPoolSizes = pool_sizes.data();
     VkResult result = vkCreateDescriptorPool(device.handle(), &pool_info, nullptr, &group.m_pool);
     if (result != VK_SUCCESS) {
         group.m_pool = VK_NULL_HANDLE;
@@ -156,25 +182,36 @@ std::optional<BindGroup> BindGroup::create(const Device& device,
     }
     device.setObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET, group.m_set, name);
 
+    // 書き込む中身は writes が指すので、先に全部作ってから書く（reserve で並びが動かないようにする）
     std::vector<VkDescriptorBufferInfo> buffer_infos;
-    buffer_infos.reserve(buffers.size());
-    for (const BoundBuffer& bound : buffers) {
-        buffer_infos.push_back(VkDescriptorBufferInfo{
-            .buffer = bound.buffer->handle(),
-            .offset = bound.offset,
-            .range = bound.size == 0 ? VK_WHOLE_SIZE : bound.size,
-        });
-    }
+    std::vector<VkDescriptorImageInfo> image_infos;
+    buffer_infos.reserve(resources.size());
+    image_infos.reserve(resources.size());
     std::vector<VkWriteDescriptorSet> writes;
-    writes.reserve(buffers.size());
-    for (std::size_t i = 0; i < buffers.size(); ++i) {
+    writes.reserve(resources.size());
+    for (const BoundResource& bound : resources) {
         VkWriteDescriptorSet write{};
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet = group.m_set;
-        write.dstBinding = buffers[i].binding;
+        write.dstBinding = bound.binding;
         write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        write.pBufferInfo = &buffer_infos[i];
+        if (bound.texture != nullptr) {
+            image_infos.push_back(VkDescriptorImageInfo{
+                .sampler = bound.sampler->handle(),
+                .imageView = bound.texture->view(),
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            });
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &image_infos.back();
+        } else {
+            buffer_infos.push_back(VkDescriptorBufferInfo{
+                .buffer = bound.buffer->handle(),
+                .offset = bound.offset,
+                .range = bound.size == 0 ? VK_WHOLE_SIZE : bound.size,
+            });
+            write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            write.pBufferInfo = &buffer_infos.back();
+        }
         writes.push_back(write);
     }
     vkUpdateDescriptorSets(device.handle(),

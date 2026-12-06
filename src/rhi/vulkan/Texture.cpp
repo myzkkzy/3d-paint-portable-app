@@ -18,6 +18,17 @@ namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "vulkan";
 
+/// format の縮小コピーでミップマップを作れるか（blit の元・先とリニア補間）
+bool supportsMipmapBlit(const Device& device, VkFormat format)
+{
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(device.physicalDevice(), format, &properties);
+    constexpr VkFormatFeatureFlags kRequired = VK_FORMAT_FEATURE_BLIT_SRC_BIT
+                                               | VK_FORMAT_FEATURE_BLIT_DST_BIT
+                                               | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (properties.optimalTilingFeatures & kRequired) == kRequired;
+}
+
 } // namespace
 
 std::uint32_t texelSize(VkFormat format) noexcept
@@ -58,17 +69,29 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
                    static_cast<int>(desc.format));
         return std::nullopt;
     }
+    std::uint32_t mip_levels = desc.mipLevels == 0 ? 1U : desc.mipLevels;
+    if (mip_levels > 1 && !supportsMipmapBlit(device, desc.format)) {
+        log::warning(kLogCategory,
+                     "Texture {}: the GPU cannot blit format {}, so it has no mipmaps",
+                     desc.name,
+                     static_cast<int>(desc.format));
+        mip_levels = 1;
+    }
+    VkImageUsageFlags usage = desc.usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (mip_levels > 1) {
+        usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // 縮小コピーの元
+    }
 
     VkImageCreateInfo image_info{};
     image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     image_info.imageType = VK_IMAGE_TYPE_2D;
     image_info.format = desc.format;
     image_info.extent = VkExtent3D{.width = desc.width, .height = desc.height, .depth = 1};
-    image_info.mipLevels = 1;
+    image_info.mipLevels = mip_levels;
     image_info.arrayLayers = 1;
     image_info.samples = VK_SAMPLE_COUNT_1_BIT;
     image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    image_info.usage = desc.usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    image_info.usage = usage;
     image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -81,6 +104,8 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
     texture.m_format = desc.format;
     texture.m_width = desc.width;
     texture.m_height = desc.height;
+    texture.m_mipLevels = mip_levels;
+    texture.m_colorTarget = (desc.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
     texture.m_name = desc.name;
 
     VkResult result = vmaCreateImage(device.allocator(),
@@ -108,7 +133,7 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
     view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view_info.format = desc.format;
     view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    view_info.subresourceRange.levelCount = 1;
+    view_info.subresourceRange.levelCount = mip_levels;
     view_info.subresourceRange.layerCount = 1;
     result = vkCreateImageView(device.handle(), &view_info, nullptr, &texture.m_view);
     if (result != VK_SUCCESS) {
@@ -123,7 +148,29 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
                          texture.m_view,
                          std::format("{} view", desc.name));
 
-    log::debug(kLogCategory, "Texture created: {} ({}x{})", desc.name, desc.width, desc.height);
+    // 描画先（dynamic rendering）の view は 1 段だけを見る必要がある
+    if (texture.m_colorTarget && mip_levels > 1) {
+        view_info.subresourceRange.levelCount = 1;
+        result = vkCreateImageView(device.handle(), &view_info, nullptr, &texture.m_attachmentView);
+        if (result != VK_SUCCESS) {
+            texture.m_attachmentView = VK_NULL_HANDLE;
+            log::error(kLogCategory,
+                       "Failed to create the attachment view of texture {} (VkResult {})",
+                       desc.name,
+                       static_cast<int>(result));
+            return std::nullopt;
+        }
+        device.setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW,
+                             texture.m_attachmentView,
+                             std::format("{} attachment view", desc.name));
+    }
+
+    log::debug(kLogCategory,
+               "Texture created: {} ({}x{}, {} mip levels)",
+               desc.name,
+               desc.width,
+               desc.height,
+               mip_levels);
     return texture;
 }
 
@@ -138,9 +185,12 @@ Texture::Texture(Texture&& other) noexcept
     , m_image(std::exchange(other.m_image, VK_NULL_HANDLE))
     , m_allocation(std::exchange(other.m_allocation, nullptr))
     , m_view(std::exchange(other.m_view, VK_NULL_HANDLE))
+    , m_attachmentView(std::exchange(other.m_attachmentView, VK_NULL_HANDLE))
     , m_format(std::exchange(other.m_format, VK_FORMAT_UNDEFINED))
     , m_width(std::exchange(other.m_width, 0))
     , m_height(std::exchange(other.m_height, 0))
+    , m_mipLevels(std::exchange(other.m_mipLevels, 1))
+    , m_colorTarget(std::exchange(other.m_colorTarget, false))
     , m_name(std::move(other.m_name))
 {}
 
@@ -153,9 +203,12 @@ Texture& Texture::operator=(Texture&& other) noexcept
         m_image = std::exchange(other.m_image, VK_NULL_HANDLE);
         m_allocation = std::exchange(other.m_allocation, nullptr);
         m_view = std::exchange(other.m_view, VK_NULL_HANDLE);
+        m_attachmentView = std::exchange(other.m_attachmentView, VK_NULL_HANDLE);
         m_format = std::exchange(other.m_format, VK_FORMAT_UNDEFINED);
         m_width = std::exchange(other.m_width, 0);
         m_height = std::exchange(other.m_height, 0);
+        m_mipLevels = std::exchange(other.m_mipLevels, 1);
+        m_colorTarget = std::exchange(other.m_colorTarget, false);
         m_name = std::move(other.m_name);
     }
     return *this;
@@ -169,6 +222,10 @@ VkDeviceSize Texture::byteSize() const noexcept
 void Texture::reset() noexcept
 {
     // view を先に、image を後に破棄する
+    if (m_attachmentView != VK_NULL_HANDLE) {
+        vkDestroyImageView(m_device, m_attachmentView, nullptr);
+        m_attachmentView = VK_NULL_HANDLE;
+    }
     if (m_view != VK_NULL_HANDLE) {
         vkDestroyImageView(m_device, m_view, nullptr);
         m_view = VK_NULL_HANDLE;

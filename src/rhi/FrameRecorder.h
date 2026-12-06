@@ -44,6 +44,14 @@ public:
     FrameRecorder(FrameRecorder&&) = delete;
     FrameRecorder& operator=(FrameRecorder&&) = delete;
 
+    /// 画面への描画を始める前に、テクスチャへの描画（合成など。#81）を記録する。
+    /// CommandList::beginRendering〜endRendering と generateMipmaps だけを使う。既定は何もしない
+    virtual void recordOffscreen(CommandList& commands, const FrameContext& frame)
+    {
+        static_cast<void>(commands);
+        static_cast<void>(frame);
+    }
+
     /// 描画先の形式（色・深度）に合わせて準備する（pipeline を作る）。描画先を作るたびに呼ばれる。
     /// GPU が前の形式のものを使っていない（呼び出し側が待った）ときに呼ぶこと。
     /// 失敗したら false を返す（理由はログに出す）

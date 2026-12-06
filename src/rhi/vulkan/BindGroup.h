@@ -2,12 +2,14 @@
 
 // rhi の BindGroupLayout・BindGroup の Vulkan 実装（#36、ADR-030）
 //   BindGroupLayout は VkDescriptorSetLayout。BindGroup は VkDescriptorSet を 1 つと、
+//   （UBO とテクスチャ。テクスチャは #81）
 //   それを確保する小さな VkDescriptorPool を持つ（作る・壊すのは読み込み時だけで、数も少ないため）。
 
 #include "rhi/Types.h"
 
 #include <volk.h>
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -17,6 +19,8 @@ namespace ppa3d::rhi::vk {
 
 class Buffer;
 class Device;
+class Sampler;
+class Texture;
 
 /// VkDescriptorSetLayout（RAII。ムーブだけできる）。Device より先に破棄すること
 class BindGroupLayout
@@ -48,14 +52,17 @@ private:
     std::vector<BindGroupLayoutEntry> m_entries;
 };
 
-/// BindGroup に結び付けるバッファ 1 つ（Device がハンドルから引いて渡す）
-struct BoundBuffer
+/// BindGroup に結び付けるもの 1 つ（Device がハンドルから引いて渡す）。
+/// UBO なら buffer、テクスチャなら texture と sampler を指す
+struct BoundResource
 {
     std::uint32_t binding = 0;
     const Buffer* buffer = nullptr;
     std::uint64_t offset = 0;
     /// 0 ならバッファの最後まで
     std::uint64_t size = 0;
+    const Texture* texture = nullptr;
+    const Sampler* sampler = nullptr;
 };
 
 /// VkDescriptorPool と、そこから確保した VkDescriptorSet 1 つ（RAII。ムーブだけできる）。
@@ -63,10 +70,10 @@ struct BoundBuffer
 class BindGroup
 {
 public:
-    /// layout の並びで作り、buffers を書き込む。作れない・並びと合わなければ std::nullopt（理由はログに出す）
+    /// layout の並びで作り、resources を書き込む。作れない・並びと種類が合わなければ std::nullopt（理由はログに出す）
     [[nodiscard]] static std::optional<BindGroup> create(const Device& device,
                                                          const BindGroupLayout& layout,
-                                                         std::span<const BoundBuffer> buffers,
+                                                         std::span<const BoundResource> resources,
                                                          std::string_view name);
 
     ~BindGroup();

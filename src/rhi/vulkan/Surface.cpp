@@ -603,6 +603,18 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
 {
     const rhi::Color& color = frame.clearColor;
     const VkImage image = m_images.at(image_index);
+    const FrameContext context{.extent = Extent2D{.width = m_extent.width,
+                                                  .height = m_extent.height},
+                               .frameIndex = m_frameIndex,
+                               .camera = frame.camera,
+                               .brushCursor = frame.brushCursor};
+
+    // 画面に描く前に、テクスチャへの描画（ペイントの合成など。#81）を記録する。
+    // このフレームの fence は記録の前に待っている（renderOnce）
+    if (m_recorder != nullptr) {
+        CommandList commands(*m_device, command_buffer);
+        m_recorder->recordOffscreen(commands, context);
+    }
 
     // 前の内容は要らない（全体をクリアする）ので UNDEFINED から移す。
     // 待つ段階を取得の semaphore の待ち（COLOR_ATTACHMENT_OUTPUT）とそろえ、取得の完了後に移す
@@ -644,14 +656,8 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
     }
     vkCmdBeginRendering(command_buffer, &rendering);
     if (m_recorder != nullptr) {
-        // このフレームの fence は記録の前に待っている（renderOnce）
         CommandList commands(*m_device, command_buffer);
-        m_recorder->record(commands,
-                           FrameContext{.extent = Extent2D{.width = m_extent.width,
-                                                           .height = m_extent.height},
-                                        .frameIndex = m_frameIndex,
-                                        .camera = frame.camera,
-                                        .brushCursor = frame.brushCursor});
+        m_recorder->record(commands, context);
     }
     vkCmdEndRendering(command_buffer);
 

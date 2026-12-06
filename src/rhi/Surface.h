@@ -6,6 +6,7 @@
 
 #include "core/Brush.h"
 #include "core/Camera.h"
+#include "rhi/Types.h"
 
 #include <cstdint>
 #include <optional>
@@ -17,15 +18,6 @@ struct SurfaceDesc
 {
     void* window = nullptr;   ///< Windows：HWND
     void* instance = nullptr; ///< Windows：ウィンドウを作ったモジュールの HINSTANCE
-};
-
-/// 色（リニア。ADR-012）。表示時に swapchain の sRGB 形式で変換される
-struct Color
-{
-    float r = 0.0F;
-    float g = 0.0F;
-    float b = 0.0F;
-    float a = 1.0F;
 };
 
 /// 1 フレームの描画内容
