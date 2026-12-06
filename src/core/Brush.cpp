@@ -1,5 +1,7 @@
 #include "core/Brush.h"
 
+#include <glm/common.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -11,6 +13,41 @@ float clampBrushRadius(float radius) noexcept
         return kDefaultBrushRadius;
     }
     return std::clamp(radius, kMinBrushRadius, kMaxBrushRadius);
+}
+
+namespace {
+
+float clampUnit(float value, float fallback) noexcept
+{
+    return std::isnan(value) ? fallback : std::clamp(value, 0.0F, 1.0F);
+}
+
+} // namespace
+
+float clampBrushOpacity(float opacity) noexcept
+{
+    return clampUnit(opacity, kDefaultBrushOpacity);
+}
+
+float clampBrushHardness(float hardness) noexcept
+{
+    return clampUnit(hardness, kDefaultBrushHardness);
+}
+
+float brushFalloff(float distance, float radius, float hardness) noexcept
+{
+    if (!(radius > 0.0F) || !(distance < radius)) {
+        return 0.0F; // 円の外（NaN もここ）
+    }
+    const float ratio = std::max(distance, 0.0F) / radius;
+    // 縁の 1 ピクセルはいつもぼかす
+    const float edge = std::min(clampBrushHardness(hardness),
+                                1.0F - (1.0F / std::max(radius, 1.0F)));
+    if (ratio <= edge) {
+        return 1.0F;
+    }
+    // GLSL の 1 − smoothstep(edge, 1, ratio) と同じ
+    return 1.0F - glm::smoothstep(edge, 1.0F, ratio);
 }
 
 float stepBrushRadius(const Brush& brush, int steps) noexcept

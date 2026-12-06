@@ -20,6 +20,10 @@ ppa3d_add_shaders(ppa3d_shaders
         mesh.frag
         composite.vert
         composite.frag
+        depth.vert
+        depth.frag
+        paint.vert
+        paint.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
 target_sources(ppa3d_shaders PRIVATE include/color.glsl)

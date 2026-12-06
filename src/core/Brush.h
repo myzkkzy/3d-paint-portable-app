@@ -1,10 +1,13 @@
 #pragma once
 
-// ブラシ（#80、ADR-009、ADR-042）
+// ブラシ（#80、#82、ADR-009、ADR-042、ADR-044）
 //   ブラシは画面上の円で当てる（ADR-009）ので、大きさは画面の論理ピクセルの半径で持つ。
-//   色・不透明度・硬さはブラシの設定パネル（#84）で足す
+//   色・不透明度・硬さを変える画面はブラシの設定パネル（#84）で作る
 
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+#include <vector>
 
 namespace ppa3d::core {
 
@@ -14,16 +17,34 @@ constexpr float kMaxBrushRadius = 500.0F;
 constexpr float kDefaultBrushRadius = 25.0F;
 /// [ ] で 1 段変えるときの倍率
 constexpr float kBrushRadiusStep = 1.25F;
+/// 不透明度と硬さの既定値（0〜1）
+constexpr float kDefaultBrushOpacity = 1.0F;
+constexpr float kDefaultBrushHardness = 0.8F;
 
 /// ブラシの設定
 struct Brush
 {
     /// 画面上の半径（論理ピクセル。kMinBrushRadius〜kMaxBrushRadius）
     float radius = kDefaultBrushRadius;
+    /// 塗る色（リニア）
+    glm::vec3 color{0.0F};
+    /// 不透明度（0〜1）。1 回のストロークの中では、何度重ねてもこれを超えない（ADR-044）
+    float opacity = kDefaultBrushOpacity;
+    /// 硬さ（0〜1）。円の中で濃さが落ち始める位置（半径に対する割合）。1 なら縁まで同じ濃さ
+    float hardness = kDefaultBrushHardness;
 };
 
 /// radius を範囲に収める
 [[nodiscard]] float clampBrushRadius(float radius) noexcept;
+
+/// 不透明度・硬さを 0〜1 に収める（NaN は既定値にする）
+[[nodiscard]] float clampBrushOpacity(float opacity) noexcept;
+[[nodiscard]] float clampBrushHardness(float hardness) noexcept;
+
+/// 円の中心から distance（ピクセル）の所の濃さ（0〜1）。shaders/paint.frag と同じ式。
+///   radius × hardness までは 1、そこから縁（radius）まで滑らかに 0 に落とす。
+///   hardness が 1 でも、縁の 1 ピクセルはぼかす（輪郭のギザギザを抑える）
+[[nodiscard]] float brushFalloff(float distance, float radius, float hardness) noexcept;
 
 /// brush の半径を steps 段（正で大きく、負で小さく）変えた半径。1 段で kBrushRadiusStep 倍にして
 /// 整数に丸め、小さいときでも 1 段で 1 ピクセルは変える。範囲に収める
@@ -38,6 +59,30 @@ struct BrushCursor
     float radius = kDefaultBrushRadius;
     /// 輪の線の太さ
     float lineWidth = 1.0F;
+};
+
+/// ブラシを画面に 1 回当てた所（物理ピクセル。左上が原点、y は下向き。#82）
+struct BrushStamp
+{
+    /// 円の中心
+    glm::vec2 center{0.0F};
+    /// 円の半径
+    float radius = kDefaultBrushRadius;
+};
+
+/// 1 フレームの間に塗るストロークの内容（#82、ADR-044）。viewport が作り、render が塗る
+struct StrokeFrame
+{
+    /// このフレームでストロークを始める（カメラから見た深度を描き、ストロークのマスクを消す）
+    bool begins = false;
+    /// このフレームの最後で塗り終わる（マスクをレイヤーに書き込む）
+    bool ends = false;
+    /// このフレームの間に当てた所（古い順）
+    std::vector<BrushStamp> stamps;
+    /// 塗る色（リニア）・不透明度・硬さ（ストロークの間は変えない）
+    glm::vec3 color{0.0F};
+    float opacity = kDefaultBrushOpacity;
+    float hardness = kDefaultBrushHardness;
 };
 
 } // namespace ppa3d::core

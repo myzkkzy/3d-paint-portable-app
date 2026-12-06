@@ -70,6 +70,8 @@ private:
     void createMenus();
     /// ブラシの大きさを steps 段（正で大きく）変え、ステータスバーに出す（#80、[ ]）
     void stepBrushSize(int steps);
+    /// ストロークを始める前に、塗るレイヤーのチャンネルを確保する（#82）
+    void prepareStroke();
     /// 「ファイル > 開く」：ファイルを選んで読み込み、表示する（#35）
     void openModel();
     /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す

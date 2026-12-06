@@ -5,8 +5,11 @@ add_library(ppa3d_render STATIC
     MeshRenderer.cpp
     PaintTextures.h
     PaintTextures.cpp
+    GpuMesh.h
     ShaderLoading.h
     ShaderLoading.cpp
+    StrokePainter.h
+    StrokePainter.cpp
     TriangleRenderer.h
     TriangleRenderer.cpp
 )

@@ -140,6 +140,11 @@ std::uint32_t Device::maxTextureDimension() const noexcept
     return m_gpu.maxImageDimension2D;
 }
 
+Format Device::depthTextureFormat() const noexcept
+{
+    return fromVkFormat(m_depthFormat);
+}
+
 // サンプラー
 
 SamplerHandle Device::createSampler(const rhi::SamplerDesc& desc)
@@ -290,7 +295,7 @@ PipelineHandle Device::createGraphicsPipeline(const rhi::GraphicsPipelineDesc& d
     vk_desc.setLayouts = set_layouts;
     vk_desc.pushConstantRanges = push_constants;
     vk_desc.cullMode = toVkCullMode(desc.cullMode);
-    vk_desc.alphaBlend = desc.blend == BlendState::AlphaBlend;
+    vk_desc.blend = desc.blend;
     vk_desc.name = desc.name;
     return insertIfPresent(m_pipelines, GraphicsPipeline::create(*this, vk_desc));
 }

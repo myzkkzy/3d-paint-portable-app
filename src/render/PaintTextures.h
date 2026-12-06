@@ -1,13 +1,16 @@
 #pragma once
 
-// ペイントのテクスチャと表示用の合成（#81、ADR-039、ADR-043）
-//   塗った画素は GPU のテクスチャだけにある（ADR-039）。ここでは次の 2 つを持つ。
+// ペイントのテクスチャと表示用の合成（#81、#82、ADR-039、ADR-043、ADR-044）
+//   塗った画素は GPU のテクスチャだけにある（ADR-039）。ここでは次のものを持つ。
 //   - レイヤーのテクスチャ：レイヤーの ID とチャンネルで引く。チャンネルを確保したレイヤーにだけ作る
 //   - 合成のテクスチャ：マテリアルごとに 1 枚（RGBA8 sRGB、ミップマップ付き）。メッシュはこれを読んで描く。
 //     ドキュメントのテクスチャセットがあるマテリアルは、ベースの値から始めてレイヤーを下から重ねる。
 //     無いマテリアル（塗れないモデル・三角形の無いマテリアル）は、1×1 をマテリアルの基本色で塗りつぶす
+//   - ストロークのマスクと書き込み用のテクスチャ（テクスチャセットごと。最初に塗るときに作る。ADR-044）。
+//     塗っている間は、塗る対象のレイヤーの上にマスク × 不透明度でストロークの色を重ねて表示し、
+//     塗り終わったら同じ計算でレイヤーに書き込む
 //   合成し直すのは、印を付けたもの（markDirty）だけ。フレームの描画の前（recordOffscreen）に行う。
-//   MVP で合成するのはベースカラーだけ（ラフネスなどは #86 以降）
+//   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは #86 以降）
 
 #include "core/Channel.h"
 #include "core/Document.h"
@@ -15,6 +18,7 @@
 #include "rhi/Handle.h"
 #include "rhi/Types.h"
 
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <cstddef>
@@ -33,6 +37,19 @@ class Device;
 } // namespace ppa3d::rhi
 
 namespace ppa3d::render {
+
+/// ストロークで塗るテクスチャセット 1 つ分
+struct StrokeTarget
+{
+    /// document のテクスチャセットの番号
+    std::size_t textureSet = 0;
+    /// テクスチャセットのマテリアル（Model::materials の番号）。この区分だけを描いて塗る
+    std::uint32_t materialIndex = 0;
+    /// 塗るレイヤー（テクスチャセットの塗る対象のレイヤー）
+    core::LayerId layer{};
+    /// ストロークのマスク（R8。ドキュメントの解像度）。投影スタンプはここに濃さを書く
+    rhi::TextureHandle mask;
+};
 
 /// レイヤーのテクスチャ・合成のテクスチャを持ち、合成を記録する。Device より先に破棄すること
 class PaintTextures
@@ -66,7 +83,8 @@ public:
     }
 
     /// materials（モデルのマテリアル）と document（無ければ nullptr）から、合成のテクスチャを作り直す。
-    /// 前のテクスチャ（レイヤーのテクスチャも）は壊すので、GPU がそれを使い終わってから呼ぶこと。
+    /// 前のテクスチャ（レイヤーのテクスチャ・ストロークのテクスチャも）は壊すので、GPU がそれを使い終わってから
+    /// 呼ぶこと。塗っている最中なら、そのストロークはやめる。
     /// document は、次に rebuild するまで生きていること。すべて合成し直す印を付ける。
     /// 作れなければ false（理由はログに出す。そのマテリアルは描かない）
     [[nodiscard]] bool rebuild(std::span<const core::Material> materials,
@@ -88,6 +106,26 @@ public:
     void markDirty(std::size_t texture_set) noexcept;
     /// すべて合成し直す
     void markAllDirty() noexcept;
+
+    // ストローク（#82、ADR-044）
+
+    /// ストロークを始める。テクスチャセットごとに、塗る対象のレイヤーがあり、ロックされておらず、
+    /// ベースカラーを確保済み（app が確保する）なら、そのテクスチャセットを塗る対象にし、
+    /// 必要なテクスチャ（レイヤー・マスク・書き込み用）を作る。塗る対象が 1 つでもあれば true
+    [[nodiscard]] bool beginStroke(const glm::vec3& color, float opacity);
+    /// 塗っている最中か
+    [[nodiscard]] bool isStroking() const noexcept { return !m_strokeTargets.empty(); }
+    /// 今のストロークで塗るテクスチャセット
+    [[nodiscard]] std::span<const StrokeTarget> strokeTargets() const noexcept
+    {
+        return m_strokeTargets;
+    }
+    /// 塗るテクスチャセットのマスクを 0 にする（ストロークを始めたフレームで、スタンプの前に記録する）
+    void recordClearMasks(rhi::CommandList& commands);
+    /// 塗ったテクスチャセットを、次の合成で合成し直す（スタンプを記録した後に呼ぶ）
+    void markStrokeDirty() noexcept;
+    /// マスクをレイヤーに書き込み、ストロークを終える（合成の前に記録する）
+    void recordCommitStroke(rhi::CommandList& commands);
 
     /// 印を付けた合成のテクスチャを合成し直し、ミップマップを作り直す
     /// （FrameRecorder::recordOffscreen から呼ぶ）
@@ -111,10 +149,19 @@ private:
     struct LayerTexture
     {
         rhi::TextureHandle texture;
-        /// 合成の pipeline の set 0（texture と m_layerSampler）
+        /// 合成の pipeline の set 0（texture と空のマスク）
         rhi::BindGroupHandle group;
     };
     using LayerKey = std::pair<core::LayerId, core::Channel>;
+
+    /// テクスチャセットごとのストロークのテクスチャ（最初に塗るときに作る）
+    struct StrokeTextures
+    {
+        /// ストロークのマスク（R8）
+        rhi::TextureHandle mask;
+        /// 塗り終わったときに、レイヤーとストロークを重ねた結果を書く（それからレイヤーに写す）
+        rhi::TextureHandle scratch;
+    };
 
     void createResources(const std::filesystem::path& shader_dir);
     [[nodiscard]] std::optional<Composite> createComposite(std::uint32_t material,
@@ -122,24 +169,44 @@ private:
     void destroyComposite(const Composite& composite) noexcept;
     void destroyLayerTexture(const LayerTexture& layer) noexcept;
     void destroyTextures() noexcept;
+    /// texture_set のストロークのテクスチャ（無ければ作る）。作れなければ空
+    [[nodiscard]] const StrokeTextures* ensureStrokeTextures(std::size_t texture_set);
+    /// layer のテクスチャと mask を組にした BindGroup（無ければ作る）
+    [[nodiscard]] rhi::BindGroupHandle ensureStrokeGroup(core::LayerId layer,
+                                                         rhi::TextureHandle mask);
+    /// レイヤーを重ねる BindGroup：塗っている最中のレイヤーならマスクとの組、それ以外は空のマスクとの組
+    [[nodiscard]] rhi::BindGroupHandle layerGroup(std::size_t texture_set,
+                                                  core::LayerId layer) const;
     /// composite に、テクスチャセットの見えているレイヤーを下から重ねる（ベースカラーだけ）
-    void drawLayers(rhi::CommandList& commands, const core::TextureSet& texture_set) const;
+    void drawLayers(rhi::CommandList& commands, std::size_t texture_set) const;
 
     rhi::Device* m_device;
     rhi::ShaderHandle m_vertexShader;
     rhi::ShaderHandle m_fragmentShader;
     /// メッシュが合成のテクスチャを読む（線形補間・繰り返し・ミップマップ）
     rhi::SamplerHandle m_meshSampler;
-    /// 合成がレイヤーを読む（同じ大きさなので最も近い画素を読む）
+    /// 合成がレイヤーとマスクを読む（同じ大きさなので最も近い画素を読む）
     rhi::SamplerHandle m_layerSampler;
     rhi::BindGroupLayoutHandle m_materialLayout;
+    /// binding 0 にレイヤー、binding 1 にストロークのマスク
     rhi::BindGroupLayoutHandle m_layerLayout;
+    /// 合成（不透明度で重ねる）と、塗り終わったときの書き込み（上書き）
     rhi::PipelineHandle m_pipeline;
+    rhi::PipelineHandle m_commitPipeline;
+    /// 塗っていないレイヤーに組にする、0 の 1×1 のマスク
+    rhi::TextureHandle m_emptyMask;
 
     const core::Document* m_document = nullptr;
     /// マテリアルの番号の順
     std::vector<Composite> m_composites;
     std::map<LayerKey, LayerTexture> m_layers;
+    /// テクスチャセットの番号の順（作っていなければ空のハンドル）
+    std::vector<StrokeTextures> m_strokeTextures;
+    /// レイヤーのテクスチャとそのテクスチャセットのマスクの組（塗ったことのあるレイヤーだけ）
+    std::map<core::LayerId, rhi::BindGroupHandle> m_strokeGroups;
+    std::vector<StrokeTarget> m_strokeTargets;
+    /// rgb：ストロークの色（リニア）、a：ストロークの不透明度
+    glm::vec4 m_stroke{0.0F};
 };
 
 } // namespace ppa3d::render

@@ -123,6 +123,7 @@ public:
     [[nodiscard]] bool uploadTexture(TextureHandle texture,
                                      std::span<const std::byte> data) override;
     [[nodiscard]] std::uint32_t maxTextureDimension() const noexcept override;
+    [[nodiscard]] Format depthTextureFormat() const noexcept override;
     [[nodiscard]] SamplerHandle createSampler(const rhi::SamplerDesc& desc) override;
     void destroySampler(SamplerHandle sampler) override;
 

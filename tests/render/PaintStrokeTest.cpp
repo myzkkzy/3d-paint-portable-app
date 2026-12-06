@@ -1,0 +1,420 @@
+// 深度パスと投影スタンプ（#82、ADR-009、ADR-044）。ストロークをオフスクリーンの描画に載せて塗り、
+//   塗った結果を、描いた画素（合成のテクスチャをメッシュが UV で読んだもの）で確かめる。
+//   実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）。
+//
+//   ライティングの式に依存しないよう、色は「赤 ÷ 緑」などの比で見る（白い所は 1、赤く塗った所は大きい）
+
+#include "core/Brush.h"
+#include "core/Camera.h"
+#include "core/Channel.h"
+#include "core/Document.h"
+#include "core/Log.h"
+#include "core/Mesh.h"
+#include "core/NewDocument.h"
+#include "core/Primitives.h"
+#include "render/Image.h"
+#include "render/MeshRenderer.h"
+#include "render/OffscreenRenderer.h"
+#include "render/ReferenceImage.h"
+#include "rhi/VulkanTestSupport.h"
+#include "rhi/vulkan/Device.h"
+#include "rhi/vulkan/Instance.h"
+
+#include <gtest/gtest.h>
+
+#include <glm/geometric.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using ppa3d::core::BrushStamp;
+using ppa3d::core::Camera;
+using ppa3d::core::Channel;
+using ppa3d::core::Document;
+using ppa3d::core::LogSession;
+using ppa3d::core::Model;
+using ppa3d::core::StrokeFrame;
+using ppa3d::render::MeshRenderer;
+using ppa3d::rhi::vk::Device;
+using ppa3d::rhi::vk::DeviceDesc;
+using ppa3d::rhi::vk::Instance;
+using ppa3d::test::describe;
+using ppa3d::test::Image;
+using ppa3d::test::kReferenceClearColor;
+using ppa3d::test::LogCapture;
+using ppa3d::test::LogEntry;
+using ppa3d::test::matchesReference;
+using ppa3d::test::OffscreenDesc;
+using ppa3d::test::OffscreenRenderer;
+using ppa3d::test::referenceImagePath;
+using ppa3d::test::savePng;
+using ppa3d::test::updateReferenceImagesRequested;
+
+constexpr OffscreenDesc kOffscreen{.width = 256, .height = 256};
+constexpr std::uint32_t kBytesPerTexel = 4;
+constexpr glm::vec3 kRed{1.0F, 0.0F, 0.0F};
+/// 「赤く塗った」とみなす 赤 ÷ 緑 の下限と、「塗っていない（白）」とみなす上限
+constexpr float kPaintedRatio = 10.0F;
+constexpr float kUnpaintedRatio = 1.1F;
+/// 何もかも覆う大きなスタンプの半径（物理ピクセル）
+constexpr float kHugeRadius = 1000.0F;
+/// 正方形の一辺の既定値（原点を中心に −1〜1）
+constexpr float kQuadSize = 2.0F;
+constexpr float kHalf = 0.5F;
+
+/// 1 枚の正方形（+Z 向き、中心 center、一辺 size）を model に足す。UV は uv_min〜uv_max
+struct QuadDesc
+{
+    glm::vec3 center{0.0F};
+    float size = kQuadSize;
+    glm::vec2 uvMin{0.0F};
+    glm::vec2 uvMax{1.0F};
+    std::uint32_t materialIndex = 0;
+};
+
+void addQuad(Model& model, const QuadDesc& quad)
+{
+    auto& mesh = model.mesh;
+    const auto first_vertex = static_cast<std::uint32_t>(mesh.positions.size());
+    const auto first_index = static_cast<std::uint32_t>(mesh.indices.size());
+    const float half = quad.size / 2.0F;
+    mesh.positions.push_back(quad.center + glm::vec3(-half, -half, 0.0F));
+    mesh.positions.push_back(quad.center + glm::vec3(half, -half, 0.0F));
+    mesh.positions.push_back(quad.center + glm::vec3(half, half, 0.0F));
+    mesh.positions.push_back(quad.center + glm::vec3(-half, half, 0.0F));
+    for (int i = 0; i < 4; ++i) {
+        mesh.normals.emplace_back(0.0F, 0.0F, 1.0F);
+    }
+    mesh.uvs.emplace_back(quad.uvMin.x, quad.uvMax.y);
+    mesh.uvs.emplace_back(quad.uvMax.x, quad.uvMax.y);
+    mesh.uvs.emplace_back(quad.uvMax.x, quad.uvMin.y);
+    mesh.uvs.emplace_back(quad.uvMin.x, quad.uvMin.y);
+    for (const std::uint32_t index : {0U, 1U, 2U, 0U, 2U, 3U}) {
+        mesh.indices.push_back(first_vertex + index);
+    }
+    constexpr std::uint32_t kQuadIndexCount = 6;
+    mesh.submeshes.push_back(ppa3d::core::Submesh{.firstIndex = first_index,
+                                                  .indexCount = kQuadIndexCount,
+                                                  .materialIndex = quad.materialIndex});
+}
+
+/// 白いマテリアルを count 個
+std::vector<ppa3d::core::Material> whiteMaterials(std::size_t count)
+{
+    std::vector<ppa3d::core::Material> materials;
+    materials.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        materials.push_back(ppa3d::core::Material{.name = "White " + std::to_string(i),
+                                                  .baseColor = glm::vec4(1.0F)});
+    }
+    return materials;
+}
+
+/// 原点を中心にした一辺 2 の正方形（+Z 向き）
+Model makeQuad()
+{
+    Model model;
+    addQuad(model, QuadDesc{});
+    model.materials = whiteMaterials(1);
+    return model;
+}
+
+/// makeOccludedQuad の手前の正方形の位置と一辺
+constexpr glm::vec3 kOccluderCenter{0.0F, 0.0F, kHalf};
+constexpr float kOccluderSize = 0.6F;
+
+/// 後ろの大きな正方形（z = 0、マテリアル 0）と、その手前の小さな正方形（z = 0.5、マテリアル 1）。
+/// どちらも塗れる（UV は左半分と右半分）
+Model makeOccludedQuad()
+{
+    Model model;
+    addQuad(model, QuadDesc{.uvMax = glm::vec2(kHalf, 1.0F)});
+    addQuad(model,
+            QuadDesc{.center = kOccluderCenter,
+                     .size = kOccluderSize,
+                     .uvMin = glm::vec2(kHalf, 0.0F),
+                     .uvMax = glm::vec2(1.0F, 1.0F),
+                     .materialIndex = 1});
+    model.materials = whiteMaterials(2);
+    return model;
+}
+
+/// model のマテリアルごとにテクスチャセットを作ったドキュメント（256 × 256、ベースは白）
+Document makeDocument(const Model& model)
+{
+    ppa3d::core::NewDocumentPlan plan{.resolution = ppa3d::core::TextureResolution::Size256,
+                                      .textureSets = {}};
+    for (std::size_t i = 0; i < model.materials.size(); ++i) {
+        plan.textureSets.push_back(
+            ppa3d::core::TextureSetPlan{.materialIndex = static_cast<std::uint32_t>(i),
+                                        .name = model.materials[i].name,
+                                        .initialBaseColor = glm::vec4(1.0F)});
+    }
+    return Document::create(plan, "Layer 1");
+}
+
+/// app がストロークの前に行うのと同じく、どのテクスチャセットも塗る対象のレイヤーのベースカラーを確保する
+void allocateBaseColor(Document& document)
+{
+    for (ppa3d::core::TextureSet& texture_set : document.textureSets()) {
+        document.findLayer(texture_set.activeLayer)->allocate(Channel::BaseColor);
+    }
+}
+
+/// 1 フレームでストロークを始めて終える
+StrokeFrame singleFrameStroke(std::vector<BrushStamp> stamps, float opacity, float hardness)
+{
+    return StrokeFrame{.begins = true,
+                       .ends = true,
+                       .stamps = std::move(stamps),
+                       .color = kRed,
+                       .opacity = opacity,
+                       .hardness = hardness};
+}
+
+/// ワールド座標の point が、camera で描いたときに写る画素（左上が原点）
+glm::vec2 project(const Camera& camera, const glm::vec3& point)
+{
+    const float aspect = static_cast<float>(kOffscreen.width)
+                         / static_cast<float>(kOffscreen.height);
+    const glm::vec4 clip = ppa3d::core::viewProjectionMatrix(camera, aspect)
+                           * glm::vec4(point, 1.0F);
+    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+    return ((ndc * kHalf) + kHalf)
+           * glm::vec2(static_cast<float>(kOffscreen.width), static_cast<float>(kOffscreen.height));
+}
+
+/// pixel の 赤 ÷ 緑（sRGB の 8bit のまま。緑が 0 なら大きな値）
+float redToGreen(const Image& image, const glm::vec2& pixel)
+{
+    const auto column = static_cast<std::size_t>(pixel.x);
+    const auto row = static_cast<std::size_t>(pixel.y);
+    const std::size_t offset = ((row * image.width) + column) * kBytesPerTexel;
+    const auto red = static_cast<float>(image.rgba.at(offset));
+    const auto green = static_cast<float>(image.rgba.at(offset + 1));
+    return red / std::max(green, 1.0F);
+}
+
+/// 斜めから見るカメラ（OffscreenMeshTest の基準画像と同じ向き）
+Camera obliqueCamera()
+{
+    Camera camera;
+    constexpr glm::vec3 kPosition{2.0F, 1.5F, 2.5F};
+    camera.position = kPosition;
+    camera.target = glm::vec3(0.0F);
+    return camera;
+}
+
+/// GPU と、model を描く MeshRenderer（ドキュメント付き）。Validation のメッセージを集める
+class StrokeScene
+{
+public:
+    explicit StrokeScene(const Model& model)
+        : m_session(std::make_unique<LogSession>(m_capture.config()))
+        , m_instance(Instance::create(ppa3d::test::testInstanceDesc(true)))
+        , m_device(Device::create(*m_instance, DeviceDesc{}))
+        , m_mesh(MeshRenderer::create(*m_device, PPA3D_SHADER_DIR, model))
+        , m_offscreen(std::make_unique<OffscreenRenderer>(*m_device, kOffscreen))
+        , m_document(makeDocument(model))
+    {}
+
+    /// ドキュメントを描画に結び付ける
+    [[nodiscard]] bool bindDocument() { return m_mesh->setDocument(&m_document); }
+
+    [[nodiscard]] Document& document() noexcept { return m_document; }
+    [[nodiscard]] std::string gpuName() const { return m_device->gpu().name; }
+
+    [[nodiscard]] Image render(const Camera& camera,
+                               const std::optional<StrokeFrame>& stroke = std::nullopt)
+    {
+        return m_offscreen->render(*m_mesh, kReferenceClearColor, camera, std::nullopt, stroke);
+    }
+
+    /// 描画先 → renderer → device → instance の順に壊し、Validation Layer などの問題があれば失敗にする
+    [[nodiscard]] testing::AssertionResult finish()
+    {
+        m_offscreen.reset();
+        m_mesh.reset();
+        m_device.reset();
+        m_instance.reset();
+        const std::vector<LogEntry> problems = m_capture.vulkanProblems();
+        if (!problems.empty()) {
+            return testing::AssertionFailure() << describe(problems);
+        }
+        return testing::AssertionSuccess();
+    }
+
+private:
+    LogCapture m_capture;
+    std::unique_ptr<LogSession> m_session;
+    std::unique_ptr<Instance> m_instance;
+    std::unique_ptr<Device> m_device;
+    std::unique_ptr<MeshRenderer> m_mesh;
+    std::unique_ptr<OffscreenRenderer> m_offscreen;
+    Document m_document;
+};
+
+} // namespace
+
+TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
+{
+    // 立方体の辺をまたぐストローク（上と前の面 = 2 つのテクスチャセット）を、斜めから柔らかいブラシで塗る。
+    // 塗り終えた後のフレームで、塗った結果がレイヤーに残っていることを基準画像と比べる
+    const Model cube = ppa3d::core::makeCubeModel();
+    StrokeScene scene(cube);
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera = obliqueCamera();
+
+    // 上の面から、辺を越えて前の面へ（立方体は一辺 1）
+    const glm::vec2 from = project(camera, glm::vec3(-0.2F, 0.5F, -0.3F));
+    const glm::vec2 last = project(camera, glm::vec3(0.3F, -0.3F, 0.5F));
+    constexpr float kRadius = 14.0F;
+    constexpr float kHardness = 0.5F;
+    // 半径の 1/4 ごとに当てる
+    constexpr float kSpacing = kRadius / 4.0F;
+    const auto count = static_cast<int>(glm::distance(from, last) / kSpacing);
+    const glm::vec2 step = glm::normalize(last - from) * kSpacing;
+    std::vector<BrushStamp> stamps;
+    stamps.reserve(static_cast<std::size_t>(count) + 1);
+    for (int i = 0; i <= count; ++i) {
+        stamps.push_back(
+            BrushStamp{.center = from + (step * static_cast<float>(i)), .radius = kRadius});
+    }
+    static_cast<void>(scene.render(camera, singleFrameStroke(std::move(stamps), 1.0F, kHardness)));
+    const Image actual = scene.render(camera);
+    const std::string gpu_name = scene.gpuName();
+    EXPECT_TRUE(scene.finish());
+
+    if (updateReferenceImagesRequested()) {
+        const std::filesystem::path reference = referenceImagePath("paint-cube-stroke");
+        ASSERT_TRUE(savePng(reference, actual)) << "cannot write " << reference.string();
+        GTEST_SKIP() << "Updated the reference image with " << gpu_name << ": "
+                     << reference.string();
+    }
+    EXPECT_TRUE(matchesReference("paint-cube-stroke", actual, gpu_name));
+}
+
+TEST(PaintStrokeTest, PaintsOnlyInsideTheBrush)
+{
+    // 正面から、中央に硬いブラシを 1 回当てる。円の中だけ赤くなり、外は白のまま
+    StrokeScene scene(makeQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera;
+    const glm::vec2 center = project(camera, glm::vec3(0.0F));
+    constexpr float kRadius = 20.0F;
+    const Image painting = scene.render(camera,
+                                        singleFrameStroke({BrushStamp{.center = center,
+                                                                      .radius = kRadius}},
+                                                          1.0F,
+                                                          1.0F));
+    EXPECT_GT(redToGreen(painting, center), kPaintedRatio);
+
+    // 塗り終えたら、レイヤーに書き込まれて残る
+    const Image painted = scene.render(camera);
+    EXPECT_GT(redToGreen(painted, center), kPaintedRatio);
+    EXPECT_GT(redToGreen(painted, center + glm::vec2(kRadius - 3.0F, 0.0F)), kPaintedRatio);
+    EXPECT_LT(redToGreen(painted, center + glm::vec2(kRadius + 3.0F, 0.0F)), kUnpaintedRatio);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, OpacityIsLimitedWithinAStroke)
+{
+    // 不透明度 0.5 のスタンプを、同じ所に 3 フレームにわたって重ねても 0.5 のまま（ストローク単位。ADR-044）。
+    // 次のストロークでは、その上にもう一度 0.5 で重なる
+    StrokeScene scene(makeQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera;
+    const glm::vec2 center = project(camera, glm::vec3(0.0F));
+    const BrushStamp stamp{.center = center, .radius = 30.0F};
+
+    StrokeFrame frame = singleFrameStroke({stamp, stamp}, kHalf, 1.0F);
+    frame.ends = false;
+    static_cast<void>(scene.render(camera, frame));
+    frame.begins = false;
+    static_cast<void>(scene.render(camera, frame));
+    frame.ends = true;
+    static_cast<void>(scene.render(camera, frame));
+    const Image once = scene.render(camera);
+
+    static_cast<void>(scene.render(camera, singleFrameStroke({stamp}, kHalf, 1.0F)));
+    const Image twice = scene.render(camera);
+
+    // 白に不透明度 0.5 の赤：リニアで (1, 0.5, 0.5)、2 回で (1, 0.25, 0.25)。
+    // 緑の明るさ（sRGB）の比で確かめる：1 回目 ≒ 0.5 の明るさ、2 回目はさらに暗い
+    const float once_ratio = redToGreen(once, center);
+    const float twice_ratio = redToGreen(twice, center);
+    // リニア 0.5 は sRGB で約 0.735、0.25 は約 0.537 なので、赤 ÷ 緑 はおよそ 1.36 と 1.86
+    constexpr float kOnceRatio = 1.36F;
+    constexpr float kTwiceRatio = 1.86F;
+    constexpr float kRatioTolerance = 0.08F;
+    EXPECT_NEAR(once_ratio, kOnceRatio, kRatioTolerance);
+    EXPECT_NEAR(twice_ratio, kTwiceRatio, kRatioTolerance);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, BackFacesAreNotPainted)
+{
+    // 裏側（−Z）から大きなスタンプで塗っても、表（+Z）は白のまま
+    StrokeScene scene(makeQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    Camera behind;
+    behind.position = glm::vec3(0.0F, 0.0F, -ppa3d::core::kDefaultCameraDistance);
+    const glm::vec2 center = project(behind, glm::vec3(0.0F));
+    static_cast<void>(
+        scene.render(behind,
+                     singleFrameStroke({BrushStamp{.center = center, .radius = kHugeRadius}},
+                                       1.0F,
+                                       1.0F)));
+
+    const Camera front;
+    const Image image = scene.render(front);
+    EXPECT_LT(redToGreen(image, project(front, glm::vec3(0.0F))), kUnpaintedRatio);
+    EXPECT_LT(redToGreen(image, project(front, glm::vec3(-0.8F, 0.8F, 0.0F))), kUnpaintedRatio);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, HiddenSurfacesAreNotPainted)
+{
+    // 正面から大きなスタンプで塗る。手前の小さな正方形と、後ろの正方形の見えている所は赤くなるが、
+    // 後ろの正方形の手前の正方形に隠れていた所は白のまま。それを斜めから見て確かめる
+    StrokeScene scene(makeOccludedQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera front;
+    static_cast<void>(
+        scene.render(front,
+                     singleFrameStroke({BrushStamp{.center = project(front, glm::vec3(0.0F)),
+                                                   .radius = kHugeRadius}},
+                                       1.0F,
+                                       1.0F)));
+
+    // 右手前から見ると、隠れていた所（x = −0.25）が手前の正方形の左に見える
+    Camera side;
+    constexpr glm::vec3 kSidePosition{2.5F, 0.0F, 1.5F};
+    side.position = kSidePosition;
+    const Image image = scene.render(side);
+    EXPECT_GT(redToGreen(image, project(side, kOccluderCenter)), kPaintedRatio)
+        << "the front quad is not painted";
+    EXPECT_GT(redToGreen(image, project(side, glm::vec3(-0.9F, 0.6F, 0.0F))), kPaintedRatio)
+        << "the visible part of the back quad is not painted";
+    EXPECT_LT(redToGreen(image, project(side, glm::vec3(-0.25F, 0.0F, 0.0F))), kUnpaintedRatio)
+        << "the hidden part of the back quad is painted";
+    EXPECT_TRUE(scene.finish());
+}

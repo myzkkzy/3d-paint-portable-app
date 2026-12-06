@@ -93,6 +93,8 @@ enum class TextureUsage : std::uint8_t {
     Sampled = 1U << 0U,
     ColorTarget = 1U << 1U,
     TransferSource = 1U << 2U,
+    /// 深度の描画先（深度の形式のとき。#82）
+    DepthTarget = 1U << 3U,
 };
 template<>
 inline constexpr bool kFlagEnum<TextureUsage> = true;
@@ -143,6 +145,8 @@ enum class BlendState : std::uint8_t {
     None,
     /// 不透明度で重ねる（色：src × a + dst × (1 − a)、不透明度：a + dst × (1 − a)。#81）
     AlphaBlend,
+    /// 成分ごとに大きいほうを残す（max(src, dst)。ストロークのマスク。#82）
+    Max,
 };
 
 struct Extent2D
@@ -289,13 +293,27 @@ struct Rect2D
     Extent2D extent;
 };
 
-/// テクスチャへの描画（CommandList::beginRendering）
+/// テクスチャへの描画（CommandList::beginRendering）。色と深度の少なくとも一方に描く
 struct TextureRenderDesc
 {
-    /// 描画先（TextureUsage::ColorTarget で作ったもの）。0 段目に描く
+    /// 色の描画先（TextureUsage::ColorTarget で作ったもの）。0 段目に描く。深度だけに描くなら無効なハンドル
     TextureHandle target;
     /// 始めに塗りつぶす色。空なら前の中身に重ねる
     std::optional<Color> clearColor;
+    /// 深度の描画先（TextureUsage::DepthTarget で作ったもの。#82）。使わなければ無効なハンドル。
+    /// 色と両方に描くなら同じ大きさにする
+    TextureHandle depthTarget{};
+    /// 始めに塗りつぶす深度。空なら前の中身に重ねる
+    std::optional<float> clearDepth;
+};
+
+/// テクスチャのコピー（CommandList::copyTexture。#82）
+struct TextureCopy
+{
+    /// 写す元（TextureUsage::TransferSource で作ったもの）
+    TextureHandle source;
+    /// 写す先。元と同じ大きさ・形式
+    TextureHandle destination;
 };
 
 } // namespace ppa3d::rhi

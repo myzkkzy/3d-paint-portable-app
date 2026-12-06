@@ -88,6 +88,9 @@ VkImageUsageFlags toVkImageUsage(TextureUsage usage) noexcept
     if (hasAny(usage, TextureUsage::TransferSource)) {
         flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     }
+    if (hasAny(usage, TextureUsage::DepthTarget)) {
+        flags |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    }
     return flags;
 }
 

@@ -298,6 +298,7 @@ bool Uploader::clear(const Texture& dst)
 {
     return submit([&](VkCommandBuffer command_buffer) {
         VkImageMemoryBarrier2 to_transfer = colorImageBarrier(dst.handle());
+        to_transfer.subresourceRange.aspectMask = dst.aspect();
         to_transfer.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         to_transfer.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
@@ -306,16 +307,28 @@ bool Uploader::clear(const Texture& dst)
         to_transfer.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         imageBarrier(command_buffer, to_transfer);
 
-        const VkClearColorValue transparent_black{};
         const VkImageSubresourceRange range = to_transfer.subresourceRange;
-        vkCmdClearColorImage(command_buffer,
-                             dst.handle(),
-                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                             &transparent_black,
-                             1,
-                             &range);
+        if (dst.aspect() == VK_IMAGE_ASPECT_DEPTH_BIT) {
+            // 深度は 0（reverse-Z の一番遠い所。ADR-024）
+            const VkClearDepthStencilValue farthest{.depth = 0.0F, .stencil = 0};
+            vkCmdClearDepthStencilImage(command_buffer,
+                                        dst.handle(),
+                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                        &farthest,
+                                        1,
+                                        &range);
+        } else {
+            const VkClearColorValue transparent_black{};
+            vkCmdClearColorImage(command_buffer,
+                                 dst.handle(),
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 &transparent_black,
+                                 1,
+                                 &range);
+        }
 
         VkImageMemoryBarrier2 to_shader = colorImageBarrier(dst.handle());
+        to_shader.subresourceRange.aspectMask = dst.aspect();
         to_shader.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         to_shader.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         to_shader.srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
@@ -328,6 +341,10 @@ bool Uploader::clear(const Texture& dst)
 
 bool Uploader::upload(const Texture& dst, std::span<const std::byte> data)
 {
+    if (dst.aspect() != VK_IMAGE_ASPECT_COLOR_BIT) {
+        log::error(kLogCategory, "Cannot upload to the depth texture {}", dst.name());
+        return false;
+    }
     if (data.size() != dst.byteSize()) {
         log::error(kLogCategory,
                    "Upload to texture {} has the wrong size ({} bytes, {} expected)",

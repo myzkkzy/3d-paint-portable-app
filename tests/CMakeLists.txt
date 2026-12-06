@@ -129,6 +129,7 @@ add_executable(ppa3d_render_gpu_tests
     render/OffscreenMeshTest.cpp
     render/OffscreenTriangleTest.cpp
     render/PaintCompositeTest.cpp
+    render/PaintStrokeTest.cpp
 )
 target_compile_definitions(ppa3d_render_gpu_tests PRIVATE
     PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}"

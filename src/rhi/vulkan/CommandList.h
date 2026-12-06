@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace ppa3d::rhi::vk {
@@ -47,14 +48,23 @@ public:
     [[nodiscard]] bool beginRendering(const TextureRenderDesc& desc) override;
     void endRendering() override;
     void generateMipmaps(TextureHandle texture) override;
+    void copyTexture(const TextureCopy& copy) override;
 
 private:
+    /// target の 0 段目を色の描画先の layout に移し、attachment の設定を返す
+    VkRenderingAttachmentInfo beginColorAttachment(const Texture& target,
+                                                   const std::optional<Color>& clear);
+    /// target の 0 段目を深度の描画先の layout に移し、attachment の設定を返す
+    VkRenderingAttachmentInfo beginDepthAttachment(const Texture& target,
+                                                   const std::optional<float>& clear);
+
     const Device* m_device;
     VkCommandBuffer m_commandBuffer;
     /// 最後に結び付けたパイプラインの layout（bindBindGroup・pushConstants で使う）
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     /// beginRendering で描画中のテクスチャ（描画していなければ nullptr）
-    const Texture* m_renderTarget = nullptr;
+    const Texture* m_colorTarget = nullptr;
+    const Texture* m_depthTarget = nullptr;
 };
 
 } // namespace ppa3d::rhi::vk

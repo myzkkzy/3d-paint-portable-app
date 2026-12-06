@@ -607,7 +607,8 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
                                                   .height = m_extent.height},
                                .frameIndex = m_frameIndex,
                                .camera = frame.camera,
-                               .brushCursor = frame.brushCursor};
+                               .brushCursor = frame.brushCursor,
+                               .stroke = frame.stroke};
 
     // 画面に描く前に、テクスチャへの描画（ペイントの合成など。#81）を記録する。
     // このフレームの fence は記録の前に待っている（renderOnce）

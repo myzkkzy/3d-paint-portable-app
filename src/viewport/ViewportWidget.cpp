@@ -43,7 +43,9 @@ constexpr float kWheelStepAngle = 120.0F;
 constexpr float kBrushCursorLineWidth = 1.5F;
 
 /// 押したボタンと修飾キーから、ドラッグで何をするかを決める（ADR-027）
-ViewportWidget::DragMode dragModeFor(Qt::MouseButton button, Qt::KeyboardModifiers modifiers)
+ViewportWidget::DragMode dragModeFor(Qt::MouseButton button,
+                                     Qt::KeyboardModifiers modifiers,
+                                     bool paint_enabled)
 {
     using DragMode = ViewportWidget::DragMode;
     switch (button) {
@@ -52,8 +54,11 @@ ViewportWidget::DragMode dragModeFor(Qt::MouseButton button, Qt::KeyboardModifie
     case Qt::RightButton:
         return DragMode::Pan;
     case Qt::LeftButton:
-        // 左ボタンは M4 でペイントに使う。Alt を押しているときだけカメラを回す（中ボタンの無いマウス向け）
-        return modifiers.testFlag(Qt::AltModifier) ? DragMode::Orbit : DragMode::None;
+        // 左ボタンはペイントに使う。Alt を押しているときだけカメラを回す（中ボタンの無いマウス向け）
+        if (modifiers.testFlag(Qt::AltModifier)) {
+            return DragMode::Orbit;
+        }
+        return paint_enabled ? DragMode::Paint : DragMode::None;
     default:
         return DragMode::None;
     }
@@ -161,12 +166,15 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event)
     if (m_dragMode != DragMode::None) {
         return; // ドラッグ中に別のボタンを押しても、最初の操作を続ける
     }
-    m_dragMode = dragModeFor(event->button(), event->modifiers());
+    m_dragMode = dragModeFor(event->button(), event->modifiers(), m_paintEnabled);
     if (m_dragMode == DragMode::None) {
         QWidget::mousePressEvent(event);
         return;
     }
     m_lastMousePosition = event->position();
+    if (m_dragMode == DragMode::Paint) {
+        beginStroke(event->position());
+    }
     event->accept();
 }
 
@@ -176,6 +184,12 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
     if (m_dragMode == DragMode::None) {
         update(); // ブラシカーソルを動かす
         QWidget::mouseMoveEvent(event);
+        return;
+    }
+    if (m_dragMode == DragMode::Paint) {
+        continueStroke(event->position());
+        event->accept();
+        update(); // ブラシカーソルを動かす
         return;
     }
     const QPointF delta = event->position() - m_lastMousePosition;
@@ -195,6 +209,9 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
     if (m_dragMode != DragMode::None && event->buttons() == Qt::NoButton) {
+        if (m_dragMode == DragMode::Paint) {
+            endStroke();
+        }
         m_dragMode = DragMode::None;
         event->accept();
         update(); // カメラの操作の間は隠していたブラシカーソルを出す
@@ -207,6 +224,10 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
 {
     // 上（奥）へ回すと近づく。高精度のホイール・タッチパッドは 1 段より細かい値が来る
     const float steps = static_cast<float>(event->angleDelta().y()) / kWheelStepAngle;
+    if (m_dragMode == DragMode::Paint) {
+        event->accept(); // ストロークの間は視点を変えない（深度を描き直さないため。ADR-044）
+        return;
+    }
     if (steps == 0.0F) {
         QWidget::wheelEvent(event);
         return;
@@ -229,15 +250,83 @@ void ViewportWidget::setPickingBvh(core::MeshBvh bvh)
     update();
 }
 
-void ViewportWidget::setBrushRadius(float radius)
+void ViewportWidget::setBrush(const core::Brush& brush)
 {
-    m_brushRadius = core::clampBrushRadius(radius);
+    m_brush = core::Brush{.radius = core::clampBrushRadius(brush.radius),
+                          .color = brush.color,
+                          .opacity = core::clampBrushOpacity(brush.opacity),
+                          .hardness = core::clampBrushHardness(brush.hardness)};
+    update();
+}
+
+void ViewportWidget::setPaintEnabled(bool enabled)
+{
+    m_paintEnabled = enabled;
+    if (!enabled && m_dragMode == DragMode::Paint) {
+        endStroke();
+        m_dragMode = DragMode::None;
+    }
+}
+
+core::StrokeFrame& ViewportWidget::pendingStroke()
+{
+    if (!m_pendingStroke) {
+        m_pendingStroke = core::StrokeFrame{.begins = false,
+                                            .ends = false,
+                                            .stamps = {},
+                                            .color = m_strokeBrush.color,
+                                            .opacity = m_strokeBrush.opacity,
+                                            .hardness = m_strokeBrush.hardness};
+    }
+    return *m_pendingStroke;
+}
+
+void ViewportWidget::beginStroke(QPointF position)
+{
+    // 前のストロークの終わりをまだ描いていなければ、先に描く（1 つのフレームに 2 つのストロークを混ぜない）
+    if (m_pendingStroke && m_pendingStroke->ends) {
+        renderFrame();
+        m_pendingStroke.reset();
+    }
+    emit strokeStarted();
+    m_strokeBrush = m_brush;
+    const auto ratio = static_cast<float>(devicePixelRatio());
+    const glm::vec2 pixel{static_cast<float>(position.x()) * ratio,
+                          static_cast<float>(position.y()) * ratio};
+    core::StrokeFrame& stroke = pendingStroke();
+    stroke.begins = true;
+    stroke.stamps.push_back(
+        core::BrushStamp{.center = pixel, .radius = m_strokeBrush.radius * ratio});
+    m_lastStamp = pixel;
+    update();
+}
+
+void ViewportWidget::continueStroke(QPointF position)
+{
+    const auto ratio = static_cast<float>(devicePixelRatio());
+    const glm::vec2 pixel{static_cast<float>(position.x()) * ratio,
+                          static_cast<float>(position.y()) * ratio};
+    if (pixel == m_lastStamp) {
+        return;
+    }
+    // マウスの位置ごとに 1 回当てる（間を一定間隔のスタンプで埋めるのは #83）
+    pendingStroke().stamps.push_back(
+        core::BrushStamp{.center = pixel, .radius = m_strokeBrush.radius * ratio});
+    m_lastStamp = pixel;
+}
+
+void ViewportWidget::endStroke()
+{
+    pendingStroke().ends = true;
+    emit strokeFinished();
     update();
 }
 
 std::optional<core::BrushCursor> ViewportWidget::brushCursor() const
 {
-    if (!m_hoverPosition || m_dragMode != DragMode::None || width() <= 0 || height() <= 0) {
+    // カメラを動かしている間は隠す（塗っている間は出す）
+    const bool moving_camera = m_dragMode == DragMode::Orbit || m_dragMode == DragMode::Pan;
+    if (!m_hoverPosition || moving_camera || width() <= 0 || height() <= 0) {
         return std::nullopt;
     }
     const glm::vec2 pixel{static_cast<float>(m_hoverPosition->x()),
@@ -250,7 +339,7 @@ std::optional<core::BrushCursor> ViewportWidget::brushCursor() const
     // 描画は物理ピクセルなので、高 DPI の拡大率を掛ける
     const auto ratio = static_cast<float>(devicePixelRatio());
     return core::BrushCursor{.center = pixel * ratio,
-                             .radius = m_brushRadius * ratio,
+                             .radius = m_brush.radius * ratio,
                              .lineWidth = kBrushCursorLineWidth * ratio};
 }
 
@@ -316,6 +405,8 @@ void ViewportWidget::renderFrame()
     }
     frame.camera = m_camera.camera();
     frame.brushCursor = brushCursor();
+    // 描けなかったフレーム（最小化など）のストロークは捨てる。始めを捨てたストロークは render が塗らない
+    frame.stroke = std::exchange(m_pendingStroke, std::nullopt);
 
     // swapchain の作り直し（リサイズ・OUT_OF_DATE・SUBOPTIMAL）は Surface の中で行う
     const rhi::FrameResult result = m_surface->renderFrame(frame);

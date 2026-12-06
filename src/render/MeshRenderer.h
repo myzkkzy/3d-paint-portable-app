@@ -5,8 +5,11 @@
 //   カメラの行列とライティングはフレームごとの UBO（set 0、binding 0）で渡す。
 //   色は、マテリアルごとの合成のテクスチャ（set 1、binding 0。PaintTextures。#81、ADR-043）を UV で読む。
 
+#include "core/Brush.h"
 #include "core/Mesh.h"
+#include "render/GpuMesh.h"
 #include "render/PaintTextures.h"
+#include "render/StrokePainter.h"
 #include "rhi/FrameRecorder.h"
 #include "rhi/Handle.h"
 #include "rhi/Types.h"
@@ -58,7 +61,8 @@ public:
     /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す。
     /// 深度テストを使い、裏向きの面は描かない
     [[nodiscard]] bool prepare(const rhi::RenderTargetFormats& formats) override;
-    /// 合成し直す印の付いたマテリアルの合成のテクスチャを作り直す
+    /// frame.stroke があれば、ストロークを塗る（始めなら深度とマスクの用意、スタンプ、終わりならレイヤーへの書き込み）。
+    /// それから、合成し直す印の付いたマテリアルの合成のテクスチャを作り直す
     void recordOffscreen(rhi::CommandList& commands, const rhi::FrameContext& frame) override;
     /// frame.camera の行列とライティングを frame.frameIndex の UBO に書いてから、区分ごとに描く
     void record(rhi::CommandList& commands, const rhi::FrameContext& frame) override;
@@ -79,38 +83,24 @@ public:
     [[nodiscard]] PaintTextures& paintTextures() noexcept { return *m_paint; }
 
 private:
-    /// 1 回の描画（Submesh 1 つ）
-    struct DrawRange
-    {
-        std::uint32_t firstIndex = 0;
-        std::uint32_t indexCount = 0;
-        /// Model::materials の番号
-        std::uint32_t materialIndex = 0;
-    };
-
-    /// GPU に送ったモデル
-    struct GpuModel
-    {
-        rhi::BufferHandle positions;
-        rhi::BufferHandle normals;
-        /// UV（モデルに無ければ 0 で埋める）
-        rhi::BufferHandle uvs;
-        rhi::BufferHandle indices;
-        std::vector<DrawRange> draws;
-    };
-
     /// model を GPU に送る。送れなければ std::nullopt（作りかけのバッファは壊す。理由はログに出す）
-    [[nodiscard]] std::optional<GpuModel> uploadModel(const core::Model& model);
-    void destroyModel(const GpuModel& model) noexcept;
+    [[nodiscard]] std::optional<GpuMesh> uploadModel(const core::Model& model);
+    void destroyModel(const GpuMesh& model) noexcept;
     void createFrameResources();
+    /// ストローク 1 フレーム分を記録する（recordOffscreen から呼ぶ。ADR-044）
+    void recordStroke(rhi::CommandList& commands,
+                      const rhi::FrameContext& frame,
+                      const core::StrokeFrame& stroke);
 
     rhi::Device* m_device;
     rhi::ShaderHandle m_vertexShader;
     rhi::ShaderHandle m_fragmentShader;
-    GpuModel m_model;
+    GpuMesh m_model;
     /// 今のモデルのマテリアル（ドキュメントを替えたときに合成のテクスチャを作り直すため）
     std::vector<core::Material> m_materials;
     std::unique_ptr<PaintTextures> m_paint;
+    /// 深度パスと投影スタンプ（m_paint より先に壊す）
+    std::unique_ptr<StrokePainter> m_stroke;
     /// フレームごとの UBO（カメラとライティング。CPU から書く。
     /// GPU が前のフレームで読んでいる間に書き換えないよう分ける）と、それを指す BindGroup
     std::array<rhi::BufferHandle, rhi::kFramesInFlight> m_frameBuffers{};

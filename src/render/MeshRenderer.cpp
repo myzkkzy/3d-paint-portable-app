@@ -6,6 +6,7 @@
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "render/ShaderLoading.h"
+#include "render/StrokePainter.h"
 #include "rhi/CommandList.h"
 #include "rhi/Device.h"
 #include "rhi/InitError.h"
@@ -130,8 +131,9 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
     renderer->m_fragmentShader = loadShaderOrThrow(device, shader_dir / "mesh.frag.spv");
     log::debug(kLogCategory, "Mesh shaders loaded from {}", shader_dir.string());
     renderer->m_paint = PaintTextures::create(device, shader_dir);
+    renderer->m_stroke = StrokePainter::create(device, shader_dir);
 
-    std::optional<GpuModel> gpu = renderer->uploadModel(model);
+    std::optional<GpuMesh> gpu = renderer->uploadModel(model);
     if (!gpu) {
         throwResourceError("the mesh data on the GPU (the model is empty, invalid or too large)");
     }
@@ -156,19 +158,20 @@ MeshRenderer::~MeshRenderer()
         m_device->destroyBuffer(buffer);
     }
     destroyModel(m_model);
+    m_stroke.reset();
     m_paint.reset();
     m_device->destroyShader(m_fragmentShader);
     m_device->destroyShader(m_vertexShader);
 }
 
-std::optional<MeshRenderer::GpuModel> MeshRenderer::uploadModel(const core::Model& model)
+std::optional<GpuMesh> MeshRenderer::uploadModel(const core::Model& model)
 {
     const core::Mesh& mesh = model.mesh;
     if (!core::isValid(model) || mesh.positions.empty() || mesh.indices.empty()) {
         log::error(kLogCategory, "Cannot upload the model: it is empty or invalid");
         return std::nullopt;
     }
-    GpuModel gpu;
+    GpuMesh gpu;
     gpu.positions = createAndUpload(*m_device,
                                     asBytes(mesh.positions),
                                     rhi::BufferUsage::Vertex,
@@ -197,9 +200,9 @@ std::optional<MeshRenderer::GpuModel> MeshRenderer::uploadModel(const core::Mode
         if (submesh.indexCount == 0) {
             continue;
         }
-        gpu.draws.push_back(DrawRange{.firstIndex = submesh.firstIndex,
-                                      .indexCount = submesh.indexCount,
-                                      .materialIndex = submesh.materialIndex});
+        gpu.draws.push_back(MeshDraw{.firstIndex = submesh.firstIndex,
+                                     .indexCount = submesh.indexCount,
+                                     .materialIndex = submesh.materialIndex});
     }
     log::debug(kLogCategory,
                "Mesh uploaded: {} vertices, {} triangles, {} materials",
@@ -209,7 +212,7 @@ std::optional<MeshRenderer::GpuModel> MeshRenderer::uploadModel(const core::Mode
     return gpu;
 }
 
-void MeshRenderer::destroyModel(const GpuModel& model) noexcept
+void MeshRenderer::destroyModel(const GpuMesh& model) noexcept
 {
     // 無効なハンドルは Device が無視する
     m_device->destroyBuffer(model.indices);
@@ -220,7 +223,7 @@ void MeshRenderer::destroyModel(const GpuModel& model) noexcept
 
 bool MeshRenderer::setModel(const core::Model& model)
 {
-    std::optional<GpuModel> gpu = uploadModel(model);
+    std::optional<GpuMesh> gpu = uploadModel(model);
     if (!gpu) {
         return false;
     }
@@ -315,8 +318,42 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
 
 void MeshRenderer::recordOffscreen(rhi::CommandList& commands, const rhi::FrameContext& frame)
 {
-    static_cast<void>(frame);
+    if (frame.stroke) {
+        recordStroke(commands, frame, *frame.stroke);
+    }
     m_paint->recordComposite(commands);
+}
+
+void MeshRenderer::recordStroke(rhi::CommandList& commands,
+                                const rhi::FrameContext& frame,
+                                const core::StrokeFrame& stroke)
+{
+    const StrokeView view{.camera = frame.camera, .extent = frame.extent};
+    if (stroke.begins) {
+        // 前のストロークが終わっていなければ（終わりのフレームが来なかった）、ここで書き込んでおく
+        if (m_paint->isStroking()) {
+            m_paint->recordCommitStroke(commands);
+        }
+        // ストロークの間は視点が変わらないので、深度は始めに 1 回だけ描く（ADR-044）
+        if (m_paint->beginStroke(stroke.color, stroke.opacity)) {
+            m_paint->recordClearMasks(commands);
+            if (!m_stroke->recordDepth(commands, view, m_model)) {
+                m_paint->recordCommitStroke(commands); // マスクは 0 なので、何も塗らずに終わる
+            }
+        }
+    }
+    if (m_paint->isStroking()) {
+        m_stroke->recordStamps(commands,
+                               view,
+                               m_model,
+                               stroke.stamps,
+                               stroke.hardness,
+                               m_paint->strokeTargets());
+        m_paint->markStrokeDirty();
+        if (stroke.ends) {
+            m_paint->recordCommitStroke(commands);
+        }
+    }
 }
 
 void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& frame)
@@ -352,7 +389,7 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
     const std::array vertex_buffers{m_model.positions, m_model.normals, m_model.uvs};
     commands.bindVertexBuffers(0, vertex_buffers);
     commands.bindIndexBuffer(m_model.indices, rhi::IndexType::Uint32);
-    for (const DrawRange& draw : m_model.draws) {
+    for (const MeshDraw& draw : m_model.draws) {
         const rhi::BindGroupHandle material = m_paint->materialGroup(draw.materialIndex);
         if (!material.valid()) {
             continue; // 合成のテクスチャを作れなかった（理由はログに出ている）
