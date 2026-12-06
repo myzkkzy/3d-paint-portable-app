@@ -21,5 +21,7 @@ namespace ppa3d::rhi::vk {
 [[nodiscard]] VkCullModeFlags toVkCullMode(CullMode mode) noexcept;
 [[nodiscard]] VkIndexType toVkIndexType(IndexType type) noexcept;
 [[nodiscard]] VkDescriptorType toVkDescriptorType(BindingType type) noexcept;
+[[nodiscard]] VkFilter toVkFilter(Filter filter) noexcept;
+[[nodiscard]] VkSamplerAddressMode toVkAddressMode(AddressMode mode) noexcept;
 
 } // namespace ppa3d::rhi::vk

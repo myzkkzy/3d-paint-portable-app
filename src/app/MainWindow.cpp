@@ -120,12 +120,12 @@ std::filesystem::path toPath(const QString& path)
 
 MainWindow::MainWindow(GpuDisplayInfo gpu,
                        viewport::SurfaceFactory surface_factory,
-                       ModelUploader model_uploader,
+                       RenderLink render_link,
                        QWidget* parent)
     : QMainWindow(parent)
     , m_settings(createPortableSettings())
     , m_gpu(std::move(gpu))
-    , m_modelUploader(std::move(model_uploader))
+    , m_renderLink(std::move(render_link))
 {
     setWindowTitle(QApplication::applicationName());
     resize(kDefaultWidth, kDefaultHeight);
@@ -141,7 +141,13 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     restoreWindowState();
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    // 描画がドキュメントを指したまま残らないようにする
+    if (m_document && m_renderLink.bindDocument) {
+        static_cast<void>(m_renderLink.bindDocument(nullptr));
+    }
+}
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
@@ -219,8 +225,8 @@ void MainWindow::loadModel(const QString& path)
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
     io::AssimpImporter importer;
     const io::ImportResult result = importer.importModel(toPath(path));
-    const bool uploaded = result.model.has_value() && m_modelUploader
-                          && m_modelUploader(*result.model);
+    const bool uploaded = result.model.has_value() && m_renderLink.uploadModel
+                          && m_renderLink.uploadModel(*result.model);
     const core::UvReport uv_report = uploaded ? core::checkUvs(result.model->mesh)
                                               : core::UvReport{};
     QGuiApplication::restoreOverrideCursor();
@@ -255,10 +261,18 @@ void MainWindow::loadModel(const QString& path)
 
     // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
     // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
-    const auto plan = core::planNewDocument(model, uv_report, defaultTextureResolution());
+    // モデルを替えた時点で描画からは外れている（MeshRenderer::setModel）
     m_document.reset();
+    const auto plan = core::planNewDocument(model, uv_report, fittedTextureResolution());
     if (plan) {
         m_document = core::Document::create(*plan, tr("Layer 1").toStdString());
+        if (m_renderLink.bindDocument && !m_renderLink.bindDocument(&*m_document)) {
+            // GPU のテクスチャを作れない。塗れないので、表示だけにする
+            core::log::warning("app",
+                               "Cannot create the paint textures; the model cannot be painted");
+            static_cast<void>(m_renderLink.bindDocument(nullptr));
+            m_document.reset();
+        }
     }
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
@@ -286,6 +300,24 @@ void MainWindow::loadModel(const QString& path)
             tr("Loaded %1 (%2 triangles, %3 materials)").arg(file_name, triangles, materials));
     }
     reportUvProblems(file_name, uv_report);
+}
+
+core::TextureResolution MainWindow::fittedTextureResolution() const
+{
+    const core::TextureResolution requested = defaultTextureResolution();
+    if (m_renderLink.maxTextureSize == 0) {
+        return requested;
+    }
+    const core::TextureResolution fitted = core::fitTextureResolution(requested,
+                                                                      m_renderLink.maxTextureSize);
+    if (fitted != requested) {
+        core::log::warning("app",
+                           "Texture resolution {} exceeds the GPU limit ({} pixels); using {}",
+                           core::toString(requested),
+                           m_renderLink.maxTextureSize,
+                           core::toString(fitted));
+    }
+    return fitted;
 }
 
 core::TextureResolution MainWindow::defaultTextureResolution() const

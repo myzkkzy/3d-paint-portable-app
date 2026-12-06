@@ -17,6 +17,7 @@
 
 namespace {
 
+using ppa3d::core::fitTextureResolution;
 using ppa3d::core::kDefaultTextureResolution;
 using ppa3d::core::kTextureResolutions;
 using ppa3d::core::Material;
@@ -151,6 +152,26 @@ TEST(NewDocumentTest, TextureBytesWithMipmaps)
         expected += size * size;
     }
     EXPECT_EQ(textureBytes(TextureResolution::Size256, 1, true), expected);
+}
+
+TEST(NewDocumentTest, FitKeepsResolutionWithinTheGpuLimit)
+{
+    // Vulkan 1.3 が保証するのは 4096 まで。8K は 4K に下げる
+    constexpr std::uint32_t kGuaranteed = 4096;
+    EXPECT_EQ(fitTextureResolution(TextureResolution::Size8K, kGuaranteed),
+              TextureResolution::Size4K);
+    EXPECT_EQ(fitTextureResolution(TextureResolution::Size2K, kGuaranteed),
+              TextureResolution::Size2K);
+    // 上限が 2 のべき乗でなくても、収まる中で一番大きいものにする
+    constexpr std::uint32_t kOddLimit = 3000;
+    EXPECT_EQ(fitTextureResolution(TextureResolution::Size8K, kOddLimit), TextureResolution::Size2K);
+    constexpr std::uint32_t kLarge = 16384;
+    EXPECT_EQ(fitTextureResolution(TextureResolution::Size8K, kLarge), TextureResolution::Size8K);
+}
+
+TEST(NewDocumentTest, FitFallsBackToTheSmallest)
+{
+    EXPECT_EQ(fitTextureResolution(TextureResolution::Size1K, 0), TextureResolution::Size256);
 }
 
 TEST(NewDocumentTest, OneTextureSetPerUsedMaterial)

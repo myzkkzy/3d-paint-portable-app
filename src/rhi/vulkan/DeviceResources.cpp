@@ -100,13 +100,23 @@ TextureHandle Device::createTexture(const rhi::TextureDesc& desc)
         log::error(kLogCategory, "Cannot create texture {}: the format is not supported", desc.name);
         return TextureHandle{};
     }
-    return insertIfPresent(m_textures,
-                           Texture::create(*this,
-                                           TextureDesc{.width = desc.width,
-                                                       .height = desc.height,
-                                                       .format = format,
-                                                       .usage = toVkImageUsage(desc.usage),
-                                                       .name = desc.name}));
+    std::optional<Texture> texture = Texture::create(*this,
+                                                     TextureDesc{.width = desc.width,
+                                                                 .height = desc.height,
+                                                                 .format = format,
+                                                                 .usage = toVkImageUsage(desc.usage),
+                                                                 .mipLevels = desc.mipLevels,
+                                                                 .name = desc.name});
+    if (!texture) {
+        return TextureHandle{};
+    }
+    // 作った直後から、透明な黒でシェーダーから読める状態にする（描画先も、前の中身に重ねられるように）
+    Uploader* sender = uploader();
+    if (sender == nullptr || !sender->clear(*texture)) {
+        log::error(kLogCategory, "Cannot clear the new texture {}", desc.name);
+        return TextureHandle{};
+    }
+    return m_textures.insert(std::move(*texture));
 }
 
 void Device::destroyTexture(TextureHandle texture)
@@ -123,6 +133,23 @@ bool Device::uploadTexture(TextureHandle texture, std::span<const std::byte> dat
     }
     Uploader* sender = uploader();
     return sender != nullptr && sender->upload(*target, data);
+}
+
+std::uint32_t Device::maxTextureDimension() const noexcept
+{
+    return m_gpu.maxImageDimension2D;
+}
+
+// サンプラー
+
+SamplerHandle Device::createSampler(const rhi::SamplerDesc& desc)
+{
+    return insertIfPresent(m_samplers, Sampler::create(*this, desc));
+}
+
+void Device::destroySampler(SamplerHandle sampler)
+{
+    removeFrom(m_samplers, sampler, "sampler");
 }
 
 // シェーダー
@@ -169,20 +196,32 @@ BindGroupHandle Device::createBindGroup(BindGroupLayoutHandle layout,
         logInvalidHandle("bind group layout", "createBindGroup");
         return BindGroupHandle{};
     }
-    std::vector<BoundBuffer> buffers;
-    buffers.reserve(entries.size());
+    std::vector<BoundResource> resources;
+    resources.reserve(entries.size());
     for (const BindGroupEntry& entry : entries) {
+        if (entry.texture.valid() || entry.sampler.valid()) {
+            const Texture* texture = m_textures.get(entry.texture);
+            const Sampler* bound_sampler = m_samplers.get(entry.sampler);
+            if (texture == nullptr || bound_sampler == nullptr) {
+                logInvalidHandle("texture or sampler", "createBindGroup");
+                return BindGroupHandle{};
+            }
+            resources.push_back(BoundResource{.binding = entry.binding,
+                                              .texture = texture,
+                                              .sampler = bound_sampler});
+            continue;
+        }
         const Buffer* bound = m_buffers.get(entry.buffer);
         if (bound == nullptr) {
             logInvalidHandle("buffer", "createBindGroup");
             return BindGroupHandle{};
         }
-        buffers.push_back(BoundBuffer{.binding = entry.binding,
-                                      .buffer = bound,
-                                      .offset = entry.offset,
-                                      .size = entry.size});
+        resources.push_back(BoundResource{.binding = entry.binding,
+                                          .buffer = bound,
+                                          .offset = entry.offset,
+                                          .size = entry.size});
     }
-    return insertIfPresent(m_bindGroups, BindGroup::create(*this, *group_layout, buffers, name));
+    return insertIfPresent(m_bindGroups, BindGroup::create(*this, *group_layout, resources, name));
 }
 
 void Device::destroyBindGroup(BindGroupHandle group)
@@ -251,6 +290,7 @@ PipelineHandle Device::createGraphicsPipeline(const rhi::GraphicsPipelineDesc& d
     vk_desc.setLayouts = set_layouts;
     vk_desc.pushConstantRanges = push_constants;
     vk_desc.cullMode = toVkCullMode(desc.cullMode);
+    vk_desc.alphaBlend = desc.blend == BlendState::AlphaBlend;
     vk_desc.name = desc.name;
     return insertIfPresent(m_pipelines, GraphicsPipeline::create(*this, vk_desc));
 }
@@ -295,6 +335,11 @@ const BindGroup* Device::bindGroup(BindGroupHandle handle) const noexcept
     return m_bindGroups.get(handle);
 }
 
+const Sampler* Device::sampler(SamplerHandle handle) const noexcept
+{
+    return m_samplers.get(handle);
+}
+
 Uploader* Device::uploader()
 {
     if (!m_uploader) {
@@ -310,6 +355,7 @@ void Device::destroyResources() noexcept
     m_bindGroups.clear();
     m_bindGroupLayouts.clear();
     m_shaders.clear();
+    m_samplers.clear();
     m_textures.clear();
     m_buffers.clear();
     m_uploader.reset();

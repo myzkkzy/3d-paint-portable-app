@@ -181,6 +181,7 @@ PhysicalDeviceReport inspect(VkPhysicalDevice device, std::uint32_t index)
     report.info.name = static_cast<const char*>(properties.deviceName);
     report.info.type = properties.deviceType;
     report.info.apiVersion = properties.apiVersion;
+    report.info.maxImageDimension2D = properties.limits.maxImageDimension2D;
 
     // ドライバの名前と版（Vulkan 1.2 で core）。ドライバの版の数値はベンダーごとに形式が違うため、文字列を使う
     if (properties.apiVersion >= VK_API_VERSION_1_2) {

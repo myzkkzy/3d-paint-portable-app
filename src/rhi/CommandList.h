@@ -47,6 +47,16 @@ public:
                              std::uint32_t first_index,
                              std::int32_t vertex_offset)
         = 0;
+
+    // テクスチャへの描画（FrameRecorder::recordOffscreen の中だけで使う。#81）
+
+    /// desc.target の 0 段目への描画を始める。viewport と scissor は描画先の全体にする。
+    /// 描画先にできないテクスチャ・描画中なら記録せずに false を返す（理由はログに出す）
+    [[nodiscard]] virtual bool beginRendering(const TextureRenderDesc& desc) = 0;
+    /// 描画を終え、描画先をシェーダーから読める状態にする
+    virtual void endRendering() = 0;
+    /// texture の 0 段目を縮小して、1 段目以降を作り直す（縮小コピー。コンピュートシェーダーは使わない）
+    virtual void generateMipmaps(TextureHandle texture) = 0;
 };
 
 } // namespace ppa3d::rhi

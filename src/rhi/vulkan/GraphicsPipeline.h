@@ -34,6 +34,8 @@ struct GraphicsPipelineDesc
     std::span<const VkPushConstantRange> pushConstantRanges;
     /// 隠す面（VK_CULL_MODE_BACK_BIT で裏向きの面を描かない）。表は反時計回り（glTF と同じ。ADR-025）
     VkCullModeFlags cullMode = VK_CULL_MODE_NONE;
+    /// 不透明度で重ねるか（false なら上書き。rhi::BlendState::AlphaBlend）
+    bool alphaBlend = false;
     /// デバッグ用の名前（debug utils）
     std::string_view name;
 };

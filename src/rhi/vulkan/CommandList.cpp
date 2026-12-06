@@ -3,7 +3,9 @@
 #include "core/Log.h"
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
+#include "rhi/vulkan/Texture.h"
 
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -18,6 +20,77 @@ constexpr std::string_view kLogCategory = "vulkan";
 void logSkipped(std::string_view command, std::string_view reason)
 {
     log::error(kLogCategory, "{} skipped: {}", command, reason);
+}
+
+/// layout の移り変わり
+struct LayoutChange
+{
+    VkImageLayout from = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout to = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+
+/// 段 level の layout を移すバリア（前後の処理の段階とアクセスは呼び出し側が入れる）
+VkImageMemoryBarrier2 levelBarrier(const Texture& texture, std::uint32_t level, LayoutChange change)
+{
+    VkImageMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    barrier.oldLayout = change.from;
+    barrier.newLayout = change.to;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = texture.handle();
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.baseMipLevel = level;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+    return barrier;
+}
+
+void pipelineBarrier(VkCommandBuffer command_buffer, const VkImageMemoryBarrier2& barrier)
+{
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.imageMemoryBarrierCount = 1;
+    dependency.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(command_buffer, &dependency);
+}
+
+/// 段の大きさ（1 より小さくしない）
+std::int32_t levelSize(std::uint32_t size, std::uint32_t level)
+{
+    const std::uint32_t scaled = size >> level;
+    return static_cast<std::int32_t>(scaled > 0 ? scaled : 1U);
+}
+
+/// 段 level − 1 を縮小して段 level に写す（どちらも転送の layout にしてから呼ぶ）
+void blitLevel(VkCommandBuffer command_buffer, const Texture& texture, std::uint32_t level)
+{
+    VkImageBlit2 region{};
+    region.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
+    region.srcSubresource = VkImageSubresourceLayers{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                                     .mipLevel = level - 1,
+                                                     .baseArrayLayer = 0,
+                                                     .layerCount = 1};
+    region.srcOffsets[1] = VkOffset3D{.x = levelSize(texture.width(), level - 1),
+                                      .y = levelSize(texture.height(), level - 1),
+                                      .z = 1};
+    region.dstSubresource = VkImageSubresourceLayers{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                                     .mipLevel = level,
+                                                     .baseArrayLayer = 0,
+                                                     .layerCount = 1};
+    region.dstOffsets[1] = VkOffset3D{.x = levelSize(texture.width(), level),
+                                      .y = levelSize(texture.height(), level),
+                                      .z = 1};
+    VkBlitImageInfo2 blit{};
+    blit.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
+    blit.srcImage = texture.handle();
+    blit.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    blit.dstImage = texture.handle();
+    blit.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    blit.regionCount = 1;
+    blit.pRegions = &region;
+    blit.filter = VK_FILTER_LINEAR;
+    vkCmdBlitImage2(command_buffer, &blit);
 }
 
 } // namespace
@@ -135,6 +208,147 @@ void CommandList::drawIndexed(std::uint32_t index_count,
                               std::int32_t vertex_offset)
 {
     vkCmdDrawIndexed(m_commandBuffer, index_count, 1, first_index, vertex_offset, 0);
+}
+
+bool CommandList::beginRendering(const TextureRenderDesc& desc)
+{
+    const Texture* target = m_device->texture(desc.target);
+    if (target == nullptr || !target->isColorTarget()) {
+        logSkipped("beginRendering", "the texture is invalid or cannot be a render target");
+        return false;
+    }
+    if (m_renderTarget != nullptr) {
+        logSkipped("beginRendering", "already rendering to a texture");
+        return false;
+    }
+
+    // 塗りつぶすなら前の中身は要らないので UNDEFINED から移す。前の読み書き（サンプリング・縮小コピー）を待つ
+    VkImageMemoryBarrier2 to_attachment
+        = levelBarrier(*target,
+                       0,
+                       LayoutChange{.from = desc.clearColor
+                                                ? VK_IMAGE_LAYOUT_UNDEFINED
+                                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                    .to = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
+    to_attachment.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    to_attachment.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    to_attachment.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    to_attachment.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                                  | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    pipelineBarrier(m_commandBuffer, to_attachment);
+
+    VkRenderingAttachmentInfo attachment{};
+    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    attachment.imageView = target->attachmentView();
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = desc.clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    if (desc.clearColor) {
+        // リニアの値を渡す（sRGB の形式なら GPU が変換して書く。ADR-012）
+        attachment.clearValue.color.float32[0] = desc.clearColor->r;
+        attachment.clearValue.color.float32[1] = desc.clearColor->g;
+        attachment.clearValue.color.float32[2] = desc.clearColor->b;
+        attachment.clearValue.color.float32[3] = desc.clearColor->a;
+    }
+    const VkExtent2D extent{.width = target->width(), .height = target->height()};
+    VkRenderingInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering.renderArea.extent = extent;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &attachment;
+    vkCmdBeginRendering(m_commandBuffer, &rendering);
+    m_renderTarget = target;
+
+    setViewport(Viewport{.width = static_cast<float>(extent.width),
+                         .height = static_cast<float>(extent.height)});
+    setScissor(Rect2D{.extent = Extent2D{.width = extent.width, .height = extent.height}});
+    return true;
+}
+
+void CommandList::endRendering()
+{
+    if (m_renderTarget == nullptr) {
+        logSkipped("endRendering", "not rendering to a texture");
+        return;
+    }
+    vkCmdEndRendering(m_commandBuffer);
+    VkImageMemoryBarrier2 to_shader
+        = levelBarrier(*m_renderTarget,
+                       0,
+                       LayoutChange{.from = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                    .to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    to_shader.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    to_shader.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    to_shader.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    to_shader.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+    pipelineBarrier(m_commandBuffer, to_shader);
+    m_renderTarget = nullptr;
+}
+
+void CommandList::generateMipmaps(TextureHandle texture)
+{
+    const Texture* target = m_device->texture(texture);
+    if (target == nullptr) {
+        logSkipped("generateMipmaps", "the texture handle is invalid or destroyed");
+        return;
+    }
+    if (m_renderTarget != nullptr) {
+        logSkipped("generateMipmaps", "rendering to a texture");
+        return;
+    }
+    // 段 level − 1 を転送元に、段 level を転送先にして縮小コピーし、使い終わった段 level − 1 を読める layout に戻す
+    for (std::uint32_t level = 1; level < target->mipLevels(); ++level) {
+        VkImageMemoryBarrier2 to_source
+            = levelBarrier(*target,
+                           level - 1,
+                           LayoutChange{.from = level == 1 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                                           : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                        .to = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL});
+        to_source.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        to_source.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        to_source.dstStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT;
+        to_source.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        pipelineBarrier(m_commandBuffer, to_source);
+
+        // 段 level は全体を書き換えるので、前の中身は要らない
+        VkImageMemoryBarrier2 to_destination
+            = levelBarrier(*target,
+                           level,
+                           LayoutChange{.from = VK_IMAGE_LAYOUT_UNDEFINED,
+                                        .to = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL});
+        to_destination.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        to_destination.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        to_destination.dstStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT;
+        to_destination.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        pipelineBarrier(m_commandBuffer, to_destination);
+
+        blitLevel(m_commandBuffer, *target, level);
+
+        VkImageMemoryBarrier2 done
+            = levelBarrier(*target,
+                           level - 1,
+                           LayoutChange{.from = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                        .to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        done.srcStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT;
+        done.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        done.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        done.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        pipelineBarrier(m_commandBuffer, done);
+    }
+    // 最後の段は転送先のまま残っている
+    if (target->mipLevels() > 1) {
+        VkImageMemoryBarrier2 last
+            = levelBarrier(*target,
+                           target->mipLevels() - 1,
+                           LayoutChange{.from = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                        .to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        last.srcStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT;
+        last.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        last.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        last.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        pipelineBarrier(m_commandBuffer, last);
+    }
 }
 
 } // namespace ppa3d::rhi::vk

@@ -2,7 +2,7 @@
 
 // CPU のデータを GPU のバッファ・テクスチャに送る（#29、ADR-023）
 //   - Buffer：CPU から直接書けるメモリなら書き込むだけ（ステージングを省く）。そうでなければステージングから写す
-//   - Texture：いつもステージングから写し、SHADER_READ_ONLY_OPTIMAL にする
+//   - Texture：いつもステージングから 0 段目に写し、全段を SHADER_READ_ONLY_OPTIMAL にする
 //   送ったら fence で完了を待ち、ステージングバッファをすぐ解放する。
 //   モデルを読み込むときに使うもので、毎フレームの更新には使わない。
 
@@ -42,6 +42,9 @@ public:
     /// data（行の隙間なしに並べた全体。Texture::byteSize() バイト）を dst に写し、GPU の完了を待つ。
     /// 前の中身は捨てる。GPU が dst を使っている間に呼ばないこと。大きさの違い・転送の失敗は false
     [[nodiscard]] bool upload(const Texture& dst, std::span<const std::byte> data);
+    /// dst のミップマップの全段を透明な黒で塗りつぶし、シェーダーから読める layout にして、GPU の完了を待つ。
+    /// テクスチャを作った直後に使う（#81）。転送の失敗は false
+    [[nodiscard]] bool clear(const Texture& dst);
 
 private:
     Uploader() = default;

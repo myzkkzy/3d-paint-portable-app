@@ -9,6 +9,8 @@ namespace {
 
 /// rhi::Format と VkFormat の対応（Undefined 以外）
 constexpr std::array kFormats{
+    std::pair{Format::R8Unorm, VK_FORMAT_R8_UNORM},
+    std::pair{Format::R16Unorm, VK_FORMAT_R16_UNORM},
     std::pair{Format::R8G8B8A8Unorm, VK_FORMAT_R8G8B8A8_UNORM},
     std::pair{Format::R8G8B8A8Srgb, VK_FORMAT_R8G8B8A8_SRGB},
     std::pair{Format::B8G8R8A8Unorm, VK_FORMAT_B8G8R8A8_UNORM},
@@ -124,8 +126,21 @@ VkDescriptorType toVkDescriptorType(BindingType type) noexcept
     switch (type) {
     case BindingType::UniformBuffer:
         return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    case BindingType::SampledTexture:
+        return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     }
     return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+}
+
+VkFilter toVkFilter(Filter filter) noexcept
+{
+    return filter == Filter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+}
+
+VkSamplerAddressMode toVkAddressMode(AddressMode mode) noexcept
+{
+    return mode == AddressMode::ClampToEdge ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                            : VK_SAMPLER_ADDRESS_MODE_REPEAT;
 }
 
 } // namespace ppa3d::rhi::vk

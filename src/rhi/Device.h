@@ -46,9 +46,17 @@ public:
 
     [[nodiscard]] virtual TextureHandle createTexture(const TextureDesc& desc) = 0;
     virtual void destroyTexture(TextureHandle texture) = 0;
-    /// 全体（行の隙間なし）を送り、GPU の完了を待つ。送った後はシェーダーから読める
+    /// 0 段目の全体（行の隙間なし）を送り、GPU の完了を待つ。送った後はシェーダーから読める。
+    /// ミップマップの 1 段目以降は更新しない（必要なら CommandList::generateMipmaps で作る）
     [[nodiscard]] virtual bool uploadTexture(TextureHandle texture, std::span<const std::byte> data)
         = 0;
+    /// 作れるテクスチャの幅・高さの最大（maxImageDimension2D。Vulkan 1.3 が保証するのは 4096 以上）
+    [[nodiscard]] virtual std::uint32_t maxTextureDimension() const noexcept = 0;
+
+    // サンプラー
+
+    [[nodiscard]] virtual SamplerHandle createSampler(const SamplerDesc& desc) = 0;
+    virtual void destroySampler(SamplerHandle sampler) = 0;
 
     // シェーダー（SPIR-V）
 

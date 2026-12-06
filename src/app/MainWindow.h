@@ -10,6 +10,7 @@
 #include <QMainWindow>
 #include <QString>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -31,6 +32,17 @@ struct GpuDisplayInfo
 
 /// 読み込んだモデルを描画に渡す（GPU に送る）。送れなければ false（前のモデルを描き続ける）
 using ModelUploader = std::function<bool(const core::Model& model)>;
+/// 表示するドキュメントを描画に渡す（#81。nullptr なら外す）。GPU のテクスチャを作れなければ false
+using DocumentBinder = std::function<bool(const core::Document* document)>;
+
+/// 描画とのつなぎ（app は Vulkan を知らないので、main.cpp が作って渡す）
+struct RenderLink
+{
+    ModelUploader uploadModel;
+    DocumentBinder bindDocument;
+    /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
+    std::uint32_t maxTextureSize = 0;
+};
 
 class MainWindow : public QMainWindow
 {
@@ -39,7 +51,7 @@ class MainWindow : public QMainWindow
 public:
     MainWindow(GpuDisplayInfo gpu,
                viewport::SurfaceFactory surface_factory,
-               ModelUploader model_uploader,
+               RenderLink render_link,
                QWidget* parent = nullptr);
     ~MainWindow() override;
 
@@ -66,6 +78,8 @@ private:
     void reportUvProblems(const QString& file_name, const core::UvReport& report);
     /// settings.ini の既定のテクスチャ解像度（無い・読めなければ 2K。ADR-038）
     [[nodiscard]] core::TextureResolution defaultTextureResolution() const;
+    /// 既定の解像度を、GPU が作れる大きさまで下げたもの（#81。下げたらログに出す）
+    [[nodiscard]] core::TextureResolution fittedTextureResolution() const;
     void createStatusBar();
     void restoreWindowState();
     void saveWindowState();
@@ -73,9 +87,10 @@ private:
 
     std::unique_ptr<QSettings> m_settings;
     GpuDisplayInfo m_gpu;
-    ModelUploader m_modelUploader;
+    RenderLink m_renderLink;
     /// 開いているモデルのドキュメント（#77、ADR-038、ADR-039）。塗れないモデルなら空。
-    /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る
+    /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る。描画はこれを指すので、
+    /// 置き換える・壊す前に描画から外す（RenderLink::bindDocument(nullptr)）
     std::optional<core::Document> m_document;
     /// ブラシの設定（#80。パネルは #84）
     core::Brush m_brush;

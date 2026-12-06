@@ -3,6 +3,8 @@
 // rhi::CommandList の Vulkan 実装（#36、ADR-030）
 //   記録中の VkCommandBuffer を包み、ハンドルを Device で Vulkan のオブジェクトに引いて vkCmd* を呼ぶ。
 //   1 フレームの記録の間だけ使う（Surface・オフスクリーンが作って FrameRecorder に渡す）。
+//   テクスチャへの描画（#81、ADR-043）：描画の外では、テクスチャのミップマップの全段は SHADER_READ_ONLY_OPTIMAL。
+//   beginRendering で 0 段目を COLOR_ATTACHMENT_OPTIMAL に移し、endRendering で戻す。
 
 #include "rhi/CommandList.h"
 
@@ -15,6 +17,7 @@
 namespace ppa3d::rhi::vk {
 
 class Device;
+class Texture;
 
 class CommandList final : public rhi::CommandList
 {
@@ -41,12 +44,17 @@ public:
     void drawIndexed(std::uint32_t index_count,
                      std::uint32_t first_index,
                      std::int32_t vertex_offset) override;
+    [[nodiscard]] bool beginRendering(const TextureRenderDesc& desc) override;
+    void endRendering() override;
+    void generateMipmaps(TextureHandle texture) override;
 
 private:
     const Device* m_device;
     VkCommandBuffer m_commandBuffer;
     /// 最後に結び付けたパイプラインの layout（bindBindGroup・pushConstants で使う）
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
+    /// beginRendering で描画中のテクスチャ（描画していなければ nullptr）
+    const Texture* m_renderTarget = nullptr;
 };
 
 } // namespace ppa3d::rhi::vk
