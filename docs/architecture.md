@@ -84,9 +84,9 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 |---|---|
 | `rhi::Device` | リソースを作る・壊す窓口（バッファ・テクスチャ・シェーダー・BindGroup・パイプライン）。`waitIdle`。Vulkan では `rhi::vk::Device`（物理デバイスの選択・論理デバイス・queue・VMA も持つ） |
 | `rhi::Handle`（`BufferHandle` など） | リソースを指す世代付きの番号。既定値は「無い」。バックエンドは `rhi::ResourcePool` で持ち、壊した後の古いハンドルでは見つからない |
-| `rhi::CommandList` | 描画の命令の記録（パイプライン・BindGroup・頂点とインデックスのバッファ・push constant・draw）。描画先の開始・終了（dynamic rendering）と同期は Surface・オフスクリーンが受け持つ |
+| `rhi::CommandList` | 描画の命令の記録（パイプライン・BindGroup・頂点とインデックスのバッファ・push constant・draw）。画面への描画の開始・終了（dynamic rendering）と同期は Surface・オフスクリーンが受け持つ。テクスチャへの描画（`beginRendering`・`endRendering`）とミップマップの作り直し（`generateMipmaps`）は、画面への描画の前（`FrameRecorder::recordOffscreen`）に記録する（ADR-043） |
 | `rhi::Surface` | 表示先。swapchain、リサイズ時の再作成、frames-in-flight（`rhi::kFramesInFlight` = 2）の同期 |
-| Buffer / Texture / Sampler | GPU リソース（VMA で確保）。Sampler は M4 で足す |
+| Buffer / Texture / Sampler | GPU リソース（VMA で確保）。テクスチャは作った直後は透明な黒で、描画の外ではすべての段（ミップマップ）がシェーダーから読める layout にある（ADR-043） |
 | Shader / Pipeline | SPIR-V と、dynamic rendering 用の描画パイプライン |
 | BindGroup / BindGroupLayout | descriptor set / descriptor set layout 相当。Vulkan では BindGroup ごとに小さな descriptor pool を持つ |
 
@@ -101,7 +101,7 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 | 深度 | reverse-Z（0 でクリアし、`GREATER` で比べる。投影行列も近い面が 1）。形式は `D32_SFLOAT` → `X8_D24_UNORM_PACK32` → `D16_UNORM` の順で、深度の描画先にでき、シェーダーから読めるもの（`Device::depthFormat()`）。深度バッファは描画先と同じ大きさで描画先を持つ側が持ち（画面は `Surface`）、frames-in-flight で 1 枚を使い回す（ADR-024） |
 | データの転送 | `rhi::Device::uploadBuffer`・`uploadTexture`（中身は `rhi/vulkan` の `Buffer`・`Texture` に `Uploader` で送る。`Uploader` は Device が持つ）。Buffer は CPU から直接書けるメモリ（DEVICE_LOCAL かつ HOST_VISIBLE）に確保できればステージングを省き、できなければステージングから写す。Texture はいつもステージングを通す。送るたびに fence で完了を待つ（読み込み時だけ。毎フレームの描画では使わない）。メモリの種類は `BufferMemory` で選ぶ（`Device`・`DeviceOnly`・毎フレーム CPU から書く `HostVisible`）（ADR-023、ADR-025） |
 | 座標系とカメラ | 右手系・y が上で、カメラは −Z を向く（glTF と同じ）。面の表は反時計回りで、背面カリングを使う。投影は reverse-Z・遠い面なしで、Vulkan の画面の y の向きは投影行列で反転して吸収する（`core::Camera`）（ADR-025） |
-| フレームごとの値 | `FrameRecorder::record` は `CommandList` と `FrameContext`（大きさ・frames-in-flight の番号・カメラ）を受け取る。カメラの行列とライティング（光の向き・強さ）は frames-in-flight ごとの UBO（set 0・binding 0）と BindGroup で渡し、記録の中で書く（ADR-025、ADR-028）。区分（Submesh）ごとのマテリアルの基本色は push constant で渡す |
+| フレームごとの値 | `FrameRecorder::record` は `CommandList` と `FrameContext`（大きさ・frames-in-flight の番号・カメラ）を受け取る。カメラの行列とライティング（光の向き・強さ）は frames-in-flight ごとの UBO（set 0・binding 0）と BindGroup で渡し、記録の中で書く（ADR-025、ADR-028）。区分（Submesh）ごとに、マテリアルの合成のテクスチャの BindGroup（set 1）を結び付ける（ADR-043） |
 | ビューポートのライティング | M6 の PBR までの仮の表示。カメラについて回る平行光源（カメラの左上・後ろから）＋環境光の Lambert（環境光 0.3・平行光源 0.7）。光の向きは `core::viewLighting` が計算する（ADR-028） |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`rhi::InitErrorCode::ShaderLoadFailed`） |
@@ -129,10 +129,11 @@ Document（解像度）
 
 - `core/Document.h`・`core/Channel.h` が持つのは構造と設定だけで、塗った画素は GPU のテクスチャだけにある（ADR-039）。render はレイヤーの ID とチャンネルでテクスチャを引く。書き出し・保存では非同期に読み戻す
 - 表示の合成は、テクスチャセットの既定値（ベースカラーはマテリアルの基本色）から始め、レイヤーを下から重ねる。新規作成の最初のレイヤーは空
+- GPU のテクスチャは `render/PaintTextures` が持つ（ADR-043）。レイヤーのテクスチャはレイヤーの ID とチャンネルで引き、マテリアルごとの合成のテクスチャ（RGBA8 sRGB、ミップマップ付き）を、変わったときだけ画面への描画の前に作り直す。ドキュメントの無いマテリアルは 1×1 を基本色で塗りつぶし、メッシュはいつも合成のテクスチャを読む。MVP で合成するのはベースカラーだけ
 - 合成とシェーディングはリニアで行い、表示・書き出しで sRGB に変換する
 - 法線は専用の合成式（RNM など）で合成し、高さから作った法線を最後に重ねる
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）。`core/Command.h` の `CommandHistory` が履歴を持つ。ストロークは塗り終わってから `StrokeCommand` を反映済みとして入れ（`push`）、画素の変化は render が実装する `PixelChange` に任せる（ADR-040）
-- 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K）。ベースカラーの既定値はマテリアルの基本色にする（ADR-039）。塗れないモデル（UV が無いなど）ではドキュメントを作らない
+- 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K。GPU が作れる大きさに下げる。ADR-043）。ベースカラーの既定値はマテリアルの基本色にする（ADR-039）。塗れないモデル（UV が無いなど）ではドキュメントを作らない
 
 ### 5.2 ストロークの処理（ADR-009）
 
