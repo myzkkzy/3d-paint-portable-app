@@ -15,7 +15,7 @@
 #include <system_error>
 #include <vector>
 
-// stb の実装は StbImage.c でビルドする（C。clang-tidy の対象から外すため）
+// stb の実装は StbImage.c と src/io/StbImageWrite.c でビルドする（C。clang-tidy の対象から外すため）
 #include <stb_image.h>
 #include <stb_image_write.h>
 
