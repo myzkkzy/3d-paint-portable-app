@@ -1,0 +1,221 @@
+#include "app/BrushPanel.h"
+
+#include "app/ColorPicker.h"
+#include "core/Brush.h"
+#include "core/ColorSpace.h"
+
+#include <QColor>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPalette>
+#include <QRegularExpression>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+#include <glm/vec3.hpp>
+
+#include <cmath>
+
+namespace ppa3d::app {
+
+namespace {
+
+/// 半径から直径にする倍率
+constexpr float kDiameterPerRadius = 2.0F;
+constexpr int kMinDiameter = static_cast<int>(core::kMinBrushRadius * kDiameterPerRadius);
+constexpr int kMaxDiameter = static_cast<int>(core::kMaxBrushRadius * kDiameterPerRadius);
+/// サイズのスライダーの段数
+constexpr int kSizeSliderSteps = 1000;
+
+constexpr int kPercent = 100;
+/// 不透明度 0 では何も塗れないので選ばせない
+constexpr int kMinOpacityPercent = 1;
+
+constexpr int kSwatchWidth = 40;
+
+/// サイズのスライダーの位置 ⇔ 直径（対数：どこでも同じ動かし方で同じ倍率だけ変わる）
+int diameterAt(int slider_position)
+{
+    const double ratio = static_cast<double>(slider_position) / kSizeSliderSteps;
+    return qRound(kMinDiameter * std::pow(static_cast<double>(kMaxDiameter) / kMinDiameter, ratio));
+}
+
+int sliderPositionFor(int diameter)
+{
+    return qRound(kSizeSliderSteps * std::log(static_cast<double>(diameter) / kMinDiameter)
+                  / std::log(static_cast<double>(kMaxDiameter) / kMinDiameter));
+}
+
+QColor toDisplayColor(const glm::vec3& linear)
+{
+    const glm::vec3 srgb = core::linearToSrgb(linear);
+    return QColor::fromRgbF(srgb.r, srgb.g, srgb.b).toRgb();
+}
+
+glm::vec3 toLinearColor(const QColor& color)
+{
+    return core::srgbToLinear(glm::vec3(color.redF(), color.greenF(), color.blueF()));
+}
+
+/// スライダーと数値の入力欄を横に並べた行
+struct SliderRow
+{
+    QHBoxLayout* layout;
+    QSlider* slider;
+    QSpinBox* spin;
+};
+
+SliderRow createSliderRow(QWidget* parent)
+{
+    SliderRow row{.layout = new QHBoxLayout,
+                  .slider = new QSlider(Qt::Horizontal, parent),
+                  .spin = new QSpinBox(parent)};
+    row.layout->addWidget(row.slider, 1);
+    row.layout->addWidget(row.spin);
+    return row;
+}
+
+SliderRow createPercentRow(QWidget* parent, int minimum)
+{
+    const SliderRow row = createSliderRow(parent);
+    row.slider->setRange(minimum, kPercent);
+    row.spin->setRange(minimum, kPercent);
+    row.spin->setSuffix(BrushPanel::tr("%"));
+    QObject::connect(row.slider, &QSlider::valueChanged, row.spin, &QSpinBox::setValue);
+    QObject::connect(row.spin, &QSpinBox::valueChanged, row.slider, &QSlider::setValue);
+    return row;
+}
+
+/// スライダーと入力欄に、値を変えた通知を出さずに value を表示する
+void showPercent(QSlider* slider, QSpinBox* spin, float value)
+{
+    const QSignalBlocker slider_blocker(slider);
+    const QSignalBlocker spin_blocker(spin);
+    const int percent = qRound(value * static_cast<float>(kPercent));
+    slider->setValue(percent);
+    spin->setValue(percent);
+}
+
+} // namespace
+
+BrushPanel::BrushPanel(QWidget* parent)
+    : QWidget(parent)
+    , m_colorPicker(new ColorPicker(this))
+    , m_swatch(new QWidget(this))
+    , m_hexEdit(new QLineEdit(this))
+{
+    m_swatch->setFixedWidth(kSwatchWidth);
+    m_swatch->setAutoFillBackground(true);
+    m_hexEdit->setObjectName("brushColorHex");
+    m_hexEdit->setToolTip(tr("Color as #RRGGBB (sRGB)"));
+    auto* color_row = new QHBoxLayout;
+    color_row->addWidget(m_swatch);
+    color_row->addWidget(m_hexEdit, 1);
+
+    const SliderRow size = createSliderRow(this);
+    m_sizeSlider = size.slider;
+    m_sizeSpin = size.spin;
+    m_sizeSlider->setRange(0, kSizeSliderSteps);
+    m_sizeSpin->setRange(kMinDiameter, kMaxDiameter);
+    m_sizeSpin->setSuffix(tr(" px"));
+    m_sizeSpin->setObjectName("brushSize");
+    m_sizeSpin->setToolTip(tr("Diameter of the brush on the screen ([ and ] change it)"));
+
+    const SliderRow opacity = createPercentRow(this, kMinOpacityPercent);
+    m_opacitySlider = opacity.slider;
+    m_opacitySpin = opacity.spin;
+    m_opacitySpin->setObjectName("brushOpacity");
+    const SliderRow hardness = createPercentRow(this, 0);
+    m_hardnessSlider = hardness.slider;
+    m_hardnessSpin = hardness.spin;
+    m_hardnessSpin->setObjectName("brushHardness");
+
+    auto* form = new QFormLayout;
+    form->addRow(tr("Color"), color_row);
+    form->addRow(tr("Size"), size.layout);
+    form->addRow(tr("Opacity"), opacity.layout);
+    form->addRow(tr("Hardness"), hardness.layout);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(m_colorPicker);
+    layout->addLayout(form);
+    layout->addStretch(1);
+
+    setBrush(m_brush);
+
+    connect(m_colorPicker, &ColorPicker::colorChanged, this, &BrushPanel::changeColor);
+    connect(m_hexEdit, &QLineEdit::editingFinished, this, &BrushPanel::applyHexText);
+    connect(m_sizeSlider, &QSlider::valueChanged, this, [this](int position) {
+        m_sizeSpin->setValue(diameterAt(position));
+    });
+    connect(m_sizeSpin, &QSpinBox::valueChanged, this, [this](int diameter) {
+        // 今の位置がその直径を表しているなら動かさない（丸めでスライダーが引っかからないように）
+        if (diameterAt(m_sizeSlider->value()) != diameter) {
+            const QSignalBlocker blocker(m_sizeSlider);
+            m_sizeSlider->setValue(sliderPositionFor(diameter));
+        }
+        m_brush.radius = static_cast<float>(diameter) / kDiameterPerRadius;
+        emit brushChanged(m_brush);
+    });
+    connect(m_opacitySpin, &QSpinBox::valueChanged, this, [this](int percent) {
+        m_brush.opacity = static_cast<float>(percent) / static_cast<float>(kPercent);
+        emit brushChanged(m_brush);
+    });
+    connect(m_hardnessSpin, &QSpinBox::valueChanged, this, [this](int percent) {
+        m_brush.hardness = static_cast<float>(percent) / static_cast<float>(kPercent);
+        emit brushChanged(m_brush);
+    });
+}
+
+void BrushPanel::setBrush(const core::Brush& brush)
+{
+    m_brush = brush;
+    const QColor color = toDisplayColor(brush.color);
+    m_colorPicker->setColor(color);
+    showColor(color);
+
+    const QSignalBlocker slider_blocker(m_sizeSlider);
+    const QSignalBlocker spin_blocker(m_sizeSpin);
+    const int diameter = qRound(brush.radius * kDiameterPerRadius);
+    m_sizeSpin->setValue(diameter);
+    m_sizeSlider->setValue(sliderPositionFor(m_sizeSpin->value()));
+    showPercent(m_opacitySlider, m_opacitySpin, brush.opacity);
+    showPercent(m_hardnessSlider, m_hardnessSpin, brush.hardness);
+}
+
+void BrushPanel::changeColor(const QColor& color)
+{
+    // 見えている 8bit の値（#RRGGBB）とちょうど同じ色で塗る
+    const QColor rounded = QColor::fromRgb(color.rgb());
+    showColor(rounded);
+    m_brush.color = toLinearColor(rounded);
+    emit brushChanged(m_brush);
+}
+
+void BrushPanel::applyHexText()
+{
+    static const QRegularExpression pattern(QStringLiteral("^\\s*#?([0-9a-fA-F]{6})\\s*$"));
+    const QRegularExpressionMatch match = pattern.match(m_hexEdit->text());
+    const QColor current = toDisplayColor(m_brush.color);
+    const QColor color = match.hasMatch()
+                             ? QColor::fromString(QStringLiteral("#") + match.captured(1))
+                             : current;
+    if (color.rgb() == current.rgb()) {
+        showColor(current); // 読めない・変わらない。表記だけそろえる
+        return;
+    }
+    m_colorPicker->setColor(color);
+    changeColor(color);
+}
+
+void BrushPanel::showColor(const QColor& color)
+{
+    QPalette palette = m_swatch->palette();
+    palette.setColor(QPalette::Window, color);
+    m_swatch->setPalette(palette);
+    m_hexEdit->setText(color.name(QColor::HexRgb).toUpper());
+}
+
+} // namespace ppa3d::app
