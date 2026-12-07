@@ -75,6 +75,9 @@ install(SCRIPT ${ppa3d_deploy_script})
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
 include(InstallRequiredSystemLibraries)
 
+# 利用者向けの短い説明（動作要件・起動・操作・制限）。exe の隣に置く（#88）
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/README.txt DESTINATION .)
+
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/licenses/ DESTINATION licenses)
 
 # vcpkg の依存ライブラリのライセンス：各ポートの share/<port>/copyright を licenses/third-party/<port>.txt に置く

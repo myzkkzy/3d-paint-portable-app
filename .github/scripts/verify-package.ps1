@@ -19,9 +19,16 @@ foreach ($f in $must) {
     if (-not (Get-ChildItem $Root -Recurse -Filter $f)) { throw "$f が配布物にありません" }
 }
 
+# 利用者向けの説明（packaging/README.txt）
+if (-not (Test-Path (Join-Path $Root 'README.txt'))) { throw 'README.txt が配布物にありません' }
+
 # シェーダー（glslc で作った SPIR-V。実行ファイルの隣の shaders/。#26）
-$shaders = @('shaders/triangle.vert.spv', 'shaders/triangle.frag.spv')
-foreach ($f in $shaders) {
+#   リポジトリの shaders/*.vert・*.frag のすべてに、対応する .spv があること。1 つでも欠けると起動しない
+$shaderDir = Join-Path $PSScriptRoot '../../shaders'
+$shaders = @(Get-ChildItem $shaderDir -File | Where-Object { $_.Extension -in '.vert', '.frag' })
+if ($shaders.Count -eq 0) { throw "$shaderDir にシェーダーのソースがありません" }
+foreach ($s in $shaders) {
+    $f = "shaders/$($s.Name).spv"
     if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }
 }
 
