@@ -1,6 +1,6 @@
 # 配布する zip を展開して起動し、開発環境の無い PC でも動くかを確かめる（#88、ADR-051）
 #   別の PC での確認の代わりに、release.yml が zip を作ったのとは別のランナーで実行する。ローカルでも使える。
-#   - 日本語と空白を含むフォルダに展開する
+#   - 空白・日本語・ハングルを含むフォルダに展開する（どの言語の Windows でも、その文字コードで表せない文字が入る）
 #   - PATH を Windows のフォルダ（と -ExtraPath）だけにして起動する（Qt や開発環境の DLL を見せない）
 #   - ウィンドウが出て、しばらく動き続け、閉じると終了コード 0 で終わること
 #   - Qt と VC++ ランタイムの DLL が、すべて展開したフォルダから読まれていること
@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 $zipPath = (Resolve-Path $Zip).Path
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 $work = (Resolve-Path $WorkDir).Path
-$target = Join-Path $work '展開 テスト'
+$target = Join-Path $work '展開 テスト 한글'
 if (Test-Path $target) { Remove-Item -Recurse -Force $target }
 Expand-Archive -Path $zipPath -DestinationPath $target
 $root = Join-Path $target '3DPPA'
