@@ -8,19 +8,19 @@
 //   カメラを rhi::FrameDesc に載せて描く。
 //   ブラシカーソル（#80、ADR-042）：マウスの位置からレイを飛ばし、モデル（core::MeshBvh）に当たるときだけ、
 //   画面上の円（ブラシの半径）を rhi::FrameDesc に載せる。描くたびに今のカメラで求め直す。
-//   ペイント（#82、ADR-044）：左ボタンのドラッグでストロークを描く。マウスの位置ごとにスタンプを当てて、
+//   ペイント（#82、ADR-044）：左ボタンのドラッグでストロークを描く。マウスの動きを一定間隔のスタンプに補間し（#83、ADR-045）、
 //   次に描くフレームの rhi::FrameDesc に載せる（塗るのは render）。ストロークの間はカメラを動かさない
 
 #include "core/Bounds.h"
 #include "core/Brush.h"
 #include "core/MeshBvh.h"
 #include "core/OrbitCamera.h"
+#include "core/StrokeInterpolator.h"
+#include "core/StrokeSample.h"
 #include "rhi/Surface.h"
 
 #include <QPointF>
 #include <QWidget>
-
-#include <glm/vec2.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -109,9 +109,11 @@ private:
     /// 今のマウスの位置とカメラで描くブラシカーソル（物理ピクセル）。
     /// マウスが外にある・カメラを動かしている・モデルに当たらなければ空
     [[nodiscard]] std::optional<core::BrushCursor> brushCursor() const;
+    /// position（論理ピクセル）のマウスの入力（物理ピクセル。筆圧は 1）
+    [[nodiscard]] core::StrokeSample strokeSample(QPointF position) const;
     /// position（論理ピクセル）でストロークを始める
     void beginStroke(QPointF position);
-    /// position（論理ピクセル）にスタンプを足す
+    /// position（論理ピクセル）まで動いた分のスタンプを足す
     void continueStroke(QPointF position);
     /// ストロークを終える（次のフレームで、塗った分をレイヤーに書き込む）
     void endStroke();
@@ -137,8 +139,8 @@ private:
     /// 塗っているストロークのブラシ（ストロークの間は変えない）
     core::Brush m_strokeBrush;
     bool m_paintEnabled = false;
-    /// 前にスタンプを当てた所（物理ピクセル。同じ所に続けて当てない）
-    glm::vec2 m_lastStamp{0.0F};
+    /// 塗っているストロークの補間（物理ピクセル）
+    core::StrokeInterpolator m_strokeInterpolator;
     /// 次に描くフレームに載せるストローク（塗っていないフレームでは空）
     std::optional<core::StrokeFrame> m_pendingStroke;
 };
