@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -30,6 +31,7 @@ using ppa3d::render::TriangleRenderer;
 using ppa3d::rhi::Color;
 using ppa3d::rhi::FrameDesc;
 using ppa3d::rhi::FrameResult;
+using ppa3d::rhi::FrameTiming;
 using ppa3d::rhi::InitError;
 using ppa3d::rhi::InitErrorCode;
 using ppa3d::rhi::SurfaceDesc;
@@ -113,7 +115,8 @@ public:
                          .clearColor = color,
                          .camera = ppa3d::core::Camera{},
                          .brushCursor = std::nullopt,
-                         .stroke = std::nullopt};
+                         .stroke = std::nullopt,
+                         .timingId = std::nullopt};
     }
 
 private:
@@ -154,6 +157,29 @@ testing::AssertionResult presentsFrames(Surface& surface, const FrameDesc& frame
                    << "frame " << i << " (" << frame.width << "x" << frame.height
                    << ") was not presented: " << static_cast<int>(result);
         }
+    }
+    return testing::AssertionSuccess();
+}
+
+/// timings が 1 から count までの番号の順で、どれも begin から end までの間に終わっているか
+testing::AssertionResult finishedInOrder(const std::vector<FrameTiming>& timings,
+                                         std::uint64_t count,
+                                         std::chrono::steady_clock::time_point begin,
+                                         std::chrono::steady_clock::time_point end)
+{
+    constexpr std::chrono::milliseconds kTolerance{1}; // GPU と CPU の時計を合わせる誤差
+    if (timings.size() != count) {
+        return testing::AssertionFailure() << timings.size() << " timings";
+    }
+    std::uint64_t expected_id = 1;
+    for (const FrameTiming& timing : timings) {
+        if (timing.id != expected_id || timing.gpuMilliseconds < 0.0
+            || timing.gpuFinished < begin - kTolerance || timing.gpuFinished > end + kTolerance) {
+            return testing::AssertionFailure()
+                   << "unexpected timing " << timing.id << " (expected " << expected_id << "), "
+                   << timing.gpuMilliseconds << " ms";
+        }
+        ++expected_id;
     }
     return testing::AssertionSuccess();
 }
@@ -228,6 +254,36 @@ TEST(VulkanSurfaceTest, RendersFramesWithoutValidationMessages)
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);
     }
+}
+
+TEST(VulkanSurfaceTest, MeasuresGpuTimeOfRequestedFrames)
+{
+    LogCapture capture;
+    const LogSession session(capture.config());
+    const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+    const auto device = Device::create(*instance,
+                                       DeviceDesc{.gpuIndex = std::nullopt, .frameTiming = true});
+    if (!device->frameTimingEnabled()) {
+        GTEST_SKIP() << "GPU timestamps cannot be calibrated on this driver";
+    }
+    const TestWindow window;
+    window.show();
+    {
+        const auto surface = Surface::create(*instance, *device, window.desc());
+        FrameDesc frame = window.frame(Color{});
+        bool presented = presentsFrames(*surface, frame, 1); // 番号の無いフレームは測らない
+        const auto begin = std::chrono::steady_clock::now();
+        for (std::uint64_t i = 1; i <= kFrameCount; ++i) {
+            frame.timingId = i;
+            presented = presentsFrames(*surface, frame, 1) && presented;
+        }
+        EXPECT_TRUE(presented && device->waitIdle());
+        const auto end = std::chrono::steady_clock::now();
+        EXPECT_TRUE(finishedInOrder(surface->takeFrameTimings(), kFrameCount, begin, end));
+        EXPECT_TRUE(surface->takeFrameTimings().empty()); // 同じ結果は 2 回返さない
+    }
+    const std::vector<LogEntry> problems = capture.vulkanProblems();
+    EXPECT_TRUE(problems.empty()) << describe(problems);
 }
 
 TEST(VulkanSurfaceTest, SkipsFrameWithZeroSize)

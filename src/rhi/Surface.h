@@ -8,8 +8,10 @@
 #include "core/Camera.h"
 #include "rhi/Types.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace ppa3d::rhi {
 
@@ -34,6 +36,19 @@ struct FrameDesc
     std::optional<core::BrushCursor> brushCursor;
     /// このフレームで塗るストローク（#82、ADR-044）。塗らなければ空
     std::optional<core::StrokeFrame> stroke;
+    /// GPU の処理を測るフレームに付ける番号（#87）。結果は takeFrameTimings で受け取る。測らなければ空
+    std::optional<std::uint64_t> timingId;
+};
+
+/// 1 フレームの GPU の処理を測った結果（#87、ADR-049）
+struct FrameTiming
+{
+    /// FrameDesc::timingId
+    std::uint64_t id = 0;
+    /// GPU の処理が終わった時刻
+    std::chrono::steady_clock::time_point gpuFinished;
+    /// GPU の処理の始めから終わりまで（ミリ秒）
+    double gpuMilliseconds = 0.0;
 };
 
 /// 1 フレームの結果（フレーム中の失敗は例外ではなく戻り値で返す）
@@ -59,6 +74,10 @@ public:
     /// 1 フレーム描いて表示する。GPU の処理の完了は待たない（frames-in-flight）。
     /// 大きさが変わったときや swapchain が古くなったときは、中で作り直してから描く
     [[nodiscard]] virtual FrameResult renderFrame(const FrameDesc& frame) = 0;
+
+    /// timingId を付けたフレームのうち、GPU の処理が終わったものの結果（まだ受け取っていない分）。
+    /// GPU は待たない。計測を有効にしていない・GPU が対応していないなら、いつも空
+    [[nodiscard]] virtual std::vector<FrameTiming> takeFrameTimings() = 0;
 };
 
 } // namespace ppa3d::rhi

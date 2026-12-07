@@ -8,6 +8,7 @@
 #include "rhi/Surface.h"
 #include "rhi/Types.h"
 #include "rhi/vulkan/DepthBuffer.h"
+#include "rhi/vulkan/FrameTimer.h"
 
 #include <volk.h>
 
@@ -53,6 +54,7 @@ public:
     Surface& operator=(Surface&&) = delete;
 
     [[nodiscard]] rhi::FrameResult renderFrame(const rhi::FrameDesc& frame) override;
+    [[nodiscard]] std::vector<rhi::FrameTiming> takeFrameTimings() override;
 
     [[nodiscard]] VkSurfaceKHR handle() const noexcept { return m_surface; }
     /// swapchain の形式（まだ作っていなければ VK_FORMAT_UNDEFINED）
@@ -81,6 +83,8 @@ private:
     };
 
     void createFrames();
+    /// frame_index のフレームの計測の結果を m_timings に移す。fence の完了を確かめてから呼ぶ
+    void collectTiming(std::uint32_t frame_index);
     /// 今の swapchain を破棄して作り直す（無ければ作る）。大きさが 0 なら作らずに ZeroSize。
     /// 作れたら recorder を新しい形式に合わせる
     [[nodiscard]] SwapchainStatus recreateSwapchain(const rhi::FrameDesc& frame);
@@ -123,6 +127,11 @@ private:
 
     std::array<Frame, kFramesInFlight> m_frames{};
     std::uint32_t m_frameIndex = 0;
+
+    /// GPU の処理の計測（#87）。有効にしていなければ空
+    std::unique_ptr<FrameTimer> m_timer;
+    /// まだ受け取られていない計測の結果
+    std::vector<rhi::FrameTiming> m_timings;
 };
 
 } // namespace ppa3d::rhi::vk

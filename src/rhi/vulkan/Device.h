@@ -55,6 +55,8 @@ struct DeviceDesc
 {
     /// 使う GPU の番号（--gpu）。無い・範囲外・非対応なら自動で選ぶ
     std::optional<std::uint32_t> gpuIndex;
+    /// フレームの GPU の処理を測れるようにする（#87）。GPU が対応していなければ、Warning を出して測らない
+    bool frameTiming = false;
 };
 
 /// VkDevice と描画・表示用の queue、GPU メモリの allocator（VMA）を持つ（RAII）。
@@ -88,6 +90,9 @@ public:
     [[nodiscard]] std::uint32_t queueFamily() const noexcept { return m_queueFamily; }
 
     [[nodiscard]] const GpuInfo& gpu() const noexcept { return m_gpu; }
+
+    /// フレームの GPU の処理を測れるか（DeviceDesc::frameTiming を指定し、GPU が対応している）
+    [[nodiscard]] bool frameTimingEnabled() const noexcept { return m_frameTiming; }
 
     /// 深度バッファの形式（#30、ADR-024）。深度の描画先にでき、シェーダーから読める形式
     [[nodiscard]] VkFormat depthFormat() const noexcept { return m_depthFormat; }
@@ -174,6 +179,7 @@ private:
     VkFormat m_depthFormat = VK_FORMAT_UNDEFINED;
     GpuInfo m_gpu;
     bool m_debugUtils = false;
+    bool m_frameTiming = false;
 
     // ハンドルで作ったリソース（#36）。allocator・device より先に、destroyResources で破棄する
     rhi::ResourcePool<Buffer, rhi::BufferTag> m_buffers;
