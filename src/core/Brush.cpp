@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <span>
 
 namespace ppa3d::core {
 
@@ -48,6 +50,31 @@ float brushFalloff(float distance, float radius, float hardness) noexcept
     }
     // GLSL の 1 − smoothstep(edge, 1, ratio) と同じ
     return 1.0F - glm::smoothstep(edge, 1.0F, ratio);
+}
+
+std::optional<ScreenRect> stampBounds(std::span<const BrushStamp> stamps,
+                                      const glm::vec2& extent) noexcept
+{
+    // 切り口がちょうど円の縁に重ならないようにする余裕
+    constexpr float kMargin = 1.0F;
+    if (stamps.empty()) {
+        return std::nullopt;
+    }
+    const BrushStamp& first = stamps.front();
+    ScreenRect rect{.min = first.center - first.radius, .max = first.center + first.radius};
+    for (const BrushStamp& stamp : stamps.subspan(1)) {
+        rect.min = glm::min(rect.min, stamp.center - stamp.radius);
+        rect.max = glm::max(rect.max, stamp.center + stamp.radius);
+    }
+    // 画面の外には塗らないので、画面（と余裕）の中だけにする
+    rect.min = glm::max(rect.min, glm::vec2(0.0F));
+    rect.max = glm::min(rect.max, extent);
+    if (rect.max.x <= rect.min.x || rect.max.y <= rect.min.y) {
+        return std::nullopt;
+    }
+    rect.min -= kMargin;
+    rect.max += kMargin;
+    return rect;
 }
 
 float stepBrushRadius(const Brush& brush, int steps) noexcept

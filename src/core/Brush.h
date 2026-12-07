@@ -7,6 +7,8 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace ppa3d::core {
@@ -69,6 +71,18 @@ struct BrushStamp
     /// 円の半径
     float radius = kDefaultBrushRadius;
 };
+
+/// 画面上の四角（物理ピクセル。左上が原点、y は下向き）
+struct ScreenRect
+{
+    glm::vec2 min{0.0F};
+    glm::vec2 max{0.0F};
+};
+
+/// stamps の円をすべて囲む四角（縁に余裕を 1 ピクセル足し、大きさ extent の画面の外を切り落とす。#189、ADR-050）。
+/// 四角の縁と外では、どのスタンプの濃さも 0 になる。画面に掛かるスタンプが無ければ空
+[[nodiscard]] std::optional<ScreenRect> stampBounds(std::span<const BrushStamp> stamps,
+                                                    const glm::vec2& extent) noexcept;
 
 /// 1 フレームの間に塗るストロークの内容（#82、ADR-044）。viewport が作り、render が塗る
 struct StrokeFrame

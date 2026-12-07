@@ -95,7 +95,7 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 | 項目 | 方針 |
 |---|---|
 | API バージョン | `VK_API_VERSION_1_3`（SDK は 1.4 だが 1.3 の機能だけを使う） |
-| 必須機能 | dynamic rendering、synchronization2 |
+| 必須機能 | dynamic rendering、synchronization2、`shaderClipDistance`（投影スタンプの範囲を絞る。ADR-050） |
 | 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
 | メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先。allocator は `rhi::vk::Device` が持つ（`Device::allocator()`。device の直後に作り、device の前に破棄する）。Vulkan の関数は `vmaImportVulkanFunctionsFromVolk` で volk のものを渡し、実装（`VMA_IMPLEMENTATION`）は `rhi/vulkan/Vma.cpp` でビルドする。VMA は `rhi/vulkan/Vma.h` から読み込む（ADR-021） |
 | 深度 | reverse-Z（0 でクリアし、`GREATER` で比べる。投影行列も近い面が 1）。形式は `D32_SFLOAT` → `X8_D24_UNORM_PACK32` → `D16_UNORM` の順で、深度の描画先にでき、シェーダーから読めるもの（`Device::depthFormat()`）。深度バッファは描画先と同じ大きさで描画先を持つ側が持ち（画面は `Surface`）、frames-in-flight で 1 枚を使い回す（ADR-024） |
@@ -107,7 +107,7 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 | パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`rhi::InitErrorCode::ShaderLoadFailed`） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
 | 補助ライブラリ | vk-bootstrap などは使わず、初期化はすべて自作 |
-| GPU の選択 | 必須：Vulkan 1.3、dynamic rendering、synchronization2、`VK_KHR_swapchain`、描画と表示を同じ queue family でできること。優先：外部 GPU → オンボード GPU → 仮想 GPU → その他（CPU など）。Dozen（D3D12 上の Vulkan）は最後。起動オプション `--gpu <番号>` で指定できる（使えなければ Warning を出して自動選択） |
+| GPU の選択 | 必須：Vulkan 1.3、dynamic rendering、synchronization2、`shaderClipDistance`、`VK_KHR_swapchain`、描画と表示を同じ queue family でできること。優先：外部 GPU → オンボード GPU → 仮想 GPU → その他（CPU など）。Dozen（D3D12 上の Vulkan）は最後。起動オプション `--gpu <番号>` で指定できる（使えなければ Warning を出して自動選択） |
 | queue | 描画と表示を兼ねる queue を 1 つだけ使う |
 
 ## 5. ペイントの仕組み
@@ -135,15 +135,16 @@ Document（解像度）
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）。`core/Command.h` の `CommandHistory` が履歴を持つ。ストロークは塗り終わってから `StrokeCommand` を反映済みとして入れ（`push`）、画素の変化は render が実装する `PixelChange` に任せる（ADR-040）
 - 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K。GPU が作れる大きさに下げる。ADR-043）。ベースカラーの既定値はマテリアルの基本色にする（ADR-039）。塗れないモデル（UV が無いなど）ではドキュメントを作らない
 
-### 5.2 ストロークの処理（ADR-009、ADR-044、ADR-045、ADR-047）
+### 5.2 ストロークの処理（ADR-009、ADR-044、ADR-045、ADR-047、ADR-050）
 
 1. **カーソル・対象判定（CPU）**：マウス位置からレイを飛ばし（`core::viewportRay`）、BVH（`core::MeshBvh`。ADR-041）で当たった面を求める。カーソル表示・スポイト・塗りつぶしの対象判定に使う。GPU からの読み戻しはしない
    - ブラシカーソル（ADR-042）：円の中心がモデルに当たるときだけ、画面上のブラシの円（`core::BrushCursor`）を `rhi::FrameDesc` に載せ、`mesh.frag` がモデルの表面にだけ輪を重ねる。ブラシの大きさは画面上の半径（論理ピクセル。`core::Brush`）
    - ストローク（ADR-044、ADR-045）：左ボタンのドラッグを、`core::StrokeInterpolator` がブラシの半径の 1/4 ごとのスタンプ（`core::BrushStamp`）に補間し、次のフレームの `rhi::FrameDesc::stroke`（`core::StrokeFrame`）に載せる。ストロークの間はカメラを動かさない。app は始める直前に塗るレイヤーのベースカラーを確保する
    - ブラシの設定（ADR-046）：右のドックの `app::BrushPanel` が `core::Brush` を持ち、変わるたびに `ViewportWidget::setBrush` に渡す。次のストロークから使う
 2. **深度パス（GPU）**：ストローク開始時に 1 回だけ、カメラから見た深度を描画先と同じ大きさのテクスチャに描く（`render/StrokePainter`。`depth.vert`）
-3. **投影スタンプ（GPU）**：スタンプごと・テクスチャセットごとに、そのマテリアルの区分を UV 空間にラスタライズし、フラグメントシェーダー（`paint.frag`）で各テクセルを画面に投影する。
+3. **投影スタンプ（GPU）**：スタンプを 32 個ずつまとめ（ADR-050）、テクスチャセットごとに、そのマテリアルの区分を UV 空間にラスタライズし、フラグメントシェーダー（`paint.frag`）で各テクセルを画面に投影する。
    画面上のブラシの円に入っていて（硬さで縁をぼかす）、カメラの側を向いていて、深度と距離の比で比べて隠れていなければ、ストロークのマスク（R8）に濃さを書く。
+   まとめたスタンプを囲む画面上の四角（`core::stampBounds`）の外は、頂点シェーダー（`paint.vert`）の `gl_ClipDistance` で切り落とす。スタンプは frames-in-flight ごとの UBO で渡す。
    マスクは成分の大きいほうを残すので、不透明度はストローク単位（何度なぞっても超えない）。塗っている間はマスク × 不透明度で色を重ねて表示し、塗り終わったら同じ式でレイヤーに書き込む（ADR-044）。今はすべてのテクスチャセットのベースカラーに塗る
 4. **継ぎ目対策（GPU）**：UV アイランドの外側を、一番近い内側の色で 16 テクセルまで埋める（dilation。ADR-047）。一番近いテクセルの表（`render/SeamPadding`）をドキュメントを作ったときに 1 回だけ描き、合成（`composite.frag`）が読む位置をずらす。レイヤーには書き込まない
 5. **表示**：レイヤーを合成したテクスチャを、PBR シェーダーでサンプリングして描く

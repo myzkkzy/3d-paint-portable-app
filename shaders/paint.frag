@@ -4,22 +4,32 @@
 //   2. カメラの側を向いているか（裏向きの面には塗らない）
 //   3. 深度パスの深度と比べて、手前の面に隠れていないか
 //   を確かめて、ストロークのマスク（R8）に濃さを書く。マスクは成分の大きいほうを残す（BlendState::Max）ので、
-//   1 回のストロークの中で何度重ねても、濃さは 1 を超えない
+//   1 回のストロークの中で何度重ねても、濃さは 1 を超えない。
+//   近くのスタンプをまとめて 1 回で描く（#189、ADR-050）。2 と 3 はどのスタンプでも同じなので、
+//   1 の濃さの一番大きいものを選んでから確かめる（1 個ずつ描いて Max で重ねるのと同じ結果になる）
 
 // ストロークを始めたときにカメラから描いた深度（reverse-Z。大きいほど手前）
 layout(set = 0, binding = 0) uniform sampler2D view_depth;
 
-// スタンプごとの値（render/StrokePainter.cpp の StampConstants）
+// このフレームのスタンプ（render/StrokePainter.cpp の kStampsPerPage 個まで）。xy：円の中心、z：半径（物理ピクセル。左上が原点）
+layout(set = 1, binding = 0, std140) uniform Stamps
+{
+    vec4 stamps[1024];
+};
+
+// まとめて塗るスタンプごとの値（render/StrokePainter.cpp の StampConstants。paint.vert と paint.frag で同じ並び）
 layout(push_constant) uniform StampConstants
 {
     // ワールド座標 → Vulkan のクリップ座標（画面に描くときと同じ）
     mat4 viewProjection;
-    // xyz：カメラの位置（ワールド座標）
+    // xyz：カメラの位置（ワールド座標）、w：硬さ
     vec4 cameraPosition;
-    // xy：円の中心、z：半径（物理ピクセル。左上が原点）、w：硬さ
-    vec4 stamp;
     // xy：深度の大きさ（物理ピクセル）、z：深度の比べ方の余裕（距離の割合）
     vec4 view;
+    // まとめたスタンプを囲む画面上の四角（NDC）。xy：左上、zw：右下
+    vec4 bounds;
+    // x：最初のスタンプの番号、y：個数
+    uvec2 range;
 }
 constants;
 
@@ -52,9 +62,15 @@ float stampCoverage()
     }
     const vec3 ndc = clip.xyz / clip.w;
     const vec2 pixel = ((ndc.xy * 0.5) + 0.5) * constants.view.xy;
-    const float coverage = brushFalloff(length(pixel - constants.stamp.xy),
-                                        constants.stamp.z,
-                                        constants.stamp.w);
+    float coverage = 0.0;
+    const uint last = constants.range.x + constants.range.y;
+    for (uint i = constants.range.x; i < last && coverage < 1.0; ++i) {
+        const vec4 stamp = stamps[i];
+        coverage = max(coverage,
+                       brushFalloff(length(pixel - stamp.xy),
+                                    stamp.z,
+                                    constants.cameraPosition.w));
+    }
     if (coverage <= 0.0) {
         return 0.0;
     }

@@ -186,6 +186,9 @@ std::string unsupportedReason(VkPhysicalDevice device,
     if (features13.synchronization2 != VK_TRUE) {
         return "synchronization2 is not supported";
     }
+    if (features.features.shaderClipDistance != VK_TRUE) {
+        return "shaderClipDistance is not supported"; // 投影スタンプの範囲を絞るのに使う（ADR-050）
+    }
 
     for (const char* extension : kRequiredDeviceExtensions) {
         if (!hasDeviceExtension(device, extension)) {
@@ -307,7 +310,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
         throw InitError(
             InitErrorCode::NoSuitableGpu,
             std::format("No GPU supports the required features (Vulkan {}, dynamic rendering, "
-                        "synchronization2, swapchain):{}",
+                        "synchronization2, shader clip distance, swapchain):{}",
                         apiVersionText(kRequiredApiVersion),
                         reasons));
     }
@@ -330,6 +333,8 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;
+    VkPhysicalDeviceFeatures features{};
+    features.shaderClipDistance = VK_TRUE;
 
     std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
                                         kRequiredDeviceExtensions.end());
@@ -346,6 +351,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     VkDeviceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     create_info.pNext = &features13;
+    create_info.pEnabledFeatures = &features;
     create_info.queueCreateInfoCount = 1;
     create_info.pQueueCreateInfos = &queue_info;
     create_info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());

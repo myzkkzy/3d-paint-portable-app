@@ -81,7 +81,7 @@ QString vulkanInitErrorText(ppa3d::rhi::InitErrorCode code)
     case InitErrorCode::NoSuitableGpu:
         reason = QCoreApplication::translate(
             "Startup",
-            "No GPU that supports Vulkan 1.3 (dynamic rendering and synchronization2) was found.");
+            "No GPU that supports Vulkan 1.3 and the features this application needs was found.");
         break;
     case InitErrorCode::DeviceCreateFailed:
         reason = QCoreApplication::translate("Startup", "Failed to initialize the GPU.");
