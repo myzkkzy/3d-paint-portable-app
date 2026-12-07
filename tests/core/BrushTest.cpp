@@ -4,19 +4,27 @@
 
 #include <gtest/gtest.h>
 
+#include <glm/vec2.hpp>
+
+#include <array>
 #include <limits>
 
 namespace {
 
 using ppa3d::core::Brush;
 using ppa3d::core::brushFalloff;
+using ppa3d::core::BrushStamp;
 using ppa3d::core::clampBrushHardness;
 using ppa3d::core::clampBrushOpacity;
 using ppa3d::core::clampBrushRadius;
 using ppa3d::core::kDefaultBrushRadius;
 using ppa3d::core::kMaxBrushRadius;
 using ppa3d::core::kMinBrushRadius;
+using ppa3d::core::ScreenRect;
+using ppa3d::core::stampBounds;
 using ppa3d::core::stepBrushRadius;
+
+constexpr glm::vec2 kScreen{200.0F, 100.0F};
 
 } // namespace
 
@@ -118,4 +126,32 @@ TEST(BrushTest, HardBrushStillSoftensTheLastPixel)
     EXPECT_GT(edge, 0.0F);
     EXPECT_LT(edge, 1.0F);
     EXPECT_EQ(brushFalloff(1.0F, 0.0F, 1.0F), 0.0F);
+}
+
+TEST(BrushTest, StampBoundsContainEveryStampWithAMargin)
+{
+    constexpr std::array kStamps{
+        BrushStamp{.center = glm::vec2(50.0F, 40.0F), .radius = 10.0F},
+        BrushStamp{.center = glm::vec2(70.0F, 30.0F), .radius = 4.0F},
+    };
+    const ScreenRect rect = stampBounds(kStamps, kScreen).value_or(ScreenRect{});
+    EXPECT_EQ(rect.min, glm::vec2(39.0F, 25.0F));
+    EXPECT_EQ(rect.max, glm::vec2(75.0F, 51.0F));
+}
+
+TEST(BrushTest, StampBoundsAreLimitedToTheScreen)
+{
+    constexpr std::array kStamps{BrushStamp{.center = glm::vec2(0.0F), .radius = 5000.0F}};
+    const ScreenRect rect = stampBounds(kStamps, kScreen).value_or(ScreenRect{});
+    EXPECT_EQ(rect.min, glm::vec2(-1.0F));
+    EXPECT_EQ(rect.max, kScreen + 1.0F);
+}
+
+TEST(BrushTest, StampBoundsAreEmptyOutsideTheScreen)
+{
+    constexpr std::array kLeft{BrushStamp{.center = glm::vec2(-20.0F, 50.0F), .radius = 10.0F}};
+    constexpr std::array kBelow{BrushStamp{.center = glm::vec2(50.0F, 120.0F), .radius = 10.0F}};
+    EXPECT_FALSE(stampBounds(kLeft, kScreen).has_value());
+    EXPECT_FALSE(stampBounds(kBelow, kScreen).has_value());
+    EXPECT_FALSE(stampBounds({}, kScreen).has_value());
 }
