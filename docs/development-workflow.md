@@ -164,7 +164,22 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 | debug utils | Vulkan オブジェクトに名前を付け、ラベルでパスを区切る |
 | RenderDoc | フレームキャプチャ、パイプライン状態・テクスチャの確認 |
 | `--gpu <index>` 起動オプション | GPU を指定して起動（オンボード GPU での確認用）。番号はログの `GPU 0: ...` の一覧の番号。使えない GPU なら Warning を出して自動で選ぶ |
+| `--measure-strokes` 起動オプション | ストロークごとに、遅延・フレームの間隔・CPU と GPU の時間をログに出す（ADR-049） |
 | `VK_LOADER_DRIVERS_SELECT` 環境変数 | Vulkan ローダーが読み込むドライバを絞る（例：`*dzn*` で Dozen だけにし、対応 GPU が無いときのエラー表示を確かめる） |
+
+### ストロークの応答性を測る（ADR-049）
+
+N-08 の目標値と比べるときは、Release ビルドで測る。マウスとキーボードが自動で動くので、計測の間は PC に触らない。
+
+```powershell
+# 1. 計測用の球を作る（Git 管理外の build/ の下に置く）
+python tools/performance/make_sphere.py 100000 build/performance/sphere-100k.obj
+# 2. 測る：GPU の番号はログの一覧の番号。-BrushSteps でブラシの大きさを変える（-8 で半径 4px、10 で 233px）
+pwsh tools/performance/measure-strokes.ps1 -Exe build/windows-msvc-release/3DPPA.exe -Model build/performance/sphere-100k.obj -Gpu 0 -Resolution 4K
+```
+
+ログの `latency`・`interval`・`cpu`・`gpu` は、左から中央値 / 95 パーセンタイル / 最大（ミリ秒）。
+`cpu` は描画の関数にかかった時間で、垂直同期を待つ時間を含む。
 
 ## 7. テスト方針
 
