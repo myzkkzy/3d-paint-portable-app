@@ -66,7 +66,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 - カメラの操作（#33、ADR-027）：viewport がマウスの入力を `core::OrbitCamera` の操作に直し、描くたびにカメラを `rhi::FrameDesc.camera` に載せる。Surface は `FrameContext.camera` として recorder に渡す
   - 中ボタン（Alt＋左ボタン）でオービット、Shift＋中ボタン・右ボタンでパン、ホイールでズーム、View ＞ Frame All（F）でフレーミング。左ボタンはペイントに空けておく
   - 近い面は距離 × 1e-3（reverse-Z で遠い面は無い。ADR-024）
-- 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して render / core に渡す
+- 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して core（`StrokeInterpolator`）に渡し、できたスタンプを render に渡す
 
 ## 4. 自作 RHI
 
@@ -135,11 +135,11 @@ Document（解像度）
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）。`core/Command.h` の `CommandHistory` が履歴を持つ。ストロークは塗り終わってから `StrokeCommand` を反映済みとして入れ（`push`）、画素の変化は render が実装する `PixelChange` に任せる（ADR-040）
 - 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K。GPU が作れる大きさに下げる。ADR-043）。ベースカラーの既定値はマテリアルの基本色にする（ADR-039）。塗れないモデル（UV が無いなど）ではドキュメントを作らない
 
-### 5.2 ストロークの処理（ADR-009、ADR-044）
+### 5.2 ストロークの処理（ADR-009、ADR-044、ADR-045）
 
 1. **カーソル・対象判定（CPU）**：マウス位置からレイを飛ばし（`core::viewportRay`）、BVH（`core::MeshBvh`。ADR-041）で当たった面を求める。カーソル表示・スポイト・塗りつぶしの対象判定に使う。GPU からの読み戻しはしない
    - ブラシカーソル（ADR-042）：円の中心がモデルに当たるときだけ、画面上のブラシの円（`core::BrushCursor`）を `rhi::FrameDesc` に載せ、`mesh.frag` がモデルの表面にだけ輪を重ねる。ブラシの大きさは画面上の半径（論理ピクセル。`core::Brush`）
-   - ストローク（ADR-044）：左ボタンのドラッグで、マウスの位置ごとにスタンプ（`core::BrushStamp`）を当て、次のフレームの `rhi::FrameDesc::stroke`（`core::StrokeFrame`）に載せる。ストロークの間はカメラを動かさない。app は始める直前に塗るレイヤーのベースカラーを確保する
+   - ストローク（ADR-044、ADR-045）：左ボタンのドラッグを、`core::StrokeInterpolator` がブラシの半径の 1/4 ごとのスタンプ（`core::BrushStamp`）に補間し、次のフレームの `rhi::FrameDesc::stroke`（`core::StrokeFrame`）に載せる。ストロークの間はカメラを動かさない。app は始める直前に塗るレイヤーのベースカラーを確保する
 2. **深度パス（GPU）**：ストローク開始時に 1 回だけ、カメラから見た深度を描画先と同じ大きさのテクスチャに描く（`render/StrokePainter`。`depth.vert`）
 3. **投影スタンプ（GPU）**：スタンプごと・テクスチャセットごとに、そのマテリアルの区分を UV 空間にラスタライズし、フラグメントシェーダー（`paint.frag`）で各テクセルを画面に投影する。
    画面上のブラシの円に入っていて（硬さで縁をぼかす）、カメラの側を向いていて、深度と距離の比で比べて隠れていなければ、ストロークのマスク（R8）に濃さを書く。

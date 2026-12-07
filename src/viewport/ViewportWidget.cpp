@@ -6,6 +6,7 @@
 #include "core/MeshBvh.h"
 #include "core/OrbitCamera.h"
 #include "core/Ray.h"
+#include "core/StrokeSample.h"
 
 #include <QEvent>
 #include <QMouseEvent>
@@ -22,6 +23,7 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -210,6 +212,7 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
     if (m_dragMode != DragMode::None && event->buttons() == Qt::NoButton) {
         if (m_dragMode == DragMode::Paint) {
+            continueStroke(event->position()); // 離した所まで塗る
             endStroke();
         }
         m_dragMode = DragMode::None;
@@ -281,6 +284,15 @@ core::StrokeFrame& ViewportWidget::pendingStroke()
     return *m_pendingStroke;
 }
 
+core::StrokeSample ViewportWidget::strokeSample(QPointF position) const
+{
+    const auto ratio = static_cast<float>(devicePixelRatio());
+    core::StrokeSample sample;
+    sample.pos = glm::vec2(static_cast<float>(position.x()), static_cast<float>(position.y()))
+                 * ratio;
+    return sample;
+}
+
 void ViewportWidget::beginStroke(QPointF position)
 {
     // 前のストロークの終わりをまだ描いていなければ、先に描く（1 つのフレームに 2 つのストロークを混ぜない）
@@ -290,34 +302,30 @@ void ViewportWidget::beginStroke(QPointF position)
     }
     emit strokeStarted();
     m_strokeBrush = m_brush;
-    const auto ratio = static_cast<float>(devicePixelRatio());
-    const glm::vec2 pixel{static_cast<float>(position.x()) * ratio,
-                          static_cast<float>(position.y()) * ratio};
+    const float radius = m_strokeBrush.radius * static_cast<float>(devicePixelRatio());
     core::StrokeFrame& stroke = pendingStroke();
     stroke.begins = true;
-    stroke.stamps.push_back(
-        core::BrushStamp{.center = pixel, .radius = m_strokeBrush.radius * ratio});
-    m_lastStamp = pixel;
+    stroke.stamps.push_back(m_strokeInterpolator.begin(strokeSample(position), radius));
     update();
 }
 
 void ViewportWidget::continueStroke(QPointF position)
 {
-    const auto ratio = static_cast<float>(devicePixelRatio());
-    const glm::vec2 pixel{static_cast<float>(position.x()) * ratio,
-                          static_cast<float>(position.y()) * ratio};
-    if (pixel == m_lastStamp) {
-        return;
+    const std::vector<core::BrushStamp> moved = m_strokeInterpolator.moveTo(strokeSample(position));
+    if (moved.empty()) {
+        return; // まだ次のスタンプの間隔に届かない
     }
-    // マウスの位置ごとに 1 回当てる（間を一定間隔のスタンプで埋めるのは #83）
-    pendingStroke().stamps.push_back(
-        core::BrushStamp{.center = pixel, .radius = m_strokeBrush.radius * ratio});
-    m_lastStamp = pixel;
+    std::vector<core::BrushStamp>& stamps = pendingStroke().stamps;
+    stamps.insert(stamps.end(), moved.begin(), moved.end());
 }
 
 void ViewportWidget::endStroke()
 {
-    pendingStroke().ends = true;
+    core::StrokeFrame& stroke = pendingStroke();
+    if (const std::optional<core::BrushStamp> last = m_strokeInterpolator.finish()) {
+        stroke.stamps.push_back(*last);
+    }
+    stroke.ends = true;
     emit strokeFinished();
     update();
 }
