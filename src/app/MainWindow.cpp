@@ -1,5 +1,6 @@
 #include "app/MainWindow.h"
 
+#include "app/BrushPanel.h"
 #include "app/PortableSettings.h"
 #include "core/Bounds.h"
 #include "core/Brush.h"
@@ -16,6 +17,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
+#include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -136,9 +138,9 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     // UI 文字列は tr() で書き、元の文字列は英語（ADR-011）。日本語は 1.0 で翻訳ファイルから与える
     m_viewport = new viewport::ViewportWidget(std::move(surface_factory), this);
     setCentralWidget(m_viewport);
-    m_viewport->setBrush(m_brush);
     connect(m_viewport, &viewport::ViewportWidget::strokeStarted, this, &MainWindow::prepareStroke);
 
+    createBrushDock();
     createMenus();
     createStatusBar();
     restoreWindowState();
@@ -158,6 +160,21 @@ void MainWindow::closeEvent(QCloseEvent* event)
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::createBrushDock()
+{
+    m_brushPanel = new BrushPanel(this);
+    m_brushDock = new QDockWidget(tr("Brush"), this);
+    m_brushDock->setObjectName("brushDock"); // 配置の保存（saveState）に使う名前
+    m_brushDock->setWidget(m_brushPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_brushDock);
+
+    m_viewport->setBrush(m_brushPanel->brush());
+    connect(m_brushPanel,
+            &BrushPanel::brushChanged,
+            m_viewport,
+            &viewport::ViewportWidget::setBrush);
+}
+
 void MainWindow::createMenus()
 {
     QMenu* file_menu = menuBar()->addMenu(tr("&File"));
@@ -174,8 +191,10 @@ void MainWindow::createMenus()
     QAction* frame_action = view_menu->addAction(tr("&Frame All"));
     frame_action->setShortcut(QKeySequence(Qt::Key_F));
     connect(frame_action, &QAction::triggered, m_viewport, &viewport::ViewportWidget::frameScene);
+    view_menu->addSeparator();
+    view_menu->addAction(m_brushDock->toggleViewAction()); // 閉じたパネルを出し直せるように
 
-    // ブラシの大きさ（#80、F-49）。設定のパネルは #84
+    // ブラシの大きさ（#80、F-49）。ほかの設定はブラシのパネル（#84）
     QMenu* brush_menu = menuBar()->addMenu(tr("&Brush"));
     QAction* larger_action = brush_menu->addAction(tr("&Increase Size"));
     larger_action->setShortcut(QKeySequence(Qt::Key_BracketRight));
@@ -192,10 +211,12 @@ void MainWindow::createMenus()
 
 void MainWindow::stepBrushSize(int steps)
 {
-    m_brush.radius = core::stepBrushRadius(m_brush, steps);
-    m_viewport->setBrush(m_brush);
+    core::Brush brush = m_brushPanel->brush();
+    brush.radius = core::stepBrushRadius(brush, steps);
+    m_brushPanel->setBrush(brush);
+    m_viewport->setBrush(brush);
     // 直径で見せる（画面上の円の大きさ）
-    statusBar()->showMessage(tr("Brush size: %1 px").arg(qRound(m_brush.radius * kDiameterPerRadius)),
+    statusBar()->showMessage(tr("Brush size: %1 px").arg(qRound(brush.radius * kDiameterPerRadius)),
                              kTransientMessageMs);
 }
 

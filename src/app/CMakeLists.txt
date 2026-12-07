@@ -1,5 +1,9 @@
 qt_add_executable(ppa3d_app
     main.cpp
+    BrushPanel.h
+    BrushPanel.cpp
+    ColorPicker.h
+    ColorPicker.cpp
     MainWindow.h
     MainWindow.cpp
     PortableSettings.h

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/Brush.h"
 #include "core/Document.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
@@ -15,10 +14,13 @@
 #include <memory>
 #include <optional>
 
+class QDockWidget;
 class QSettings;
 class QLabel;
 
 namespace ppa3d::app {
+
+class BrushPanel;
 
 /// 使用中の GPU の表示用の情報（N-06）。文字列は表示する形に整えたもの
 struct GpuDisplayInfo
@@ -67,6 +69,8 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    /// 右のドックにブラシの設定パネルを置く（#84）。createMenus より先に呼ぶ
+    void createBrushDock();
     void createMenus();
     /// ブラシの大きさを steps 段（正で大きく）変え、ステータスバーに出す（#80、[ ]）
     void stepBrushSize(int steps);
@@ -94,8 +98,9 @@ private:
     /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る。描画はこれを指すので、
     /// 置き換える・壊す前に描画から外す（RenderLink::bindDocument(nullptr)）
     std::optional<core::Document> m_document;
-    /// ブラシの設定（#80。パネルは #84）
-    core::Brush m_brush;
+    /// ブラシの設定パネル（今のブラシの設定はこれが持つ。#84）と、それを入れたドック
+    BrushPanel* m_brushPanel = nullptr;
+    QDockWidget* m_brushDock = nullptr;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };

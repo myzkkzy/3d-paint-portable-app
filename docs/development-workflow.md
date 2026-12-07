@@ -173,6 +173,7 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 | core（BVH、ブラシ、Undo など） | GoogleTest | ローカル・CI |
 | io（インポーター） | GoogleTest＋`assets/test/` の小モデル | ローカル・CI |
 | 描画 | オフスクリーンに描画し、基準画像と比較（`tests/render/`。ADR-021） | ローカル（GPU あり）・CI（lavapipe） |
+| app（ウィジェット） | GoogleTest（ラベル `app`）。画面を出さない `QT_QPA_PLATFORM=offscreen` で動かす（ADR-046） | ローカル・CI |
 | 描画テストの道具（画像の比較・PNG の読み書き） | GoogleTest（ラベル `render`） | ローカル・CI |
 
 ctest は test プリセットの設定で並列に実行する（ローカルの `windows-msvc-debug` は 4、CI のプリセットは 8。ADR-037）。一時フォルダなどのファイルを使うテストは、テストごとに別の名前にする
