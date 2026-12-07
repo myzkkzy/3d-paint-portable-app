@@ -246,11 +246,12 @@ M4 以降のリリースの手順：
 1. Milestone の残り Issue を片付ける（または次の Milestone へ移す）
 2. `CMakeLists.txt` と `vcpkg.json` のバージョンを更新する PR をマージする
 3. `main` にタグ `vX.Y.Z` を付けて push する
-4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/3DPPA` に配置（Qt の DLL・VC++ ランタイム・`shaders/*.spv`・`licenses/` を同梱）、zip を GitHub Releases に添付する
-   - タグとバージョンの不一致、DLL・シェーダー・`licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
+4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/3DPPA` に配置（Qt の DLL・VC++ ランタイム・`shaders/*.spv`・`README.txt`・`licenses/` を同梱）、zip を GitHub Releases に添付する
+   - タグとバージョンの不一致、DLL・シェーダー・`README.txt`・`licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
    - 3DPPA が使わない Qt の付属物（ソフトウェア OpenGL、D3D のシェーダーコンパイラ、ネットワーク・SVG のプラグインなど）と UCRT は配らない（`src/app/CMakeLists.txt` の `PPA3D_WINDEPLOYQT_OPTIONS`）。再び入ると `.github/scripts/verify-package.ps1` が失敗する
    - `licenses/`：Qt の LGPL / GPL 全文と Qt 同梱の第三者表記（`licenses/qt/`）はリポジトリに置き、vcpkg の依存の表記（`licenses/third-party/`）は `cmake --install` が各ポートの `copyright` から自動で集める
    - vcpkg.json に依存を追加したら `licenses/README.txt` の一覧も更新する。Qt のバージョンを上げたら `tools/licenses/generate-qt-notices.ps1` で `licenses/qt/THIRD-PARTY-NOTICES.txt` を作り直す
+   - 配布物の `README.txt` は `packaging/README.txt`（日本語と英語）。操作・できること・制限を変えたら、リポジトリの `README.md` と一緒に直す
    - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）
    - `vX.Y.Z-rc.N` のタグは prerelease として公開する（`CMakeLists.txt` の `PPA3D_VERSION_SUFFIX` を `rc.N` にしておく）
    - `release.yml` を変更する PR と手動実行では、Release を作らずに zip の作成と検証だけを行う（予行演習）
@@ -274,7 +275,7 @@ M4 以降のリリースの手順：
 | M8 使い勝手 | v0.9.0 |
 | M9 1.0 仕上げ | v1.0.0-rc.N → v1.0.0 |
 
-- 開発中のバージョンは `0.1.0` のまま進め、M4 のリリースの前に `0.5.0` に上げる（ADR-022）
+- M4 までの開発中のバージョンは `0.1.0` で、M4 のリリースの前に `0.5.0` に上げた（ADR-022）
 - Milestone 途中の修正リリースは PATCH を上げる（例：v0.5.1）
 - MVP（M4）は 1.0.0 にしない。1.0.0 は requirements.md の「1.0」フェーズをすべて満たし、プロジェクトファイル形式を固定したとき
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR、機能追加で MINOR、修正で PATCH を上げる
