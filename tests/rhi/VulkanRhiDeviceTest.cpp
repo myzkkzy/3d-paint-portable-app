@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -29,6 +30,8 @@ using ppa3d::rhi::BufferHandle;
 using ppa3d::rhi::BufferUsage;
 using ppa3d::rhi::Format;
 using ppa3d::rhi::MemoryUsage;
+using ppa3d::rhi::ReadbackHandle;
+using ppa3d::rhi::ReadbackStatus;
 using ppa3d::rhi::ShaderStage;
 using ppa3d::rhi::TextureDesc;
 using ppa3d::rhi::TextureUsage;
@@ -132,6 +135,55 @@ TEST(VulkanRhiDeviceTest, CreatesWritesAndDestroysResourcesByHandle)
         EXPECT_FALSE(capture.find("handle is invalid or destroyed").empty());
     }
     // Validation Layer の警告・エラーがゼロであること（破棄の順序も含む）
+    const std::vector<LogEntry> problems = unexpectedProblems(capture);
+    EXPECT_TRUE(problems.empty()) << describe(problems);
+}
+
+TEST(VulkanRhiDeviceTest, ReadsBackATextureWithoutWaiting)
+{
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        ppa3d::rhi::Device& rhi = *device;
+
+        // 縦横の大きさが違うテクスチャに、すべて違う値を送って読み戻す
+        constexpr std::uint32_t kWidth = 8;
+        constexpr std::uint32_t kHeight = 4;
+        const auto texture = rhi.createTexture(
+            TextureDesc{.width = kWidth,
+                        .height = kHeight,
+                        .format = Format::R8G8B8A8Srgb,
+                        .usage = TextureUsage::Sampled | TextureUsage::TransferSource,
+                        .name = "Readback source"});
+        ASSERT_TRUE(texture.valid());
+        std::vector<std::byte> sent(std::size_t{kWidth} * kHeight * 4);
+        for (std::size_t i = 0; i < sent.size(); ++i) {
+            sent[i] = static_cast<std::byte>(i);
+        }
+        ASSERT_TRUE(rhi.uploadTexture(texture, sent));
+
+        // 2 回続けて読める（1 回目の後も、シェーダーから読める状態に戻っている）
+        for (int i = 0; i < 2; ++i) {
+            const ReadbackHandle readback = rhi.beginReadback(texture);
+            ASSERT_TRUE(readback.valid());
+            while (rhi.readbackStatus(readback) == ReadbackStatus::Pending) {
+                std::this_thread::yield();
+            }
+            ASSERT_EQ(rhi.readbackStatus(readback), ReadbackStatus::Ready);
+            std::vector<std::byte> received(sent.size());
+            EXPECT_TRUE(rhi.copyReadback(readback, received));
+            EXPECT_EQ(received, sent);
+            rhi.destroyReadback(readback);
+            EXPECT_EQ(rhi.readbackStatus(readback), ReadbackStatus::Failed); // 破棄したハンドル
+        }
+        EXPECT_FALSE(rhi.beginReadback(ppa3d::rhi::TextureHandle{}).valid());
+
+        // 終わるのを待たずに破棄してよい。残した読み戻しは Device の破棄で片付く
+        rhi.destroyReadback(rhi.beginReadback(texture));
+        EXPECT_TRUE(rhi.beginReadback(texture).valid());
+    }
     const std::vector<LogEntry> problems = unexpectedProblems(capture);
     EXPECT_TRUE(problems.empty()) << describe(problems);
 }

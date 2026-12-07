@@ -27,6 +27,7 @@ struct PipelineTag;
 struct BindGroupLayoutTag;
 struct BindGroupTag;
 struct SamplerTag;
+struct ReadbackTag;
 
 using BufferHandle = Handle<BufferTag>;
 using TextureHandle = Handle<TextureTag>;
@@ -38,5 +39,7 @@ using BindGroupLayoutHandle = Handle<BindGroupLayoutTag>;
 using BindGroupHandle = Handle<BindGroupTag>;
 /// テクスチャの読み方（補間・端の扱い）
 using SamplerHandle = Handle<SamplerTag>;
+/// テクスチャの読み戻し 1 回分（#86）
+using ReadbackHandle = Handle<ReadbackTag>;
 
 } // namespace ppa3d::rhi

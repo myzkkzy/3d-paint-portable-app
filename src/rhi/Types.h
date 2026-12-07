@@ -88,6 +88,13 @@ enum class MemoryUsage : std::uint8_t {
     HostVisible,
 };
 
+/// テクスチャの読み戻しの途中経過（#86）
+enum class ReadbackStatus : std::uint8_t {
+    Pending, ///< GPU がまだ終わっていない
+    Ready,   ///< 読める
+    Failed,  ///< 読めない（理由はログに出す）
+};
+
 /// テクスチャの使い道（組み合わせてよい）。転送先には自動でなる
 enum class TextureUsage : std::uint8_t {
     None = 0,
