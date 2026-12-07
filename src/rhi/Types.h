@@ -29,6 +29,7 @@ struct Color
 enum class Format : std::uint8_t {
     Undefined,
     R8Unorm,
+    R8G8Unorm,
     R16Unorm,
     R8G8B8A8Unorm,
     R8G8B8A8Srgb,
