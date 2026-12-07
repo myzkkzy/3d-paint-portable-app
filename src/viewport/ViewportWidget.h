@@ -17,11 +17,14 @@
 #include "core/OrbitCamera.h"
 #include "core/StrokeInterpolator.h"
 #include "core/StrokeSample.h"
+#include "core/StrokeTiming.h"
 #include "rhi/Surface.h"
 
 #include <QPointF>
+#include <QTimer>
 #include <QWidget>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -79,6 +82,10 @@ public:
     /// （書き出しの前に、塗った分をすべてテクスチャに入れる。#86）
     void flushStroke();
 
+    /// ストロークごとに、入力から描き終わるまでの遅延とフレームの時間を測り、終わりにログに出すか（#87、ADR-049）。
+    /// GPU の時間は、計測を有効にして作った surface でだけ測れる
+    void setStrokeTimingEnabled(bool enabled);
+
     /// マウスのドラッグで何をするか
     enum class DragMode : std::uint8_t {
         None,
@@ -123,6 +130,12 @@ private:
     void endStroke();
     /// 次に描くフレームのストローク（無ければ作る）
     core::StrokeFrame& pendingStroke();
+    /// 計測：スタンプを生んだ入力を今受けたことにする（計測していなければ何もしない）
+    void recordStrokeInput(std::size_t stamps);
+    /// 計測：終わった GPU の処理の結果を集め、ストロークの分がそろったらログに出す
+    void collectStrokeTiming();
+    /// 計測：ここまでの結果をログに出して、計測を終える
+    void reportStrokeTiming();
 
     SurfaceFactory m_surfaceFactory;
     std::unique_ptr<rhi::Surface> m_surface;
@@ -147,6 +160,16 @@ private:
     core::StrokeInterpolator m_strokeInterpolator;
     /// 次に描くフレームに載せるストローク（塗っていないフレームでは空）
     std::optional<core::StrokeFrame> m_pendingStroke;
+
+    bool m_strokeTimingEnabled = false;
+    /// 測っているストローク（測っていなければ空）
+    std::optional<core::StrokeTiming> m_strokeTiming;
+    /// 測っているストロークの終わりを描いたか（残りは GPU の結果を待つだけ）
+    bool m_strokeTimingEnded = false;
+    std::uint64_t m_nextTimingId = 0;
+    /// ストロークの後は描かないので、残りの GPU の結果をこのタイマーで見に行く
+    QTimer m_timingPoll;
+    int m_timingPollCount = 0;
 };
 
 } // namespace ppa3d::viewport

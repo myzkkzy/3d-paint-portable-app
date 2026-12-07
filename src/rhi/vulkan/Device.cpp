@@ -93,6 +93,38 @@ bool hasDeviceExtension(VkPhysicalDevice device, std::string_view name)
     });
 }
 
+/// GPU の時計を QueryPerformanceCounter に直すための拡張（#87）。使えなければ nullptr
+const char* calibratedTimestampsExtension(VkPhysicalDevice device)
+{
+    const char* extension = nullptr;
+    PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR get_domains = nullptr;
+    if (hasDeviceExtension(device, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+        extension = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+        get_domains = vkGetPhysicalDeviceCalibrateableTimeDomainsKHR;
+    } else if (hasDeviceExtension(device, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+        extension = VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+        get_domains = vkGetPhysicalDeviceCalibrateableTimeDomainsEXT;
+    }
+    if (get_domains == nullptr) {
+        return nullptr;
+    }
+    std::uint32_t count = 0;
+    if (get_domains(device, &count, nullptr) != VK_SUCCESS) {
+        return nullptr;
+    }
+    std::vector<VkTimeDomainKHR> domains(count);
+    if (get_domains(device, &count, domains.data()) != VK_SUCCESS) {
+        return nullptr;
+    }
+    domains.resize(count);
+    const auto supports = [&domains](VkTimeDomainKHR domain) {
+        return std::ranges::find(domains, domain) != domains.end();
+    };
+    const bool usable = supports(VK_TIME_DOMAIN_DEVICE_KHR)
+                        && supports(VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR);
+    return usable ? extension : nullptr;
+}
+
 bool supportsPresentation([[maybe_unused]] VkPhysicalDevice device,
                           [[maybe_unused]] std::uint32_t family)
 {
@@ -299,13 +331,25 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;
 
+    std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
+                                        kRequiredDeviceExtensions.end());
+    const char* const timing_extension = desc.frameTiming
+                                             ? calibratedTimestampsExtension(report.handle)
+                                             : nullptr;
+    if (timing_extension != nullptr) {
+        extensions.push_back(timing_extension);
+    } else if (desc.frameTiming) {
+        log::warning(kLogCategory,
+                     "Frame timing is not available: GPU timestamps cannot be calibrated");
+    }
+
     VkDeviceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     create_info.pNext = &features13;
     create_info.queueCreateInfoCount = 1;
     create_info.pQueueCreateInfos = &queue_info;
-    create_info.enabledExtensionCount = static_cast<std::uint32_t>(kRequiredDeviceExtensions.size());
-    create_info.ppEnabledExtensionNames = kRequiredDeviceExtensions.data();
+    create_info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+    create_info.ppEnabledExtensionNames = extensions.data();
 
     // ここから先で例外が出ても、作ったものはデストラクタで破棄される
     auto device = std::make_unique<Device>(Key{});
@@ -314,6 +358,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     device->m_depthFormat = report.depthFormat;
     device->m_gpu = report.info;
     device->m_debugUtils = instance.validationEnabled();
+    device->m_frameTiming = timing_extension != nullptr;
 
     const VkResult result = vkCreateDevice(report.handle, &create_info, nullptr, &device->m_device);
     if (result != VK_SUCCESS) {

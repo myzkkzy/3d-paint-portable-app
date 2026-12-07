@@ -5,6 +5,7 @@
 #include "rhi/vulkan/CommandList.h"
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
+#include "rhi/vulkan/FrameTimer.h"
 #include "rhi/vulkan/Instance.h"
 #include "rhi/vulkan/SwapchainConfig.h"
 
@@ -133,6 +134,7 @@ std::unique_ptr<Surface> Surface::create(const Instance& instance,
 
     device.setObjectName(VK_OBJECT_TYPE_SURFACE_KHR, surface->m_surface, "Viewport surface");
     surface->createFrames();
+    surface->m_timer = FrameTimer::create(device);
     log::debug(kLogCategory, "Window surface created");
     return surface;
 }
@@ -143,6 +145,7 @@ Surface::~Surface()
         // GPU がまだ使っているかもしれないので、処理の完了を待ってから破棄する
         static_cast<void>(vkDeviceWaitIdle(m_device->handle()));
         const VkDevice device = m_device->handle();
+        m_timer.reset();
         for (Frame& frame : m_frames) {
             vkDestroyFence(device, frame.inFlight, nullptr);
             vkDestroySemaphore(device, frame.imageAvailable, nullptr);
@@ -426,6 +429,30 @@ rhi::FrameResult Surface::renderFrame(const rhi::FrameDesc& frame)
     return result;
 }
 
+std::vector<rhi::FrameTiming> Surface::takeFrameTimings()
+{
+    if (m_timer != nullptr) {
+        // 次に使う番号が、いちばん古いフレーム
+        for (std::uint32_t i = 0; i < kFramesInFlight; ++i) {
+            const std::uint32_t index = (m_frameIndex + i) % kFramesInFlight;
+            if (vkGetFenceStatus(m_device->handle(), m_frames.at(index).inFlight) == VK_SUCCESS) {
+                collectTiming(index);
+            }
+        }
+    }
+    return std::exchange(m_timings, {});
+}
+
+void Surface::collectTiming(std::uint32_t frame_index)
+{
+    if (m_timer == nullptr) {
+        return;
+    }
+    if (const std::optional<rhi::FrameTiming> timing = m_timer->take(frame_index)) {
+        m_timings.push_back(*timing);
+    }
+}
+
 rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
 {
     // surface の今の大きさを毎フレーム調べる。最小化中に acquire / present が成功する
@@ -466,6 +493,7 @@ rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
                    "vkWaitForFences")) {
         return rhi::FrameResult::Failed;
     }
+    collectTiming(m_frameIndex); // 同じ query を書き直す前に読む
 
     std::uint32_t image_index = 0;
     const VkResult acquired = vkAcquireNextImageKHR(device,
@@ -534,6 +562,9 @@ rhi::FrameResult Surface::renderOnce(const rhi::FrameDesc& frame)
     if (!succeeded(vkQueueSubmit2(m_device->queue(), 1, &submit, current.inFlight),
                    "vkQueueSubmit2")) {
         return abandonFrame(current, true);
+    }
+    if (m_timer != nullptr && frame.timingId) {
+        m_timer->submitted(m_frameIndex, *frame.timingId);
     }
     m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
 
@@ -610,6 +641,11 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
                                .brushCursor = frame.brushCursor,
                                .stroke = frame.stroke};
 
+    const bool measured = m_timer != nullptr && frame.timingId.has_value();
+    if (measured) {
+        m_timer->recordBegin(command_buffer, m_frameIndex);
+    }
+
     // 画面に描く前に、テクスチャへの描画（ペイントの合成など。#81）を記録する。
     // このフレームの fence は記録の前に待っている（renderOnce）
     if (m_recorder != nullptr) {
@@ -671,6 +707,9 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
     to_present.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
     to_present.dstAccessMask = VK_ACCESS_2_NONE;
     pipelineBarrier(command_buffer, to_present);
+    if (measured) {
+        m_timer->recordEnd(command_buffer, m_frameIndex);
+    }
 }
 
 } // namespace ppa3d::rhi::vk

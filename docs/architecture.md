@@ -150,6 +150,9 @@ Document（解像度）
 
 コンピュートシェーダーは使わず、ラスタライズとフラグメントシェーダーだけで実装する（オンボード GPU 対策）。
 
+計測（ADR-049）：`--measure-strokes` を付けて起動すると、ストロークごとに遅延とフレームの時間をログに出す。
+viewport が `FrameDesc::timingId` に番号を付けて描き、`rhi::Surface::takeFrameTimings` で GPU の結果を受け取り（待たない）、core の `StrokeTiming` が集計する。
+
 ### 5.3 テクスチャの書き出し（ADR-048）
 
 「ファイル > 書き出し」は、テクスチャセットごとに合成のテクスチャ（sRGB、継ぎ目対策込み）を RGBA 8bit の PNG で書く。`app/TextureExporter` が 1 枚ずつ進める。

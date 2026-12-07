@@ -21,6 +21,8 @@ add_library(ppa3d_rhi_vulkan STATIC
     Device.h
     Device.cpp
     DeviceResources.cpp
+    FrameTimer.h
+    FrameTimer.cpp
     GpuSelection.h
     GpuSelection.cpp
     GraphicsPipeline.h

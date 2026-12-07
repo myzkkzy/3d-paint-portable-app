@@ -7,6 +7,7 @@
 #include "core/OrbitCamera.h"
 #include "core/Ray.h"
 #include "core/StrokeSample.h"
+#include "core/StrokeTiming.h"
 
 #include <QEvent>
 #include <QMouseEvent>
@@ -18,6 +19,8 @@
 #include <glm/vec2.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <optional>
@@ -43,6 +46,9 @@ constexpr float kOrbitRadiansPerPixel = glm::radians(0.4F);
 constexpr float kWheelStepAngle = 120.0F;
 /// ブラシカーソルの輪の線の太さ（論理ピクセル）
 constexpr float kBrushCursorLineWidth = 1.5F;
+/// ストロークの後に GPU の計測の結果を見に行く間隔と、あきらめるまでの回数（合わせて 1 秒）
+constexpr std::chrono::milliseconds kTimingPollInterval{10};
+constexpr int kMaxTimingPolls = 100;
 
 /// 押したボタンと修飾キーから、ドラッグで何をするかを決める（ADR-027）
 ViewportWidget::DragMode dragModeFor(Qt::MouseButton button,
@@ -115,6 +121,12 @@ ViewportWidget::ViewportWidget(SurfaceFactory surface_factory, QWidget* parent)
     setFocusPolicy(Qt::StrongFocus);
     // ボタンを押していなくても mouseMoveEvent を受ける（ブラシカーソル。#80）
     setMouseTracking(true);
+
+    m_timingPoll.setInterval(kTimingPollInterval);
+    connect(&m_timingPoll, &QTimer::timeout, this, [this] {
+        ++m_timingPollCount;
+        collectStrokeTiming();
+    });
 }
 
 ViewportWidget::~ViewportWidget()
@@ -282,6 +294,56 @@ void ViewportWidget::flushStroke()
     }
 }
 
+void ViewportWidget::setStrokeTimingEnabled(bool enabled)
+{
+    m_strokeTimingEnabled = enabled;
+}
+
+void ViewportWidget::recordStrokeInput(std::size_t stamps)
+{
+    if (m_strokeTiming) {
+        m_strokeTiming->addInput(core::TimingClock::now(), stamps);
+    }
+}
+
+void ViewportWidget::collectStrokeTiming()
+{
+    if (!m_strokeTiming) {
+        m_timingPoll.stop();
+        return;
+    }
+    if (m_surface) {
+        for (const rhi::FrameTiming& timing : m_surface->takeFrameTimings()) {
+            m_strokeTiming->addGpuResult(timing.id, timing.gpuFinished, timing.gpuMilliseconds);
+        }
+    }
+    if (!m_strokeTimingEnded) {
+        return;
+    }
+    if (!m_strokeTiming->isWaitingForGpu() || m_timingPollCount >= kMaxTimingPolls) {
+        reportStrokeTiming();
+    } else if (!m_timingPoll.isActive()) {
+        m_timingPoll.start();
+    }
+}
+
+void ViewportWidget::reportStrokeTiming()
+{
+    m_timingPoll.stop();
+    if (m_strokeTiming) {
+        const qreal ratio = devicePixelRatio();
+        log::info(kLogCategory,
+                  "Stroke timing ({} x {}, brush radius {:.0f} px): {}",
+                  qRound(width() * ratio),
+                  qRound(height() * ratio),
+                  static_cast<double>(m_strokeBrush.radius) * ratio,
+                  core::describe(m_strokeTiming->report()));
+    }
+    m_strokeTiming.reset();
+    m_strokeTimingEnded = false;
+    m_timingPollCount = 0;
+}
+
 core::StrokeFrame& ViewportWidget::pendingStroke()
 {
     if (!m_pendingStroke) {
@@ -311,6 +373,12 @@ void ViewportWidget::beginStroke(QPointF position)
         renderFrame();
         m_pendingStroke.reset();
     }
+    reportStrokeTiming(); // 前のストロークの結果を待っていれば、そこまでの分を出す
+    if (m_strokeTimingEnabled) {
+        m_strokeTiming.emplace();
+        recordStrokeInput(
+            1); // 始点のスタンプ。チャンネルの確保（strokeStarted）の時間も遅延に入れる
+    }
     emit strokeStarted();
     m_strokeBrush = m_brush;
     const float radius = m_strokeBrush.radius * static_cast<float>(devicePixelRatio());
@@ -326,6 +394,7 @@ void ViewportWidget::continueStroke(QPointF position)
     if (moved.empty()) {
         return; // まだ次のスタンプの間隔に届かない
     }
+    recordStrokeInput(moved.size());
     std::vector<core::BrushStamp>& stamps = pendingStroke().stamps;
     stamps.insert(stamps.end(), moved.begin(), moved.end());
 }
@@ -335,6 +404,7 @@ void ViewportWidget::endStroke()
     core::StrokeFrame& stroke = pendingStroke();
     if (const std::optional<core::BrushStamp> last = m_strokeInterpolator.finish()) {
         stroke.stamps.push_back(*last);
+        recordStrokeInput(1);
     }
     stroke.ends = true;
     emit strokeFinished();
@@ -428,7 +498,21 @@ void ViewportWidget::renderFrame()
     frame.stroke = std::exchange(m_pendingStroke, std::nullopt);
 
     // swapchain の作り直し（リサイズ・OUT_OF_DATE・SUBOPTIMAL）は Surface の中で行う
+    const bool stroke_ends = frame.stroke && frame.stroke->ends;
+    if (m_strokeTiming && !m_strokeTimingEnded) {
+        frame.timingId = m_nextTimingId++;
+        m_strokeTiming->beginFrame(*frame.timingId, core::TimingClock::now());
+    }
     const rhi::FrameResult result = m_surface->renderFrame(frame);
+    if (m_strokeTiming) {
+        if (frame.timingId) {
+            m_strokeTiming->endFrame(*frame.timingId,
+                                     core::TimingClock::now(),
+                                     result == rhi::FrameResult::Presented);
+            m_strokeTimingEnded = stroke_ends;
+        }
+        collectStrokeTiming();
+    }
     if (result != m_lastFrameResult) {
         log::debug(kLogCategory, "Frame {}", frameResultName(result));
         if (result == rhi::FrameResult::OutOfDate) {
