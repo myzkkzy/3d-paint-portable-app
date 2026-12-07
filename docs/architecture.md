@@ -150,6 +150,15 @@ Document（解像度）
 
 コンピュートシェーダーは使わず、ラスタライズとフラグメントシェーダーだけで実装する（オンボード GPU 対策）。
 
+### 5.3 テクスチャの書き出し（ADR-048）
+
+「ファイル > 書き出し」は、テクスチャセットごとに合成のテクスチャ（sRGB、継ぎ目対策込み）を RGBA 8bit の PNG で書く。`app/TextureExporter` が 1 枚ずつ進める。
+
+1. `PaintTextures::pollComposite` が `rhi::Device::beginReadback` で読み戻しを始め、終わったかをタイマーで調べる（GPU を待たない）
+2. 読めた画像（`core::ImageRgba8`）を、別のスレッドで `io::writePng` に渡す。一時ファイルに書いてから置き換える
+
+名前は保存ダイアログで 1 つ選び、マテリアルが複数なら「名前_マテリアル名.png」にする（`app/ExportNames`）。最後に書き出したフォルダは `settings.ini` の `paths/lastExportFolder`。書き出しの間は進み具合のダイアログで操作を止める（取り消せる）。
+
 ## 6. ログ（ADR-016）
 
 - すべてのモジュールは `core/Log.h` の窓口（`core::log::info("vulkan", "...{}", x)` など）からログを出す。実装は spdlog だが、`core/Log.cpp` の外には見せない
