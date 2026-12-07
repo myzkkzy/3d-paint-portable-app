@@ -15,10 +15,10 @@ src/
 ├─ render/     描く中身（今は MeshRenderer・TriangleRenderer。今後 PaintPass など）。rhi/ と core/ だけに依存
 ├─ rhi/        自作 RHI インターフェース
 │  └─ vulkan/  Vulkan バックエンド（vulkan.h / volk / VMA に依存するのはここだけ）
-├─ core/       Scene、Mesh、Material、UV の検査、Document / TextureSet / Layer / Channel、Brush、StrokeSample、Undo、BVH、ログの窓口（Log）
+├─ core/       Scene、Mesh、Material、UV の検査、Document / TextureSet / Layer / Channel、Brush、StrokeSample、ColorSpace（sRGB とリニアの変換）、Undo、BVH、ログの窓口（Log）
 └─ io/         IImporter（glTF / OBJ / FBX）、画像の入出力、プロジェクトファイル、プリセット
 shaders/       GLSL ソース（ビルド時に glslc で SPIR-V へ変換）
-tests/         core / io の単体テスト、オフスクリーン描画テスト
+tests/         core / io の単体テスト、app のウィジェットのテスト、オフスクリーン描画テスト
 ```
 
 ### 依存してよい方向
@@ -140,6 +140,7 @@ Document（解像度）
 1. **カーソル・対象判定（CPU）**：マウス位置からレイを飛ばし（`core::viewportRay`）、BVH（`core::MeshBvh`。ADR-041）で当たった面を求める。カーソル表示・スポイト・塗りつぶしの対象判定に使う。GPU からの読み戻しはしない
    - ブラシカーソル（ADR-042）：円の中心がモデルに当たるときだけ、画面上のブラシの円（`core::BrushCursor`）を `rhi::FrameDesc` に載せ、`mesh.frag` がモデルの表面にだけ輪を重ねる。ブラシの大きさは画面上の半径（論理ピクセル。`core::Brush`）
    - ストローク（ADR-044、ADR-045）：左ボタンのドラッグを、`core::StrokeInterpolator` がブラシの半径の 1/4 ごとのスタンプ（`core::BrushStamp`）に補間し、次のフレームの `rhi::FrameDesc::stroke`（`core::StrokeFrame`）に載せる。ストロークの間はカメラを動かさない。app は始める直前に塗るレイヤーのベースカラーを確保する
+   - ブラシの設定（ADR-046）：右のドックの `app::BrushPanel` が `core::Brush` を持ち、変わるたびに `ViewportWidget::setBrush` に渡す。次のストロークから使う
 2. **深度パス（GPU）**：ストローク開始時に 1 回だけ、カメラから見た深度を描画先と同じ大きさのテクスチャに描く（`render/StrokePainter`。`depth.vert`）
 3. **投影スタンプ（GPU）**：スタンプごと・テクスチャセットごとに、そのマテリアルの区分を UV 空間にラスタライズし、フラグメントシェーダー（`paint.frag`）で各テクセルを画面に投影する。
    画面上のブラシの円に入っていて（硬さで縁をぼかす）、カメラの側を向いていて、深度と距離の比で比べて隠れていなければ、ストロークのマスク（R8）に濃さを書く。
