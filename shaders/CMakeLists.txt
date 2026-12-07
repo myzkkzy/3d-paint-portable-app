@@ -24,9 +24,12 @@ ppa3d_add_shaders(ppa3d_shaders
         depth.frag
         paint.vert
         paint.frag
+        uv_island.vert
+        uv_island.frag
+        seam_offset.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
-target_sources(ppa3d_shaders PRIVATE include/color.glsl)
+target_sources(ppa3d_shaders PRIVATE include/color.glsl include/seam.glsl)
 
 get_target_property(_ppa3d_shader_outputs ppa3d_shaders PPA3D_SHADER_OUTPUTS)
 install(FILES ${_ppa3d_shader_outputs} DESTINATION shaders)

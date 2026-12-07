@@ -8,6 +8,7 @@
 #include "rhi/InitError.h"
 #include "rhi/Types.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace ppa3d::render {
 
@@ -38,7 +40,7 @@ constexpr core::Channel kPaintChannel = core::Channel::BaseColor;
 /// composite.frag の push constant（レイヤーごと）
 struct LayerConstants
 {
-    /// x：不透明度
+    /// x：不透明度、y：UV アイランドの外側を埋めるなら 1
     glm::vec4 opacity{1.0F};
     /// rgb：ストロークの色（リニア）、a：ストロークの不透明度（塗っていなければ 0）
     glm::vec4 stroke{0.0F};
@@ -55,12 +57,15 @@ constexpr std::array kMaterialLayoutEntries{
                               .type = rhi::BindingType::SampledTexture,
                               .stages = rhi::ShaderStage::Fragment},
 };
-/// 合成の set 0：binding 0 にレイヤー、binding 1 にストロークのマスク
+/// 合成の set 0：binding 0 にレイヤー、binding 1 にストロークのマスク、binding 2 に継ぎ目対策の表
 constexpr std::array kLayerLayoutEntries{
     rhi::BindGroupLayoutEntry{.binding = 0,
                               .type = rhi::BindingType::SampledTexture,
                               .stages = rhi::ShaderStage::Fragment},
     rhi::BindGroupLayoutEntry{.binding = 1,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+    rhi::BindGroupLayoutEntry{.binding = 2,
                               .type = rhi::BindingType::SampledTexture,
                               .stages = rhi::ShaderStage::Fragment},
 };
@@ -92,6 +97,18 @@ rhi::Color toColor(const glm::vec4& value) noexcept
     return rhi::Color{.r = value.r, .g = value.g, .b = value.b, .a = value.a};
 }
 
+/// layer_id のレイヤーがあるテクスチャセットの番号。無ければテクスチャセットの数
+std::size_t textureSetOf(const core::Document& document, core::LayerId layer_id)
+{
+    const auto& sets = document.textureSets();
+    const auto found = std::ranges::find_if(sets, [layer_id](const core::TextureSet& texture_set) {
+        return std::ranges::any_of(texture_set.layers, [layer_id](const core::Layer& layer) {
+            return layer.id() == layer_id;
+        });
+    });
+    return static_cast<std::size_t>(std::ranges::distance(sets.begin(), found));
+}
+
 /// メッシュの set 1 の BindGroup（合成のテクスチャ）
 rhi::BindGroupHandle createMaterialGroup(rhi::Device& device,
                                          rhi::BindGroupLayoutHandle layout,
@@ -110,9 +127,10 @@ struct LayerBinding
 {
     rhi::TextureHandle layer;
     rhi::TextureHandle mask;
+    rhi::TextureHandle seamOffsets;
 };
 
-/// 合成の set 0 の BindGroup（レイヤーとストロークのマスク）
+/// 合成の set 0 の BindGroup
 rhi::BindGroupHandle createLayerGroup(rhi::Device& device,
                                       rhi::BindGroupLayoutHandle layout,
                                       const LayerBinding& binding,
@@ -122,6 +140,7 @@ rhi::BindGroupHandle createLayerGroup(rhi::Device& device,
     const std::array entries{
         rhi::BindGroupEntry{.binding = 0, .texture = binding.layer, .sampler = sampler},
         rhi::BindGroupEntry{.binding = 1, .texture = binding.mask, .sampler = sampler},
+        rhi::BindGroupEntry{.binding = 2, .texture = binding.seamOffsets, .sampler = sampler},
     };
     return device.createBindGroup(layout, entries, name);
 }
@@ -157,13 +176,15 @@ PaintTextures::~PaintTextures()
 {
     // 使う側から順に壊す：テクスチャと BindGroup → pipeline → layout → サンプラー → シェーダー
     destroyTextures();
+    m_padding.reset();
     m_device->destroyTexture(m_emptyMask);
     m_device->destroyPipeline(m_commitPipeline);
     m_device->destroyPipeline(m_pipeline);
     m_device->destroyBindGroupLayout(m_layerLayout);
     m_device->destroyBindGroupLayout(m_materialLayout);
     m_device->destroySampler(m_layerSampler);
-    m_device->destroySampler(m_meshSampler);
+    m_device->destroySampler(m_clampSampler);
+    m_device->destroySampler(m_repeatSampler);
     m_device->destroyShader(m_fragmentShader);
     m_device->destroyShader(m_vertexShader);
 }
@@ -173,16 +194,22 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     m_vertexShader = loadShaderOrThrow(*m_device, shader_dir / "composite.vert.spv");
     m_fragmentShader = loadShaderOrThrow(*m_device, shader_dir / "composite.frag.spv");
 
-    m_meshSampler = m_device->createSampler(rhi::SamplerDesc{.filter = rhi::Filter::Linear,
-                                                             .addressMode = rhi::AddressMode::Repeat,
-                                                             .mipmaps = true,
-                                                             .name = "Paint mesh sampler"});
+    m_padding = SeamPadding::create(*m_device, shader_dir);
+
+    rhi::SamplerDesc mesh_sampler{.filter = rhi::Filter::Linear,
+                                  .addressMode = rhi::AddressMode::Repeat,
+                                  .mipmaps = true,
+                                  .name = "Paint mesh repeat sampler"};
+    m_repeatSampler = m_device->createSampler(mesh_sampler);
+    mesh_sampler.addressMode = rhi::AddressMode::ClampToEdge;
+    mesh_sampler.name = "Paint mesh clamp sampler";
+    m_clampSampler = m_device->createSampler(mesh_sampler);
     m_layerSampler = m_device->createSampler(
         rhi::SamplerDesc{.filter = rhi::Filter::Nearest,
                          .addressMode = rhi::AddressMode::ClampToEdge,
                          .mipmaps = false,
                          .name = "Paint layer sampler"});
-    if (!m_meshSampler.valid() || !m_layerSampler.valid()) {
+    if (!m_repeatSampler.valid() || !m_clampSampler.valid() || !m_layerSampler.valid()) {
         throwResourceError("samplers");
     }
     m_materialLayout = m_device->createBindGroupLayout(kMaterialLayoutEntries,
@@ -218,7 +245,8 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
 }
 
 std::optional<PaintTextures::Composite> PaintTextures::createComposite(std::uint32_t material,
-                                                                       rhi::Extent2D size)
+                                                                       rhi::Extent2D size,
+                                                                       rhi::SamplerHandle sampler)
 {
     const std::string texture_name = std::format("Paint composite texture {}", material);
     Composite composite;
@@ -236,7 +264,7 @@ std::optional<PaintTextures::Composite> PaintTextures::createComposite(std::uint
     composite.group = createMaterialGroup(*m_device,
                                           m_materialLayout,
                                           composite.texture,
-                                          m_meshSampler,
+                                          sampler,
                                           group_name);
     if (!composite.group.valid()) {
         destroyComposite(composite);
@@ -270,6 +298,7 @@ void PaintTextures::destroyTextures() noexcept
         m_device->destroyTexture(stroke.mask);
     }
     m_strokeTextures.clear();
+    m_padding->clear();
     for (const Composite& composite : m_composites) {
         destroyComposite(composite);
     }
@@ -280,7 +309,20 @@ void PaintTextures::destroyTextures() noexcept
     m_layers.clear();
 }
 
+void PaintTextures::rebuildPadding(std::uint32_t size)
+{
+    std::vector<std::uint32_t> materials;
+    materials.reserve(m_document->textureSets().size());
+    for (const core::TextureSet& texture_set : m_document->textureSets()) {
+        materials.push_back(texture_set.materialIndex);
+    }
+    if (!m_padding->rebuild(materials, size)) {
+        log::warning(kLogCategory, "Painting without seam padding"); // 塗れるので続ける
+    }
+}
+
 bool PaintTextures::rebuild(std::span<const core::Material> materials,
+                            const GpuMesh& mesh,
                             const core::Document* document)
 {
     destroyTextures();
@@ -299,6 +341,7 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
     }
     if (m_document != nullptr) {
         m_strokeTextures.resize(m_document->textureSets().size());
+        rebuildPadding(document_size);
     }
 
     bool succeeded = true;
@@ -316,9 +359,14 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
             }
         }
         const std::uint32_t size = texture_set ? document_size : 1;
+        const bool repeats = std::ranges::any_of(mesh.draws, [material](const MeshDraw& draw) {
+            return draw.materialIndex == material && draw.repeatsTexture;
+        });
         std::optional<Composite> composite = createComposite(material,
                                                              rhi::Extent2D{.width = size,
-                                                                           .height = size});
+                                                                           .height = size},
+                                                             repeats ? m_repeatSampler
+                                                                     : m_clampSampler);
         if (!composite) {
             log::error(kLogCategory,
                        "Cannot create the {} x {} composite texture of material {}",
@@ -369,7 +417,10 @@ rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, cor
                                                    core::channelName(channel));
         layer.group = createLayerGroup(*m_device,
                                        m_layerLayout,
-                                       LayerBinding{.layer = layer.texture, .mask = m_emptyMask},
+                                       LayerBinding{.layer = layer.texture,
+                                                    .mask = m_emptyMask,
+                                                    .seamOffsets = seamOffsets(
+                                                        textureSetOf(*m_document, layer_id))},
                                        m_layerSampler,
                                        group_name);
     }
@@ -405,6 +456,12 @@ void PaintTextures::markAllDirty() noexcept
     }
 }
 
+rhi::TextureHandle PaintTextures::seamOffsets(std::size_t texture_set) const noexcept
+{
+    const rhi::TextureHandle offsets = m_padding->offsets(texture_set);
+    return offsets.valid() ? offsets : m_emptyMask;
+}
+
 const PaintTextures::StrokeTextures* PaintTextures::ensureStrokeTextures(std::size_t texture_set)
 {
     StrokeTextures& stroke = m_strokeTextures.at(texture_set);
@@ -430,7 +487,9 @@ const PaintTextures::StrokeTextures* PaintTextures::ensureStrokeTextures(std::si
     return &stroke;
 }
 
-rhi::BindGroupHandle PaintTextures::ensureStrokeGroup(core::LayerId layer, rhi::TextureHandle mask)
+rhi::BindGroupHandle PaintTextures::ensureStrokeGroup(std::size_t texture_set,
+                                                      core::LayerId layer,
+                                                      rhi::TextureHandle mask)
 {
     if (const auto found = m_strokeGroups.find(layer); found != m_strokeGroups.end()) {
         return found->second;
@@ -440,7 +499,9 @@ rhi::BindGroupHandle PaintTextures::ensureStrokeGroup(core::LayerId layer, rhi::
     const rhi::BindGroupHandle group
         = createLayerGroup(*m_device,
                            m_layerLayout,
-                           LayerBinding{.layer = layerTexture(layer, kPaintChannel), .mask = mask},
+                           LayerBinding{.layer = layerTexture(layer, kPaintChannel),
+                                        .mask = mask,
+                                        .seamOffsets = seamOffsets(texture_set)},
                            m_layerSampler,
                            group_name);
     if (group.valid()) {
@@ -464,7 +525,7 @@ bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
         }
         const StrokeTextures* stroke = ensureStrokeTextures(i);
         if (stroke == nullptr || !ensureLayerTexture(layer->id(), kPaintChannel).valid()
-            || !ensureStrokeGroup(layer->id(), stroke->mask).valid()) {
+            || !ensureStrokeGroup(i, layer->id(), stroke->mask).valid()) {
             continue; // 理由はログに出ている
         }
         m_strokeTargets.push_back(StrokeTarget{.textureSet = i,
@@ -510,7 +571,9 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands)
                                                                .clearDepth = std::nullopt})) {
             continue;
         }
-        const LayerConstants constants{.opacity = glm::vec4(1.0F), .stroke = m_stroke};
+        // UV アイランドの外側は埋めない（レイヤーには塗った所だけを残す）
+        const LayerConstants constants{.opacity = glm::vec4(1.0F, 0.0F, 0.0F, 0.0F),
+                                       .stroke = m_stroke};
         commands.bindPipeline(m_commitPipeline);
         commands.bindBindGroup(0, group->second);
         commands.pushConstants(rhi::ShaderStage::Fragment,
@@ -524,8 +587,9 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands)
     m_strokeTargets.clear();
 }
 
-void PaintTextures::recordComposite(rhi::CommandList& commands)
+void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& mesh)
 {
+    m_padding->record(commands, mesh);
     for (Composite& composite : m_composites) {
         if (!composite.dirty || !composite.texture.valid()) {
             continue;
@@ -577,7 +641,7 @@ void PaintTextures::drawLayers(rhi::CommandList& commands, std::size_t texture_s
         }
         // 塗っている最中のレイヤーなら、マスクでストロークの色を重ねる（それ以外はマスクが 0）。
         // 重ね方は通常だけ（ほかの重ね方は #92）
-        const LayerConstants constants{.opacity = glm::vec4(layer.opacity(), 0.0F, 0.0F, 0.0F),
+        const LayerConstants constants{.opacity = glm::vec4(layer.opacity(), 1.0F, 0.0F, 0.0F),
                                        .stroke = m_stroke};
         commands.bindBindGroup(0, group);
         commands.pushConstants(rhi::ShaderStage::Fragment,

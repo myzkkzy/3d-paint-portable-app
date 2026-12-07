@@ -16,6 +16,8 @@ struct MeshDraw
     std::uint32_t indexCount = 0;
     /// Model::materials の番号
     std::uint32_t materialIndex = 0;
+    /// UV が 0〜1 の外に出るか（テクスチャを繰り返して読む。#85）
+    bool repeatsTexture = false;
 };
 
 /// GPU のバッファ。頂点は位置（binding 0）・法線（binding 1）・UV（binding 2）を別のバッファで持つ（ADR-026）

@@ -9,12 +9,15 @@
 //   - ストロークのマスクと書き込み用のテクスチャ（テクスチャセットごと。最初に塗るときに作る。ADR-044）。
 //     塗っている間は、塗る対象のレイヤーの上にマスク × 不透明度でストロークの色を重ねて表示し、
 //     塗り終わったら同じ計算でレイヤーに書き込む
+//   UV アイランドの外側は、合成のときに一番近い内側の色で埋める（継ぎ目対策。#85、ADR-047、SeamPadding）。
 //   合成し直すのは、印を付けたもの（markDirty）だけ。フレームの描画の前（recordOffscreen）に行う。
 //   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは #86 以降）
 
 #include "core/Channel.h"
 #include "core/Document.h"
 #include "core/Mesh.h"
+#include "render/GpuMesh.h"
+#include "render/SeamPadding.h"
 #include "rhi/Handle.h"
 #include "rhi/Types.h"
 
@@ -82,12 +85,14 @@ public:
         return m_materialLayout;
     }
 
-    /// materials（モデルのマテリアル）と document（無ければ nullptr）から、合成のテクスチャを作り直す。
+    /// materials（モデルのマテリアル）・mesh（GPU に送ったモデル）・document（無ければ nullptr）から、
+    /// 合成のテクスチャを作り直す。
     /// 前のテクスチャ（レイヤーのテクスチャ・ストロークのテクスチャも）は壊すので、GPU がそれを使い終わってから
     /// 呼ぶこと。塗っている最中なら、そのストロークはやめる。
     /// document は、次に rebuild するまで生きていること。すべて合成し直す印を付ける。
     /// 作れなければ false（理由はログに出す。そのマテリアルは描かない）
     [[nodiscard]] bool rebuild(std::span<const core::Material> materials,
+                               const GpuMesh& mesh,
                                const core::Document* document);
 
     /// material 番目のマテリアルの BindGroup（set 1）。無ければ無効なハンドル
@@ -128,15 +133,15 @@ public:
     void recordCommitStroke(rhi::CommandList& commands);
 
     /// 印を付けた合成のテクスチャを合成し直し、ミップマップを作り直す
-    /// （FrameRecorder::recordOffscreen から呼ぶ）
-    void recordComposite(rhi::CommandList& commands);
+    /// （FrameRecorder::recordOffscreen から呼ぶ）。rebuild の後の最初の 1 回は、mesh の UV で継ぎ目対策の表も描く
+    void recordComposite(rhi::CommandList& commands, const GpuMesh& mesh);
 
 private:
     /// マテリアル 1 つ分の合成のテクスチャ
     struct Composite
     {
         rhi::TextureHandle texture;
-        /// メッシュの set 1（texture と m_meshSampler）
+        /// メッシュの set 1（texture と m_repeatSampler か m_clampSampler）
         rhi::BindGroupHandle group;
         /// 合成の始めに塗りつぶす値（リニア）。テクスチャセットがあればそのベースの値、無ければマテリアルの基本色
         glm::vec4 baseColor{1.0F};
@@ -165,14 +170,20 @@ private:
 
     void createResources(const std::filesystem::path& shader_dir);
     [[nodiscard]] std::optional<Composite> createComposite(std::uint32_t material,
-                                                           rhi::Extent2D size);
+                                                           rhi::Extent2D size,
+                                                           rhi::SamplerHandle sampler);
     void destroyComposite(const Composite& composite) noexcept;
     void destroyLayerTexture(const LayerTexture& layer) noexcept;
     void destroyTextures() noexcept;
     /// texture_set のストロークのテクスチャ（無ければ作る）。作れなければ空
     [[nodiscard]] const StrokeTextures* ensureStrokeTextures(std::size_t texture_set);
+    /// m_document のテクスチャセットの継ぎ目対策の表を作り直す（size：1 辺のテクセルの数）
+    void rebuildPadding(std::uint32_t size);
+    /// texture_set の継ぎ目対策の表。無ければ 0 の 1×1（埋めない）
+    [[nodiscard]] rhi::TextureHandle seamOffsets(std::size_t texture_set) const noexcept;
     /// layer のテクスチャと mask を組にした BindGroup（無ければ作る）
-    [[nodiscard]] rhi::BindGroupHandle ensureStrokeGroup(core::LayerId layer,
+    [[nodiscard]] rhi::BindGroupHandle ensureStrokeGroup(std::size_t texture_set,
+                                                         core::LayerId layer,
                                                          rhi::TextureHandle mask);
     /// レイヤーを重ねる BindGroup：塗っている最中のレイヤーならマスクとの組、それ以外は空のマスクとの組
     [[nodiscard]] rhi::BindGroupHandle layerGroup(std::size_t texture_set,
@@ -183,18 +194,22 @@ private:
     rhi::Device* m_device;
     rhi::ShaderHandle m_vertexShader;
     rhi::ShaderHandle m_fragmentShader;
-    /// メッシュが合成のテクスチャを読む（線形補間・繰り返し・ミップマップ）
-    rhi::SamplerHandle m_meshSampler;
+    /// メッシュが合成のテクスチャを読む（線形補間・ミップマップ）。UV が 0〜1 に収まるマテリアルは、
+    /// テクスチャの端で反対側の色が混ざらないよう繰り返さない（#85）
+    rhi::SamplerHandle m_repeatSampler;
+    rhi::SamplerHandle m_clampSampler;
     /// 合成がレイヤーとマスクを読む（同じ大きさなので最も近い画素を読む）
     rhi::SamplerHandle m_layerSampler;
     rhi::BindGroupLayoutHandle m_materialLayout;
-    /// binding 0 にレイヤー、binding 1 にストロークのマスク
+    /// binding 0 にレイヤー、binding 1 にストロークのマスク、binding 2 に継ぎ目対策の表
     rhi::BindGroupLayoutHandle m_layerLayout;
     /// 合成（不透明度で重ねる）と、塗り終わったときの書き込み（上書き）
     rhi::PipelineHandle m_pipeline;
     rhi::PipelineHandle m_commitPipeline;
-    /// 塗っていないレイヤーに組にする、0 の 1×1 のマスク
+    /// 塗っていないレイヤーに組にする、0 の 1×1 のマスク（継ぎ目対策の表が無いときの代わりにも使う）
     rhi::TextureHandle m_emptyMask;
+
+    std::unique_ptr<SeamPadding> m_padding;
 
     const core::Document* m_document = nullptr;
     /// マテリアルの番号の順

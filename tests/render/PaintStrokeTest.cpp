@@ -152,6 +152,31 @@ Model makeOccludedQuad()
     return model;
 }
 
+/// x = 0 の辺でつながる 2 枚の正方形（+Z 向き、一辺 1、同じマテリアル）。
+/// UV は左の正方形が left_uv、右が right_uv（x：左端、y：右端。縦は 0.25〜0.75）に分かれていて、x = 0 が継ぎ目になる
+Model makeSeamQuads(const glm::vec2& left_uv, const glm::vec2& right_uv)
+{
+    constexpr float kUvTop = 0.25F;
+    constexpr float kUvBottom = 0.75F;
+    Model model;
+    addQuad(model,
+            QuadDesc{.center = glm::vec3(-kHalf, 0.0F, 0.0F),
+                     .size = 1.0F,
+                     .uvMin = glm::vec2(left_uv.x, kUvTop),
+                     .uvMax = glm::vec2(left_uv.y, kUvBottom)});
+    addQuad(model,
+            QuadDesc{.center = glm::vec3(kHalf, 0.0F, 0.0F),
+                     .size = 1.0F,
+                     .uvMin = glm::vec2(right_uv.x, kUvTop),
+                     .uvMax = glm::vec2(right_uv.y, kUvBottom)});
+    model.materials = whiteMaterials(1);
+    return model;
+}
+
+/// テクセルの境目に合わない UV（継ぎ目の両側で、縁のテクセルの一部だけがアイランドに入る）
+constexpr glm::vec2 kLeftIsland{0.101F, 0.401F};
+constexpr glm::vec2 kRightIsland{0.603F, 0.903F};
+
 /// model のマテリアルごとにテクスチャセットを作ったドキュメント（256 × 256、ベースは白）
 Document makeDocument(const Model& model)
 {
@@ -206,6 +231,34 @@ float redToGreen(const Image& image, const glm::vec2& pixel)
     const auto red = static_cast<float>(image.rgba.at(offset));
     const auto green = static_cast<float>(image.rgba.at(offset + 1));
     return red / std::max(green, 1.0F);
+}
+
+/// point を正面から distance だけ離れて見るカメラ
+Camera cameraInFrontOf(const glm::vec3& point, float distance)
+{
+    Camera camera;
+    camera.position = point + glm::vec3(0.0F, 0.0F, distance);
+    camera.target = point;
+    return camera;
+}
+
+/// center の左右 half_width 画素の、赤 ÷ 緑 の最小と最大
+struct RatioRange
+{
+    float min = 0.0F;
+    float max = 0.0F;
+};
+
+RatioRange ratioAround(const Image& image, const glm::vec2& center, int half_width)
+{
+    const float first = redToGreen(image, center);
+    RatioRange range{.min = first, .max = first};
+    for (int offset = -half_width; offset <= half_width; ++offset) {
+        const float ratio = redToGreen(image, center + glm::vec2(static_cast<float>(offset), 0.0F));
+        range.min = std::min(range.min, ratio);
+        range.max = std::max(range.max, ratio);
+    }
+    return range;
 }
 
 /// 斜めから見るカメラ（OffscreenMeshTest の基準画像と同じ向き）
@@ -416,5 +469,122 @@ TEST(PaintStrokeTest, HiddenSurfacesAreNotPainted)
         << "the visible part of the back quad is not painted";
     EXPECT_LT(redToGreen(image, project(side, glm::vec3(-0.25F, 0.0F, 0.0F))), kUnpaintedRatio)
         << "the hidden part of the back quad is painted";
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, StrokeAcrossAUvSeamMatchesReferenceImage)
+{
+    // 継ぎ目をまたぐストロークを塗り、継ぎ目に寄って見る（1 テクセルが約 7 画素。継ぎ目対策が無いと白い筋が見える）
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera = cameraInFrontOf(glm::vec3(0.0F), kHalf);
+    constexpr float kRadius = 60.0F;
+    constexpr glm::vec2 kStep{15.0F, 5.0F};
+    constexpr int kCount = 5;
+    const glm::vec2 center = project(camera, glm::vec3(0.0F));
+    std::vector<BrushStamp> stamps;
+    for (int i = -kCount; i <= kCount; ++i) {
+        stamps.push_back(
+            BrushStamp{.center = center + (kStep * static_cast<float>(i)), .radius = kRadius});
+    }
+    static_cast<void>(scene.render(camera, singleFrameStroke(std::move(stamps), 1.0F, kHalf)));
+    const Image actual = scene.render(camera);
+    const std::string gpu_name = scene.gpuName();
+    EXPECT_TRUE(scene.finish());
+
+    if (updateReferenceImagesRequested()) {
+        const std::filesystem::path reference = referenceImagePath("paint-uv-seam");
+        ASSERT_TRUE(savePng(reference, actual)) << "cannot write " << reference.string();
+        GTEST_SKIP() << "Updated the reference image with " << gpu_name << ": "
+                     << reference.string();
+    }
+    EXPECT_TRUE(matchesReference("paint-uv-seam", actual, gpu_name));
+}
+
+TEST(PaintStrokeTest, UvSeamsHaveNoGap)
+{
+    // 継ぎ目の両側を全部塗る。塗っている最中も塗り終わった後も、寄っても引いても（ミップマップを読む）白い筋が出ない
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    constexpr int kHalfWidth = 10;
+    const Camera near = cameraInFrontOf(glm::vec3(0.0F), kHalf);
+    const Camera normal;
+    StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(normal, glm::vec3(0.0F)),
+                                                       .radius = kHugeRadius}},
+                                           1.0F,
+                                           1.0F);
+    stroke.ends = false;
+    const Image painting = scene.render(normal, stroke);
+    EXPECT_GT(ratioAround(painting, project(normal, glm::vec3(0.0F)), kHalfWidth).min,
+              kPaintedRatio);
+    stroke.begins = false;
+    stroke.ends = true;
+    static_cast<void>(scene.render(normal, stroke));
+
+    const Image near_image = scene.render(near);
+    EXPECT_GT(ratioAround(near_image, project(near, glm::vec3(0.0F)), kHalfWidth).min,
+              kPaintedRatio);
+    // 2 枚で約 30 画素の幅になるまで離れる（1 画素が約 5 テクセル）
+    constexpr float kFarDistance = 20.0F;
+    constexpr int kFarHalfWidth = 4;
+    const Camera far = cameraInFrontOf(glm::vec3(0.0F), kFarDistance);
+    const Image far_image = scene.render(far);
+    EXPECT_GT(ratioAround(far_image, project(far, glm::vec3(0.0F)), kFarHalfWidth).min,
+              kPaintedRatio);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, PaddingDoesNotSpreadIntoTheNextIsland)
+{
+    // UV アイランドの隙間が 4 テクセルしかない（広げる距離の 16 より狭い）とき、左だけを塗っても右は白のまま
+    constexpr float kTexels = 256.0F;
+    constexpr glm::vec2 kLeft{64.0F / kTexels, 124.0F / kTexels};
+    constexpr glm::vec2 kRight{128.0F / kTexels, 188.0F / kTexels};
+    StrokeScene scene(makeSeamQuads(kLeft, kRight));
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera = cameraInFrontOf(glm::vec3(0.0F), kHalf);
+    const glm::vec2 seam = project(camera, glm::vec3(0.0F));
+    // 円の右端が継ぎ目に触れる大きな円（継ぎ目の近くではほぼ縦の線）
+    constexpr float kRadius = 5000.0F;
+    static_cast<void>(
+        scene.render(camera,
+                     singleFrameStroke({BrushStamp{.center = seam - glm::vec2(kRadius, 0.0F),
+                                                   .radius = kRadius}},
+                                       1.0F,
+                                       1.0F)));
+    const Image image = scene.render(camera);
+    constexpr int kHalfWidth = 8;
+    const glm::vec2 side(static_cast<float>(kHalfWidth) + 2.0F, 0.0F);
+    EXPECT_GT(ratioAround(image, seam - (side * 3.0F), kHalfWidth).min, kPaintedRatio);
+    EXPECT_LT(ratioAround(image, seam + side, kHalfWidth).max, kUnpaintedRatio);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, TextureEdgesDoNotShowTheOppositeSide)
+{
+    // UV を 0〜1 の端まで使う正方形の右半分だけを塗る。左端に寄って見ても、反対側（右端）の赤が混ざらない
+    StrokeScene scene(makeQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera normal;
+    const glm::vec2 center = project(normal, glm::vec3(0.0F));
+    static_cast<void>(
+        scene.render(normal,
+                     singleFrameStroke({BrushStamp{.center = center + glm::vec2(kHugeRadius, 0.0F),
+                                                   .radius = kHugeRadius}},
+                                       1.0F,
+                                       1.0F)));
+    // 端から 1/16 テクセルほど内側を、1 テクセルが約 24 画素になるまで寄って見る
+    constexpr float kEdgeInset = 0.0005F;
+    constexpr float kEdgeDistance = 0.1F;
+    const glm::vec3 left_edge(-1.0F + kEdgeInset, 0.0F, 0.0F);
+    const glm::vec3 right_edge(1.0F - kEdgeInset, 0.0F, 0.0F);
+    const Camera left = cameraInFrontOf(left_edge, kEdgeDistance);
+    const Camera right = cameraInFrontOf(right_edge, kEdgeDistance);
+    EXPECT_LT(redToGreen(scene.render(left), project(left, left_edge)), kUnpaintedRatio);
+    EXPECT_GT(redToGreen(scene.render(right), project(right, right_edge)), kPaintedRatio);
     EXPECT_TRUE(scene.finish());
 }
