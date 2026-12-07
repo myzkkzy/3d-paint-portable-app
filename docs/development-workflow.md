@@ -199,7 +199,7 @@ GPU が要るテストにはラベル `gpu` を付ける。GitHub の Windows �
 1. `ctest --preset windows-msvc-ci`：`gpu` ラベルを除いたテスト
 2. `ctest --preset windows-msvc-ci-gpu`：`gpu` ラベルのテストを、Mesa のソフトウェアの Vulkan ドライバ（lavapipe）で実行する
    - lavapipe（pal1000/mesa-dist-win）と Vulkan のローダー（LunarG の Vulkan Runtime）は、`.github/scripts/setup-lavapipe.ps1` が
-     版と SHA-256 を確かめてランナーの一時フォルダに置く（版と SHA-256 は `ci.yml` の `env`）。配布物には入らない
+     版と SHA-256 を確かめてランナーの一時フォルダに置く（版と SHA-256 は `.github/actions/setup-lavapipe`）。配布物には入らない
    - lavapipe と Vulkan SDK の Validation Layer は、ランナーのレジストリに登録して使う（ランナーのプロセスは昇格済みで、
      Vulkan のローダーが `VK_DRIVER_FILES` などの環境変数を無視するため）。このスクリプトはランナーの外では動かない
    - 基準画像と一致しなかったときは、実際の画像と差分画像がアーティファクト `render-test-output` に残る
@@ -245,16 +245,19 @@ M4 以降のリリースの手順：
 
 1. Milestone の残り Issue を片付ける（または次の Milestone へ移す）
 2. `CMakeLists.txt` と `vcpkg.json` のバージョンを更新する PR をマージする
+   - タグを付ける前に、予行演習の zip（アーティファクト `3DPPA-release-zip`）を基準のオンボード GPU で動かし、モデルを開く・塗る・PNG に書き出すまでを確かめる。別の PC があれば、そこでも確かめる（ADR-051）
 3. `main` にタグ `vX.Y.Z` を付けて push する
-4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/3DPPA` に配置（Qt の DLL・VC++ ランタイム・`shaders/*.spv`・`licenses/` を同梱）、zip を GitHub Releases に添付する
-   - タグとバージョンの不一致、DLL・シェーダー・`licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
+4. `.github/workflows/release.yml` が `release` プリセットでビルドし、`cmake --install` で `dist/3DPPA` に配置（Qt の DLL・VC++ ランタイム・`shaders/*.spv`・`README.txt`・`licenses/` を同梱）、zip を GitHub Releases に添付する
+   - タグとバージョンの不一致、DLL・シェーダー・`README.txt`・`licenses/` の不足、`vulkan-1.dll` の同梱があれば失敗する
    - 3DPPA が使わない Qt の付属物（ソフトウェア OpenGL、D3D のシェーダーコンパイラ、ネットワーク・SVG のプラグインなど）と UCRT は配らない（`src/app/CMakeLists.txt` の `PPA3D_WINDEPLOYQT_OPTIONS`）。再び入ると `.github/scripts/verify-package.ps1` が失敗する
    - `licenses/`：Qt の LGPL / GPL 全文と Qt 同梱の第三者表記（`licenses/qt/`）はリポジトリに置き、vcpkg の依存の表記（`licenses/third-party/`）は `cmake --install` が各ポートの `copyright` から自動で集める
    - vcpkg.json に依存を追加したら `licenses/README.txt` の一覧も更新する。Qt のバージョンを上げたら `tools/licenses/generate-qt-notices.ps1` で `licenses/qt/THIRD-PARTY-NOTICES.txt` を作り直す
+   - 配布物の `README.txt` は `packaging/README.txt`（日本語と英語）。操作・できること・制限を変えたら、リポジトリの `README.md` と一緒に直す
    - リリースノートは PR のラベルから自動生成する（`.github/release.yml`）
    - `vX.Y.Z-rc.N` のタグは prerelease として公開する（`CMakeLists.txt` の `PPA3D_VERSION_SUFFIX` を `rc.N` にしておく）
-   - `release.yml` を変更する PR と手動実行では、Release を作らずに zip の作成と検証だけを行う（予行演習）
-5. 別 PC（できればオンボード GPU 機）で zip を展開・起動を確認する
+   - zip は、Release を作る前に別のランナーで展開して起動する（`.github/scripts/smoke-test-package.ps1`。[ADR-051](adr/051-release-smoke-test.md)）。通らなければ公開しない
+   - `release.yml`・`.github/scripts/`・`.github/actions/`・`packaging/` を変更する PR と手動実行では、Release を作らずに zip の作成と起動の確認だけを行う（予行演習）
+5. Release に zip が付いていることを確かめる
 6. Milestone をクローズし、ロードマップのチェックを更新する
 
 ## 9. Milestone とバージョン
@@ -274,7 +277,7 @@ M4 以降のリリースの手順：
 | M8 使い勝手 | v0.9.0 |
 | M9 1.0 仕上げ | v1.0.0-rc.N → v1.0.0 |
 
-- 開発中のバージョンは `0.1.0` のまま進め、M4 のリリースの前に `0.5.0` に上げる（ADR-022）
+- M4 までの開発中のバージョンは `0.1.0` で、M4 のリリースの前に `0.5.0` に上げた（ADR-022）
 - Milestone 途中の修正リリースは PATCH を上げる（例：v0.5.1）
 - MVP（M4）は 1.0.0 にしない。1.0.0 は requirements.md の「1.0」フェーズをすべて満たし、プロジェクトファイル形式を固定したとき
 - 1.0.0 以降は、プロジェクトファイル形式などの非互換で MAJOR、機能追加で MINOR、修正で PATCH を上げる

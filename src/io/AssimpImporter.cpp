@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/PathText.h"
 #include "core/Tangents.h"
 #include "io/IImporter.h"
 
@@ -105,18 +106,11 @@ constexpr glm::vec3 kFallbackNormal{0.0F, 1.0F, 0.0F};
 
 std::string lowerExtension(const std::filesystem::path& path)
 {
-    std::string extension = path.extension().string();
+    std::string extension = core::toUtf8(path.extension());
     std::ranges::transform(extension, extension.begin(), [](char character) {
         return static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
     });
     return extension;
-}
-
-/// assimp に渡すパス（UTF-8。assimp は Windows で UTF-8 を wide 文字に直して開く）
-std::string utf8Path(const std::filesystem::path& path)
-{
-    const std::u8string text = path.u8string();
-    return {text.begin(), text.end()};
 }
 
 core::Material convertMaterial(const aiMaterial& source)
@@ -354,7 +348,8 @@ bool AssimpImporter::canImport(const std::filesystem::path& path) const
 
 ImportResult AssimpImporter::importModel(const std::filesystem::path& path)
 {
-    const std::string display_path = utf8Path(path);
+    // assimp に渡すパスにも使う（assimp は Windows で UTF-8 を wide 文字に直して開く）
+    const std::string display_path = core::toUtf8(path);
     if (!canImport(path)) {
         log::warning(kLogCategory, "Unsupported model format: {}", display_path);
         return ImportResult::failure(ImportErrorCode::UnsupportedFormat,

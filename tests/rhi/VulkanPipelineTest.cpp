@@ -110,6 +110,23 @@ TEST(VulkanPipelineTest, LoadsBuiltShaders)
     }
 }
 
+// どの言語の Windows でも、その文字コードで表せない文字を含むフォルダに置けること（#88）
+TEST(VulkanPipelineTest, LoadsShadersFromUnicodeFolder)
+{
+    LogCapture capture;
+    const LogSession session(capture.config());
+    const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+    const auto device = Device::create(*instance, DeviceDesc{});
+    const TempDir dir;
+    const std::filesystem::path shaders = dir.path() / std::filesystem::path(u8"日本語 한글");
+    std::filesystem::copy(std::filesystem::path{PPA3D_SHADER_DIR}, shaders);
+
+    EXPECT_NE(TriangleRenderer::create(*device, shaders), nullptr);
+    // 失敗の知らせにもパスを入れる
+    EXPECT_TRUE(throwsShaderLoadFailed(
+        [&] { static_cast<void>(TriangleRenderer::create(*device, shaders / "missing")); }));
+}
+
 TEST(VulkanPipelineTest, FailsOnMissingOrBrokenShader)
 {
     LogCapture capture;

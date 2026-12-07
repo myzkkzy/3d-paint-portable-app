@@ -15,15 +15,6 @@ jobs:
     runs-on: windows-latest
     outputs:
       code: ${{ steps.changes.outputs.code }}
-    env:
-      # CI の描画テストで使う Vulkan のローダーと lavapipe（#68、ADR-031）。
-      #   ローダーは Vulkan SDK と同じ版（setup-build-env の vulkan-sdk-version）。SHA-256 は LunarG が公開している値
-      #   （https://sdk.lunarg.com/sdk/sha/<版>/windows/<ファイル名>.json）。
-      #   lavapipe は pal1000/mesa-dist-win のリリース。SHA-256 は GitHub のリリースのファイルの digest
-      VULKAN_RUNTIME_VERSION: '1.4.357.0'
-      VULKAN_RUNTIME_SHA256: 'a14672efed15aafc7f5a16572d35cd3a3416eadf670aeee3cdf50ee32d5fbf83'
-      MESA_VERSION: '26.3.1'
-      MESA_SHA256: '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
     steps:
       # fetch-depth: 2：変わったファイルを HEAD^1..HEAD で調べる（PR はマージコミット、main は squash したコミット）
       - uses: actions/checkout@v7
@@ -70,21 +61,9 @@ jobs:
 
       # 描画テスト（gpu ラベル）は、GPU の無いランナーでも Mesa のソフトウェアの Vulkan ドライバ（lavapipe）で実行する（#68、ADR-031）。
       #   ローダー（vulkan-1.dll）と lavapipe は版と SHA-256 を固定してダウンロードし、一時フォルダに置く（配布物には入れない）
-      - name: Restore lavapipe archives
-        if: steps.changes.outputs.code == 'true'
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/lavapipe-archives
-          key: lavapipe-${{ env.VULKAN_RUNTIME_VERSION }}-${{ env.MESA_VERSION }}
-
       - name: Set up lavapipe
         if: steps.changes.outputs.code == 'true'
-        shell: pwsh
-        run: >-
-          ./.github/scripts/setup-lavapipe.ps1
-          -VulkanRuntimeVersion $env:VULKAN_RUNTIME_VERSION -VulkanRuntimeSha256 $env:VULKAN_RUNTIME_SHA256
-          -MesaVersion $env:MESA_VERSION -MesaSha256 $env:MESA_SHA256
-          -ArchiveDir "$env:RUNNER_TEMP/lavapipe-archives" -Destination "$env:RUNNER_TEMP/lavapipe"
+        uses: ./.github/actions/setup-lavapipe
 
       - name: Test (GPU テストを lavapipe で)
         if: steps.changes.outputs.code == 'true'

@@ -1,7 +1,8 @@
 name: Release
 
 # タグ vX.Y.Z（または vX.Y.Z-rc.N）の push でポータブル zip を作り、GitHub Release に添付する（ADR-015）
-# release.yml を変更した PR と手動実行では、Release を作らずに zip の作成と検証まで行う（予行演習）
+#   build（zip を作る）→ smoke-test（別のランナーで展開して起動する。ADR-051）→ publish（Release を作る。タグのときだけ）
+# release.yml などを変更した PR と手動実行では、Release を作らずに起動の確認まで行う（予行演習）
 on:
   push:
     tags: ["v*"]
@@ -9,18 +10,22 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/scripts/**
+      - .github/actions/**
+      - packaging/**
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
     env:
       PKG: 3DPPA
       IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -65,21 +70,71 @@ jobs:
           Compress-Archive -Path "dist/$env:PKG" -DestinationPath $zip
           "path=$zip" >> $env:GITHUB_OUTPUT
 
-      # 予行演習（PR・手動実行）では zip を成果物として残すだけ
-      - name: Upload zip (dry run)
-        if: env.IS_TAG != 'true'
+      # 後のジョブに渡す。予行演習（PR・手動実行）でも、ここから zip を取り出せる
+      - name: Upload zip
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.PKG }}-release-dry-run
+          name: ${{ env.PKG }}-release-zip
           path: ${{ steps.zip.outputs.path }}
+          if-no-files-found: error
+
+  # Qt や Vulkan SDK を入れていない別のランナーで、zip を展開して起動する（別の PC での確認の代わり。ADR-051）
+  smoke-test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7   # スクリプトだけを使う（LFS は要らない）
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: 3DPPA-release-zip
+          path: release-zip
+
+      - name: Set up lavapipe
+        id: lavapipe
+        uses: ./.github/actions/setup-lavapipe
+        with:
+          validation-layer: 'false'
+
+      - name: Launch the package
+        shell: pwsh
+        run: |
+          $zip = @(Get-ChildItem release-zip -Filter '3DPPA-v*-windows-x64.zip')
+          if ($zip.Count -ne 1) { throw "zip が 1 つではありません（$($zip.Count) 個）" }
+          ./.github/scripts/smoke-test-package.ps1 -Zip $zip[0].FullName -WorkDir smoke-test -ExtraPath '${{ steps.lavapipe.outputs.directory }}'
+
+      # 画面とログ（失敗したときも残す）
+      - name: Upload smoke test output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-test-output
+          path: |
+            smoke-test/smoke-test.png
+            smoke-test/smoke-test.log
+          if-no-files-found: ignore
+
+  publish:
+    needs: [build, smoke-test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: 3DPPA-release-zip
+          path: release-zip
 
       # リリースノートは PR のラベルから自動生成する（.github/release.yml）
       - name: Create release
-        if: env.IS_TAG == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: pwsh
         run: |
+          $zip = "release-zip/3DPPA-${{ github.ref_name }}-windows-x64.zip"
+          if (-not (Test-Path $zip)) { throw "$zip がありません" }
           $flags = @('--generate-notes', '--title', '${{ github.ref_name }}', '--verify-tag')
-          if ('${{ steps.version.outputs.prerelease }}' -eq 'True') { $flags += '--prerelease' }
-          gh release create '${{ github.ref_name }}' '${{ steps.zip.outputs.path }}' @flags
+          if ('${{ needs.build.outputs.prerelease }}' -eq 'True') { $flags += '--prerelease' }
+          gh release create '${{ github.ref_name }}' $zip @flags
