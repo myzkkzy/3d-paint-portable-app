@@ -11,10 +11,11 @@
 //     塗り終わったら同じ計算でレイヤーに書き込む
 //   UV アイランドの外側は、合成のときに一番近い内側の色で埋める（継ぎ目対策。#85、ADR-047、SeamPadding）。
 //   合成し直すのは、印を付けたもの（markDirty）だけ。フレームの描画の前（recordOffscreen）に行う。
-//   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは #86 以降）
+//   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは MVP の後）
 
 #include "core/Channel.h"
 #include "core/Document.h"
+#include "core/Image.h"
 #include "core/Mesh.h"
 #include "render/GpuMesh.h"
 #include "render/SeamPadding.h"
@@ -52,6 +53,14 @@ struct StrokeTarget
     core::LayerId layer{};
     /// ストロークのマスク（R8。ドキュメントの解像度）。投影スタンプはここに濃さを書く
     rhi::TextureHandle mask;
+};
+
+/// 合成のテクスチャの読み戻しの途中経過（#86）
+struct CompositeRead
+{
+    rhi::ReadbackStatus status = rhi::ReadbackStatus::Pending;
+    /// 合成の結果（sRGB。UV アイランドの外側も埋めてある）。status が Ready のときだけ入る
+    core::ImageRgba8 image;
 };
 
 /// レイヤーのテクスチャ・合成のテクスチャを持ち、合成を記録する。Device より先に破棄すること
@@ -135,6 +144,15 @@ public:
     /// 印を付けた合成のテクスチャを合成し直し、ミップマップを作り直す
     /// （FrameRecorder::recordOffscreen から呼ぶ）。rebuild の後の最初の 1 回は、mesh の UV で継ぎ目対策の表も描く
     void recordComposite(rhi::CommandList& commands, const GpuMesh& mesh);
+
+    // 書き出し（#86、ADR-048）
+
+    /// texture_set の合成のテクスチャを CPU に読む。待たないので、Ready か Failed になるまで繰り返し呼ぶ。
+    /// 最初の呼び出しで読み戻しを始める。合成し直す印が付いていれば、次のフレームで合成されるまで始めない。
+    /// 一度に読めるのは 1 つだけ（別のテクスチャセットを渡すと、前の読み戻しはやめる）
+    [[nodiscard]] CompositeRead pollComposite(std::size_t texture_set);
+    /// 途中の読み戻しをやめる（無ければ何もしない）
+    void cancelCompositeRead() noexcept;
 
 private:
     /// マテリアル 1 つ分の合成のテクスチャ
@@ -222,6 +240,9 @@ private:
     std::vector<StrokeTarget> m_strokeTargets;
     /// rgb：ストロークの色（リニア）、a：ストロークの不透明度
     glm::vec4 m_stroke{0.0F};
+    /// 途中の読み戻しと、そのテクスチャセットの番号
+    rhi::ReadbackHandle m_compositeRead;
+    std::size_t m_compositeReadSet = 0;
 };
 
 } // namespace ppa3d::render

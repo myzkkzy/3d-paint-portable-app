@@ -16,6 +16,7 @@
 #include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
 #include "render/ReferenceImage.h"
+#include "rhi/Types.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
@@ -34,7 +35,9 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -47,7 +50,9 @@ using ppa3d::core::Document;
 using ppa3d::core::LogSession;
 using ppa3d::core::Model;
 using ppa3d::core::StrokeFrame;
+using ppa3d::render::CompositeRead;
 using ppa3d::render::MeshRenderer;
+using ppa3d::rhi::ReadbackStatus;
 using ppa3d::rhi::vk::Device;
 using ppa3d::rhi::vk::DeviceDesc;
 using ppa3d::rhi::vk::Instance;
@@ -295,6 +300,18 @@ public:
     {
         return m_offscreen->render(*m_mesh, kReferenceClearColor, camera, std::nullopt, stroke);
     }
+
+    /// 書き出しと同じく、テクスチャセットの合成のテクスチャを読む（読めるまで繰り返し調べる）
+    [[nodiscard]] CompositeRead readComposite(std::size_t texture_set)
+    {
+        CompositeRead read = m_mesh->paintTextures().pollComposite(texture_set);
+        while (read.status == ReadbackStatus::Pending) {
+            std::this_thread::yield();
+            read = m_mesh->paintTextures().pollComposite(texture_set);
+        }
+        return read;
+    }
+    [[nodiscard]] ppa3d::render::PaintTextures& paintTextures() { return m_mesh->paintTextures(); }
 
     /// 描画先 → renderer → device → instance の順に壊し、Validation Layer などの問題があれば失敗にする
     [[nodiscard]] testing::AssertionResult finish()
@@ -586,5 +603,69 @@ TEST(PaintStrokeTest, TextureEdgesDoNotShowTheOppositeSide)
     const Camera right = cameraInFrontOf(right_edge, kEdgeDistance);
     EXPECT_LT(redToGreen(scene.render(left), project(left, left_edge)), kUnpaintedRatio);
     EXPECT_GT(redToGreen(scene.render(right), project(right, right_edge)), kPaintedRatio);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, ExportedTextureIsSrgbAndIncludesThePadding)
+{
+    // 書き出し（#86）：継ぎ目の両側をリニア 0.5 の赤で塗り、合成のテクスチャを読む
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera;
+    StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(camera, glm::vec3(0.0F)),
+                                                       .radius = kHugeRadius}},
+                                           1.0F,
+                                           1.0F);
+    stroke.color = glm::vec3(kHalf, 0.0F, 0.0F);
+    static_cast<void>(scene.render(camera, stroke));
+
+    const CompositeRead read = scene.readComposite(0);
+    ASSERT_EQ(read.status, ReadbackStatus::Ready);
+    constexpr std::uint32_t kSize = 256;
+    ASSERT_EQ(read.image.width, kSize);
+    ASSERT_EQ(read.image.height, kSize);
+    ASSERT_EQ(read.image.pixels.size(), std::size_t{kSize} * kSize * kBytesPerTexel);
+    const auto texel = [&read](std::size_t column) {
+        constexpr std::size_t kRow = 128; // アイランドの縦の範囲（64〜192）の中央
+        const std::size_t offset = ((kRow * kSize) + column) * kBytesPerTexel;
+        const std::span<const std::uint8_t> bytes = std::span(read.image.pixels)
+                                                        .subspan(offset, kBytesPerTexel);
+        return std::vector<int>(bytes.begin(), bytes.end());
+    };
+    // 左のアイランドは 26〜102 列。リニアの 0.5 は sRGB の 188（リニアのままなら 128）
+    constexpr std::size_t kInside = 64;
+    constexpr std::size_t kPadded = 108;
+    constexpr std::size_t kFarOutside = 128;
+    constexpr int kSrgbHalf = 188;
+    constexpr int kWhite = 255;
+    const std::vector<int> inside = texel(kInside);
+    EXPECT_NEAR(inside.at(0), kSrgbHalf, 1);
+    EXPECT_EQ(inside.at(1), 0);
+    EXPECT_EQ(inside.at(2), 0);
+    EXPECT_EQ(inside.at(3), kWhite);
+    EXPECT_EQ(texel(kPadded), inside);                                                 // 埋めた外側
+    EXPECT_EQ(texel(kFarOutside), (std::vector<int>{kWhite, kWhite, kWhite, kWhite})); // ベースの白
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, ReadingTheCompositeWaitsForTheNextFrame)
+{
+    StrokeScene scene(makeOccludedQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    // まだ合成していない間は始めない
+    EXPECT_EQ(scene.paintTextures().pollComposite(0).status, ReadbackStatus::Pending);
+    EXPECT_EQ(scene.paintTextures().pollComposite(0).status, ReadbackStatus::Pending);
+    static_cast<void>(scene.render(Camera{}));
+    EXPECT_EQ(scene.readComposite(0).status, ReadbackStatus::Ready);
+    // 途中で別のテクスチャセットを読む・やめる・ドキュメントを外しても、問題なく片付く
+    static_cast<void>(scene.paintTextures().pollComposite(0));
+    EXPECT_EQ(scene.readComposite(1).status, ReadbackStatus::Ready);
+    static_cast<void>(scene.paintTextures().pollComposite(0));
+    scene.paintTextures().cancelCompositeRead();
+    static_cast<void>(scene.paintTextures().pollComposite(0));
+    ASSERT_TRUE(scene.bindDocument());
+    // 無いテクスチャセットは読めない
+    EXPECT_EQ(scene.paintTextures().pollComposite(2).status, ReadbackStatus::Failed);
     EXPECT_TRUE(scene.finish());
 }

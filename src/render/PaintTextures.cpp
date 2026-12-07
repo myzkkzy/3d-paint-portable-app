@@ -1,5 +1,6 @@
 #include "render/PaintTextures.h"
 
+#include "core/Image.h"
 #include "core/Log.h"
 #include "core/NewDocument.h"
 #include "render/ShaderLoading.h"
@@ -32,6 +33,7 @@ constexpr std::string_view kLogCategory = "render";
 
 /// 合成のテクスチャの形式（ベースカラー。ADR-012）
 constexpr rhi::Format kCompositeFormat = rhi::Format::R8G8B8A8Srgb;
+constexpr std::size_t kCompositeTexelBytes = 4;
 /// ストロークのマスクの形式（濃さ 0〜1）
 constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
 /// MVP で塗るチャンネル
@@ -254,7 +256,8 @@ std::optional<PaintTextures::Composite> PaintTextures::createComposite(std::uint
         rhi::TextureDesc{.width = size.width,
                          .height = size.height,
                          .format = kCompositeFormat,
-                         .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::ColorTarget,
+                         .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::ColorTarget
+                                  | rhi::TextureUsage::TransferSource, // 書き出しで読み戻す
                          .mipLevels = rhi::mipLevelCount(size.width, size.height),
                          .name = texture_name});
     if (!composite.texture.valid()) {
@@ -288,6 +291,7 @@ void PaintTextures::destroyLayerTexture(const LayerTexture& layer) noexcept
 
 void PaintTextures::destroyTextures() noexcept
 {
+    cancelCompositeRead(); // 合成のテクスチャを読んでいるので先に
     m_strokeTargets.clear();
     for (const auto& [layer, group] : m_strokeGroups) {
         m_device->destroyBindGroup(group);
@@ -609,6 +613,53 @@ void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& m
         commands.generateMipmaps(composite.texture);
         composite.dirty = false;
     }
+}
+
+CompositeRead PaintTextures::pollComposite(std::size_t texture_set)
+{
+    if (m_compositeRead.valid() && m_compositeReadSet != texture_set) {
+        cancelCompositeRead();
+    }
+    if (!m_compositeRead.valid()) {
+        const auto found = std::ranges::find_if(m_composites, [texture_set](const Composite& entry) {
+            return entry.textureSet == texture_set;
+        });
+        if (m_document == nullptr || found == m_composites.end() || !found->texture.valid()) {
+            log::error(kLogCategory, "Texture set {} has no composite to read", texture_set);
+            return CompositeRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+        }
+        if (found->dirty) {
+            return CompositeRead{}; // 次のフレームの合成を待つ
+        }
+        m_compositeRead = m_device->beginReadback(found->texture);
+        m_compositeReadSet = texture_set;
+        return CompositeRead{.status = m_compositeRead.valid() ? rhi::ReadbackStatus::Pending
+                                                               : rhi::ReadbackStatus::Failed,
+                             .image = {}};
+    }
+
+    CompositeRead read{.status = m_device->readbackStatus(m_compositeRead), .image = {}};
+    if (read.status == rhi::ReadbackStatus::Pending) {
+        return read;
+    }
+    if (read.status == rhi::ReadbackStatus::Ready) {
+        const std::uint32_t size = core::textureSize(m_document->resolution());
+        read.image.width = size;
+        read.image.height = size;
+        read.image.pixels.resize(std::size_t{size} * size * kCompositeTexelBytes);
+        if (!m_device->copyReadback(m_compositeRead,
+                                    std::as_writable_bytes(std::span(read.image.pixels)))) {
+            read = CompositeRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+        }
+    }
+    cancelCompositeRead(); // 読み終わった
+    return read;
+}
+
+void PaintTextures::cancelCompositeRead() noexcept
+{
+    m_device->destroyReadback(m_compositeRead); // 無効なハンドルは Device が無視する
+    m_compositeRead = rhi::ReadbackHandle{};
 }
 
 rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set, core::LayerId layer) const
