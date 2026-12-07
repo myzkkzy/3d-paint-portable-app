@@ -4,6 +4,7 @@
 #   どちらも版と SHA-256 を固定し、一致しなければ失敗する。置き場所は Destination（配布物とは別の一時フォルダ）。
 #   ArchiveDir にダウンロードしたファイルがあれば使い回す（actions/cache で保存する）。
 #   lavapipe と Vulkan SDK の Validation Layer をローダーに登録し（レジストリ。下の説明を参照）、PATH に Destination を足す。
+#   -DriverOnly なら Validation Layer の登録と vulkaninfo での確認を省く（Vulkan SDK の無いランナー。ADR-051）。
 #   GitHub Actions のランナー（使い捨て）でだけ使う。
 param(
     [Parameter(Mandatory)][string]$VulkanRuntimeVersion,
@@ -11,7 +12,8 @@ param(
     [Parameter(Mandatory)][string]$MesaVersion,
     [Parameter(Mandatory)][string]$MesaSha256,
     [Parameter(Mandatory)][string]$ArchiveDir,
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [switch]$DriverOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,9 +76,13 @@ $manifest = Join-Path $Destination 'lvp_icd.x86_64.json'
 foreach ($file in @('vulkan-1.dll', 'vulkan_lvp.dll', 'lvp_icd.x86_64.json')) {
     if (-not (Test-Path (Join-Path $Destination $file))) { throw "$file がありません" }
 }
-$layerDir = Join-Path $env:VULKAN_SDK 'Bin'
-$layerManifest = Join-Path $layerDir 'VkLayer_khronos_validation.json'
-if (-not (Test-Path $layerManifest)) { throw "Validation Layer がありません：$layerManifest" }
+$entries = @(@{ Key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'; Manifest = $manifest })
+if (-not $DriverOnly) {
+    $layerDir = Join-Path $env:VULKAN_SDK 'Bin'
+    $layerManifest = Join-Path $layerDir 'VkLayer_khronos_validation.json'
+    if (-not (Test-Path $layerManifest)) { throw "Validation Layer がありません：$layerManifest" }
+    $entries += @{ Key = 'HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers'; Manifest = $layerManifest }
+}
 
 # GitHub のランナーのプロセスは管理者権限（昇格済み）で動くので、Vulkan のローダーは安全のため
 # VK_DRIVER_FILES・VK_ADD_LAYER_PATH などの環境変数を無視し、レジストリだけを見る。
@@ -85,9 +91,7 @@ if (-not (Test-Path $layerManifest)) { throw "Validation Layer がありませ�
 if ($env:GITHUB_ACTIONS -ne 'true') {
     throw 'このスクリプトは GitHub Actions のランナーでだけ使う（レジストリに書き込むため）。ローカルでは VK_DRIVER_FILES を使う'
 }
-foreach ($entry in @(
-        @{ Key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'; Manifest = $manifest },
-        @{ Key = 'HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers'; Manifest = $layerManifest })) {
+foreach ($entry in $entries) {
     New-Item -Path $entry.Key -Force | Out-Null
     # 値の名前がマニフェストのパス、データの 0 は「有効」
     New-ItemProperty -Path $entry.Key -Name $entry.Manifest -PropertyType DWord -Value 0 -Force | Out-Null
@@ -96,16 +100,18 @@ foreach ($entry in @(
 
 # 確認：このフォルダのローダーと lavapipe で、Vulkan のデバイスが見えるか。
 #   見えなければローダーの診断（VK_LOADER_DEBUG）を出して失敗にする
-$env:PATH = "$Destination;$env:PATH"
-$vulkaninfo = Join-Path $layerDir 'vulkaninfoSDK.exe'
-$summary = & $vulkaninfo --summary 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0 -or $summary -notmatch 'llvmpipe') {
-    Write-Host $summary
-    $env:VK_LOADER_DEBUG = 'error,warn,driver,layer'
-    & $vulkaninfo --summary 2>&1 | ForEach-Object { Write-Host $_ }
-    throw 'lavapipe の Vulkan デバイスが見えません（上のローダーの診断を参照）'
+if (-not $DriverOnly) {
+    $env:PATH = "$Destination;$env:PATH"
+    $vulkaninfo = Join-Path $layerDir 'vulkaninfoSDK.exe'
+    $summary = & $vulkaninfo --summary 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $summary -notmatch 'llvmpipe') {
+        Write-Host $summary
+        $env:VK_LOADER_DEBUG = 'error,warn,driver,layer'
+        & $vulkaninfo --summary 2>&1 | ForEach-Object { Write-Host $_ }
+        throw 'lavapipe の Vulkan デバイスが見えません（上のローダーの診断を参照）'
+    }
+    ($summary -split "`n") | Select-String 'deviceName|driverName|apiVersion' | ForEach-Object { Write-Host $_.Line.Trim() }
 }
-($summary -split "`n") | Select-String 'deviceName|driverName|apiVersion' | ForEach-Object { Write-Host $_.Line.Trim() }
 Write-Host "lavapipe の準備ができました：$Destination"
 
 # 後のステップ（テスト）がこのフォルダの vulkan-1.dll を読むようにする

@@ -1,0 +1,56 @@
+name: Set up lavapipe
+description: >
+  GPU の無いランナーで Vulkan を使えるように、Vulkan のローダーと lavapipe（Mesa のソフトウェアの Vulkan ドライバ）を
+  準備する（#68、ADR-031、ADR-051）。actions/checkout の後に呼ぶこと。
+  版と SHA-256 はここが唯一の正（ci.yml と release.yml で共通）。一時フォルダに置き、配布物には入れない。
+
+inputs:
+  # ローダーは Vulkan SDK と同じ版（setup-build-env の vulkan-sdk-version）。SHA-256 は LunarG が公開している値
+  #   （https://sdk.lunarg.com/sdk/sha/<版>/windows/<ファイル名>.json）
+  vulkan-runtime-version:
+    description: Vulkan Runtime（ローダー）のバージョン
+    default: '1.4.357.0'
+  vulkan-runtime-sha256:
+    description: Vulkan Runtime の Components.zip の SHA-256
+    default: 'a14672efed15aafc7f5a16572d35cd3a3416eadf670aeee3cdf50ee32d5fbf83'
+  # pal1000/mesa-dist-win のリリース。SHA-256 は GitHub のリリースのファイルの digest
+  mesa-version:
+    description: mesa-dist-win のバージョン
+    default: '26.3.1'
+  mesa-sha256:
+    description: mesa-dist-win の release-msvc.7z の SHA-256
+    default: '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
+  validation-layer:
+    description: Vulkan SDK の Validation Layer も登録するか（true なら、先に setup-build-env が要る）
+    default: 'true'
+
+outputs:
+  directory:
+    description: ローダー（vulkan-1.dll）と lavapipe を置いたフォルダ（PATH にも足す）
+    value: ${{ steps.setup.outputs.directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore lavapipe archives
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/lavapipe-archives
+        key: lavapipe-${{ inputs.vulkan-runtime-version }}-${{ inputs.mesa-version }}
+
+    - name: Set up lavapipe
+      id: setup
+      shell: pwsh
+      run: |
+        $destination = Join-Path $env:RUNNER_TEMP 'lavapipe'
+        $options = @{
+            VulkanRuntimeVersion = '${{ inputs.vulkan-runtime-version }}'
+            VulkanRuntimeSha256  = '${{ inputs.vulkan-runtime-sha256 }}'
+            MesaVersion          = '${{ inputs.mesa-version }}'
+            MesaSha256           = '${{ inputs.mesa-sha256 }}'
+            ArchiveDir           = Join-Path $env:RUNNER_TEMP 'lavapipe-archives'
+            Destination          = $destination
+            DriverOnly           = '${{ inputs.validation-layer }}' -ne 'true'
+        }
+        ./.github/scripts/setup-lavapipe.ps1 @options
+        "directory=$destination" >> $env:GITHUB_OUTPUT
