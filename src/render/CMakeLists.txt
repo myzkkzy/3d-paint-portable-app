@@ -6,6 +6,8 @@ add_library(ppa3d_render STATIC
     PaintTextures.h
     PaintTextures.cpp
     GpuMesh.h
+    SeamPadding.h
+    SeamPadding.cpp
     ShaderLoading.h
     ShaderLoading.cpp
     StrokePainter.h

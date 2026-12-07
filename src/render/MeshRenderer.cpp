@@ -16,6 +16,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -120,6 +121,23 @@ rhi::BufferHandle createAndUpload(rhi::Device& device,
     return buffer;
 }
 
+/// submesh の UV が 0〜1 の外に出るか（計算の誤差ほどのはみ出しは除く）
+bool usesRepeatedUvs(const core::Mesh& mesh, const core::Submesh& submesh)
+{
+    if (!mesh.hasUvs()) {
+        return false;
+    }
+    constexpr float kTolerance = 1e-4F;
+    const auto outside = [](float value) {
+        return value < -kTolerance || value > 1.0F + kTolerance;
+    };
+    const auto indices = std::span(mesh.indices).subspan(submesh.firstIndex, submesh.indexCount);
+    return std::ranges::any_of(indices, [&mesh, &outside](std::uint32_t index) {
+        const glm::vec2& coordinates = mesh.uvs[index];
+        return outside(coordinates.x) || outside(coordinates.y);
+    });
+}
+
 } // namespace
 
 std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
@@ -139,7 +157,7 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
     }
     renderer->m_model = std::move(*gpu);
     renderer->m_materials = model.materials;
-    if (!renderer->m_paint->rebuild(renderer->m_materials, nullptr)) {
+    if (!renderer->m_paint->rebuild(renderer->m_materials, renderer->m_model, nullptr)) {
         throwResourceError("the composite textures");
     }
     renderer->createFrameResources();
@@ -202,7 +220,8 @@ std::optional<GpuMesh> MeshRenderer::uploadModel(const core::Model& model)
         }
         gpu.draws.push_back(MeshDraw{.firstIndex = submesh.firstIndex,
                                      .indexCount = submesh.indexCount,
-                                     .materialIndex = submesh.materialIndex});
+                                     .materialIndex = submesh.materialIndex,
+                                     .repeatsTexture = usesRepeatedUvs(mesh, submesh)});
     }
     log::debug(kLogCategory,
                "Mesh uploaded: {} vertices, {} triangles, {} materials",
@@ -236,7 +255,7 @@ bool MeshRenderer::setModel(const core::Model& model)
     m_model = std::move(*gpu);
     m_materials = model.materials;
     // 前のドキュメントは前のモデルのものなので外す。作れなかったマテリアルは描かない（理由はログに出す）
-    static_cast<void>(m_paint->rebuild(m_materials, nullptr));
+    static_cast<void>(m_paint->rebuild(m_materials, m_model, nullptr));
     return true;
 }
 
@@ -246,7 +265,7 @@ bool MeshRenderer::setDocument(const core::Document* document)
     if (!m_device->waitIdle()) {
         return false; // 理由はログに出ている
     }
-    return m_paint->rebuild(m_materials, document);
+    return m_paint->rebuild(m_materials, m_model, document);
 }
 
 void MeshRenderer::createFrameResources()
@@ -321,7 +340,7 @@ void MeshRenderer::recordOffscreen(rhi::CommandList& commands, const rhi::FrameC
     if (frame.stroke) {
         recordStroke(commands, frame, *frame.stroke);
     }
-    m_paint->recordComposite(commands);
+    m_paint->recordComposite(commands, m_model);
 }
 
 void MeshRenderer::recordStroke(rhi::CommandList& commands,

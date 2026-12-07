@@ -10,6 +10,7 @@ namespace {
 /// rhi::Format と VkFormat の対応（Undefined 以外）
 constexpr std::array kFormats{
     std::pair{Format::R8Unorm, VK_FORMAT_R8_UNORM},
+    std::pair{Format::R8G8Unorm, VK_FORMAT_R8G8_UNORM},
     std::pair{Format::R16Unorm, VK_FORMAT_R16_UNORM},
     std::pair{Format::R8G8B8A8Unorm, VK_FORMAT_R8G8B8A8_UNORM},
     std::pair{Format::R8G8B8A8Srgb, VK_FORMAT_R8G8B8A8_SRGB},
