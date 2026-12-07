@@ -38,6 +38,7 @@ using System.Runtime.InteropServices;
 public static class Ppa3dSmoke {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT rect, int size);
 }
@@ -47,15 +48,20 @@ public static class Ppa3dSmoke {
 # 起動するアプリだけに、開発環境の無い PC と同じ環境変数を見せる
 $saved = @{ PATH = $env:PATH; QT_ROOT_DIR = $env:QT_ROOT_DIR; QT_PLUGIN_PATH = $env:QT_PLUGIN_PATH }
 $process = $null
+# DLL が足りないときに Windows のダイアログを出さず、すぐに終了させる（SEM_FAILCRITICALERRORS。子プロセスに引き継がれる）
+$savedErrorMode = [Ppa3dSmoke]::SetErrorMode(1)
 try {
     $env:PATH = (@("$env:SystemRoot\System32", $env:SystemRoot, $ExtraPath) | Where-Object { $_ }) -join ';'
     $env:QT_ROOT_DIR = $null
     $env:QT_PLUGIN_PATH = $null
-    $start = @{ FilePath = $exe; WorkingDirectory = $root; PassThru = $true }
-    if ($Gpu -ge 0) { $start.ArgumentList = "--gpu $Gpu" }
-    $process = Start-Process @start
-    $null = $process.Handle   # 終了コードを後で読めるように、ハンドルを持っておく
+    # Start-Process はシェルを通して起動し、エラーの扱い（SetErrorMode）を引き継ぐとは限らないので使わない
+    $start = [System.Diagnostics.ProcessStartInfo]::new($exe)
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    if ($Gpu -ge 0) { $start.Arguments = "--gpu $Gpu" }
+    $process = [System.Diagnostics.Process]::Start($start)
 } finally {
+    [Ppa3dSmoke]::SetErrorMode($savedErrorMode) | Out-Null
     foreach ($name in $saved.Keys) { Set-Item "env:$name" $saved[$name] }
 }
 
