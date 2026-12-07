@@ -87,7 +87,7 @@ git push origin v0.5.0
    タイトルを合わせる: `gh release edit v0.5.0 --title "v0.5.0 — M4 ペイント（MVP）"`
    - 失敗時は `gh run view --log-failed`。タグの付け直し（削除して再 push）はユーザーの承認を得てから。
    - 必要ならリリースノート冒頭に、ハイライトと動作要件（Windows 10/11 x64、Vulkan 1.3 対応 GPU）を追記する提案をする。
-8. 配布物の確認（docs/development-workflow.md「リリース」）: 別 PC（できればオンボード GPU 機）で zip を展開・起動できるか、ユーザーに確認を依頼する。
+8. 配布物の確認（docs/development-workflow.md「リリース」、ADR-051）: 起動は `release.yml` の smoke-test が別のランナーで確かめる。タグを打つ前に（6 の前）、予行演習の zip（`3DPPA-release-zip`）を基準のオンボード GPU で動かし、開く・塗る・書き出すを確かめる。
 9. milestone をクローズし、roadmap.md のチェックを更新する PR を提案する。
 ```bash
 gh api -X PATCH repos/{owner}/{repo}/milestones/<number> -f state=closed

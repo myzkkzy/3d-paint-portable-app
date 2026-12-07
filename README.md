@@ -10,7 +10,7 @@
 - Windows 10 / 11（x64）
 - Vulkan 1.3 に対応した GPU と、新しいグラフィックスドライバ。オンボード GPU でも動くように作っています
   - 想定：Intel 第6世代以降の UHD / Iris Xe、AMD Ryzen APU など
-  - 動作を確認した GPU：Intel UHD Graphics 730、NVIDIA GeForce RTX 3060
+  - 動作を確認した環境：Windows 11 と、Intel UHD Graphics 730・NVIDIA GeForce RTX 3060。Windows 10 とほかの GPU は、まだ確認していません
 
 ## 起動方法
 

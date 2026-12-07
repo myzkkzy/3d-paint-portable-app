@@ -127,7 +127,7 @@ git mv ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv ci/ci.yml .github/wo
 
 ## 6. リリース: `.github/workflows/release.yml`
 整備済み（#15）。中身はファイルを正とし、ここには要点だけを書く。
-- トリガー：タグ `v*` の push で Release を作る。`release.yml` か `.github/scripts/` を変更した PR と手動実行（workflow_dispatch）では、Release を作らずに zip の作成・検証まで行い、zip を成果物として残す（予行演習）
+- トリガー：タグ `v*` の push で Release を作る。`release.yml`・`.github/scripts/`・`.github/actions/`・`packaging/` を変更した PR と手動実行（workflow_dispatch）では、Release を作らずに zip の作成・検証と別のランナーでの起動（`smoke-test-package.ps1`。ADR-051）まで行い、zip を成果物として残す（予行演習）
 - `.github/scripts/check-version.ps1`：`CMakeLists.txt` の `project(VERSION)`・`PPA3D_VERSION_SUFFIX` と `vcpkg.json` の `version`、タグ（`vX.Y.Z` / `vX.Y.Z-rc.N`）の一致を確認する（ADR-015）。ci.yml でも毎回実行する
 - `.github/scripts/verify-package.ps1`：`cmake --install` の出力に exe・Qt の DLL・`qwindows.dll`・VC++ ランタイム・`licenses/` があり、`vulkan-1.dll`・`settings.ini`・Debug 版 Qt DLL が無いことを確認する。ci.yml の package ジョブでも実行する
 - zip は `3DPPA-vX.Y.Z-windows-x64.zip`（中に `3DPPA/` フォルダ1つ）。`-rc.N` のタグは prerelease として公開する
