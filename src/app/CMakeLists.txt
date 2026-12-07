@@ -4,12 +4,16 @@ qt_add_executable(ppa3d_app
     BrushPanel.cpp
     ColorPicker.h
     ColorPicker.cpp
+    ExportNames.h
+    ExportNames.cpp
     MainWindow.h
     MainWindow.cpp
     PortableSettings.h
     PortableSettings.cpp
     QtLogBridge.h
     QtLogBridge.cpp
+    TextureExporter.h
+    TextureExporter.cpp
 )
 
 set_target_properties(ppa3d_app PROPERTIES

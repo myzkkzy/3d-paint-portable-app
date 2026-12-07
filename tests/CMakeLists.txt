@@ -164,13 +164,21 @@ gtest_discover_tests(ppa3d_shader_tests PROPERTIES LABELS "shaders")
 #   Qt の DLL の場所は実行時に渡す。ビルド時に exe を動かす gtest_discover_tests は使わず、1 つのテストとして登録する
 add_executable(ppa3d_app_tests
     app/BrushPanelTest.cpp
+    app/ExportNamesTest.cpp
+    app/TextureExporterTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.h
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ExportNames.h
+    ${CMAKE_SOURCE_DIR}/src/app/ExportNames.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
+    ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
 )
 target_link_libraries(ppa3d_app_tests PRIVATE
     ppa3d::core
+    ppa3d::io
+    ppa3d::render
     Qt6::Widgets
     GTest::gtest
     ppa3d_compile_options)

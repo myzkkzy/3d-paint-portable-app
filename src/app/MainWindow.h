@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/TextureExporter.h"
 #include "core/Document.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
@@ -8,12 +9,14 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 
+class QAction;
 class QDockWidget;
 class QSettings;
 class QLabel;
@@ -42,6 +45,8 @@ struct RenderLink
 {
     ModelUploader uploadModel;
     DocumentBinder bindDocument;
+    /// 書き出すテクスチャを GPU から読む（#86）
+    TextureReader textureReader;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
     std::uint32_t maxTextureSize = 0;
 };
@@ -80,6 +85,16 @@ private:
     void openModel();
     /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す
     void loadModel(const QString& path);
+    /// 「ファイル > 書き出し」：保存先を選び、テクスチャセットごとに PNG で書き出す（#86、ADR-048）
+    void exportTextures();
+    /// 保存先を選ぶ。取り消したら空
+    [[nodiscard]] QString chooseExportPath();
+    /// paths のうち今あるファイルを上書きしてよいか尋ねる（無ければ尋ねない）
+    [[nodiscard]] bool confirmOverwrite(const QStringList& paths);
+    /// 書き出しの結果を知らせ、後片付けをする
+    void finishExport(TextureExporter::Outcome outcome);
+    /// 書き出せるとき（ドキュメントがあり、書き出しの途中でない）だけメニューを有効にする
+    void updateExportAction();
     /// 読み込んだモデルの UV の検査の結果をログに書き、問題があれば警告する（#73、F-21）
     void reportUvProblems(const QString& file_name, const core::UvReport& report);
     /// settings.ini の既定のテクスチャ解像度（無い・読めなければ 2K。ADR-038）
@@ -98,6 +113,11 @@ private:
     /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る。描画はこれを指すので、
     /// 置き換える・壊す前に描画から外す（RenderLink::bindDocument(nullptr)）
     std::optional<core::Document> m_document;
+    /// 開いているモデルのファイル名（拡張子なし）。書き出すファイルの名前の初期値
+    QString m_modelName;
+    QAction* m_exportAction = nullptr;
+    /// 書き出しの途中だけある（親子関係で所有する）
+    TextureExporter* m_exporter = nullptr;
     /// ブラシの設定パネル（今のブラシの設定はこれが持つ。#84）と、それを入れたドック
     BrushPanel* m_brushPanel = nullptr;
     QDockWidget* m_brushDock = nullptr;

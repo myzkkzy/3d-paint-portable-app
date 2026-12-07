@@ -271,6 +271,17 @@ void ViewportWidget::setPaintEnabled(bool enabled)
     }
 }
 
+void ViewportWidget::flushStroke()
+{
+    if (m_dragMode == DragMode::Paint) {
+        endStroke();
+        m_dragMode = DragMode::None;
+    }
+    if (m_pendingStroke) {
+        renderFrame();
+    }
+}
+
 core::StrokeFrame& ViewportWidget::pendingStroke()
 {
     if (!m_pendingStroke) {

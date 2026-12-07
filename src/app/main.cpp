@@ -23,6 +23,7 @@
 #include <QSysInfo>
 #include <QVersionNumber>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -261,16 +262,22 @@ int run(int argc, char** argv)
                                                        vulkan.mesh.get());
             };
             // 「ファイル > 開く」で読み込んだモデルと、そのドキュメント（#81）を描画に渡す
-            ppa3d::app::RenderLink
-                render_link{.uploadModel =
-                                [&vulkan](const ppa3d::core::Model& model) {
-                                    return vulkan.mesh->setModel(model);
-                                },
-                            .bindDocument =
-                                [&vulkan](const ppa3d::core::Document* document) {
-                                    return vulkan.mesh->setDocument(document);
-                                },
-                            .maxTextureSize = vulkan.device->maxTextureDimension()};
+            ppa3d::app::RenderLink render_link{
+                .uploadModel =
+                    [&vulkan](const ppa3d::core::Model& model) {
+                        return vulkan.mesh->setModel(model);
+                    },
+                .bindDocument =
+                    [&vulkan](const ppa3d::core::Document* document) {
+                        return vulkan.mesh->setDocument(document);
+                    },
+                .textureReader
+                = {.poll =
+                       [&vulkan](std::size_t texture_set) {
+                           return vulkan.mesh->paintTextures().pollComposite(texture_set);
+                       },
+                   .cancel = [&vulkan] { vulkan.mesh->paintTextures().cancelCompositeRead(); }},
+                .maxTextureSize = vulkan.device->maxTextureDimension()};
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()),
                                           surface_factory,
                                           std::move(render_link));

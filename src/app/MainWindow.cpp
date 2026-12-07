@@ -1,7 +1,9 @@
 #include "app/MainWindow.h"
 
 #include "app/BrushPanel.h"
+#include "app/ExportNames.h"
 #include "app/PortableSettings.h"
+#include "app/TextureExporter.h"
 #include "core/Bounds.h"
 #include "core/Brush.h"
 #include "core/Channel.h"
@@ -13,6 +15,7 @@
 #include "core/UvCheck.h"
 #include "io/AssimpImporter.h"
 #include "io/IImporter.h"
+#include "io/PngWriter.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -25,6 +28,7 @@
 #include <QLocale>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QSettings>
 #include <QStatusBar>
 #include <QStringList>
@@ -46,6 +50,8 @@ constexpr int kDefaultHeight = 800;
 
 /// settings.ini のキー：最後にモデルを開いたフォルダ
 constexpr const char* kLastOpenFolderKey = "paths/lastOpenFolder";
+/// settings.ini のキー：最後にテクスチャを書き出したフォルダ
+constexpr const char* kLastExportFolderKey = "paths/lastExportFolder";
 /// settings.ini のキー：新規作成のテクスチャの既定の解像度（"256"〜"8K"。ADR-038）
 constexpr const char* kDefaultTextureResolutionKey = "document/defaultTextureResolution";
 
@@ -83,6 +89,28 @@ QString importErrorText(io::ImportErrorCode code)
         break;
     }
     return MainWindow::tr("The model could not be loaded.");
+}
+
+/// 書き出しに失敗した理由を利用者向けの文言にする（ADR-011）
+QString exportErrorText(io::ExportErrorCode code)
+{
+    switch (code) {
+    case io::ExportErrorCode::CreateFailed:
+        return MainWindow::tr("The file could not be created. Check that the folder exists and "
+                              "that you are allowed to save files in it.");
+    case io::ExportErrorCode::WriteFailed:
+        return MainWindow::tr("The file could not be written. The disk may be full.");
+    case io::ExportErrorCode::ReplaceFailed:
+        return MainWindow::tr("The existing file could not be replaced. It may be read-only or "
+                              "open in another application.");
+    case io::ExportErrorCode::EncodeFailed:
+        return MainWindow::tr("The image could not be converted to PNG. There may not be enough "
+                              "memory.");
+    case io::ExportErrorCode::InvalidImage:
+    case io::ExportErrorCode::None:
+        break;
+    }
+    return MainWindow::tr("The texture could not be exported. See the log file for details.");
 }
 
 /// UV の問題を、利用者向けの文言にする（F-21、ADR-035）。問題が無ければ空
@@ -181,6 +209,10 @@ void MainWindow::createMenus()
     QAction* open_action = file_menu->addAction(tr("&Open..."));
     open_action->setShortcut(QKeySequence::Open);
     connect(open_action, &QAction::triggered, this, &MainWindow::openModel);
+    m_exportAction = file_menu->addAction(tr("&Export Textures..."));
+    m_exportAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
+    connect(m_exportAction, &QAction::triggered, this, &MainWindow::exportTextures);
+    updateExportAction();
     file_menu->addSeparator();
     QAction* quit_action = file_menu->addAction(tr("E&xit"));
     quit_action->setShortcut(QKeySequence::Quit);
@@ -315,6 +347,8 @@ void MainWindow::loadModel(const QString& path)
         }
     }
     m_viewport->setPaintEnabled(m_document.has_value());
+    m_modelName = QFileInfo(path).completeBaseName();
+    updateExportAction();
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
     const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));
@@ -341,6 +375,131 @@ void MainWindow::loadModel(const QString& path)
             tr("Loaded %1 (%2 triangles, %3 materials)").arg(file_name, triangles, materials));
     }
     reportUvProblems(file_name, uv_report);
+}
+
+void MainWindow::exportTextures()
+{
+    if (!m_document || m_exporter != nullptr) {
+        return;
+    }
+    QStringList material_names;
+    for (const core::TextureSet& texture_set : m_document->textureSets()) {
+        material_names << QString::fromStdString(texture_set.name);
+    }
+    m_viewport->flushStroke(); // ドラッグの途中でショートカットを押したときも、そこまでを書き出す
+    const QString chosen = chooseExportPath();
+    if (chosen.isEmpty()) {
+        return; // 取り消した
+    }
+    const QStringList paths = exportFilePaths(chosen, material_names);
+    if (!confirmOverwrite(paths)) {
+        return;
+    }
+    m_settings->setValue(kLastExportFolderKey, QFileInfo(chosen).absolutePath());
+    m_settings->sync();
+
+    m_exporter = new TextureExporter(m_renderLink.textureReader, paths, this);
+    updateExportAction();
+    // 書き出しの間に塗る・別のモデルを開くと中身がそろわないので、終わるまで操作を止める（取り消せる）
+    const auto count = static_cast<int>(paths.size());
+    auto* progress = new QProgressDialog(tr("Exporting textures..."),
+                                         tr("Cancel"),
+                                         0,
+                                         count > 1 ? count : 0, // 1 枚なら割合を出せない
+                                         this);
+    progress->setWindowTitle(tr("Export Textures"));
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(progress, &QProgressDialog::canceled, m_exporter, &TextureExporter::cancel);
+    if (count > 1) {
+        connect(m_exporter, &TextureExporter::progressed, progress, [progress](qsizetype saved) {
+            progress->setValue(static_cast<int>(saved));
+        });
+    }
+    connect(m_exporter, &TextureExporter::finished, this, [this, progress](auto outcome) {
+        progress->hide();
+        progress->deleteLater();
+        finishExport(outcome);
+    });
+    progress->show();
+    m_viewport->update(); // 合成し直す印が残っていれば、ここで合成する
+    m_exporter->start();
+}
+
+QString MainWindow::chooseExportPath()
+{
+    // OS の標準のダイアログを使う（履歴の扱いは「開く」と同じ。ADR-029）。
+    // 書くファイルの名前はマテリアルの数で変わるので、上書きの確認は confirmOverwrite で行う
+    const QString folder
+        = m_settings->value(kLastExportFolderKey, m_settings->value(kLastOpenFolderKey)).toString();
+    return QFileDialog::getSaveFileName(this,
+                                        tr("Export Textures"),
+                                        QDir(folder).filePath(m_modelName + ".png"),
+                                        tr("PNG images (*.png)"),
+                                        nullptr,
+                                        QFileDialog::DontConfirmOverwrite);
+}
+
+bool MainWindow::confirmOverwrite(const QStringList& paths)
+{
+    QStringList existing;
+    for (const QString& path : paths) {
+        if (QFileInfo::exists(path)) {
+            existing << QFileInfo(path).fileName();
+        }
+    }
+    if (existing.isEmpty()) {
+        return true;
+    }
+    // 多いときは先頭だけを見せる
+    constexpr qsizetype kMaxShown = 10;
+    QString names = existing.first(std::min(existing.size(), kMaxShown)).join(u'\n');
+    if (existing.size() > kMaxShown) {
+        names += tr("\n...and %1 more").arg(existing.size() - kMaxShown);
+    }
+    return QMessageBox::warning(this,
+                                tr("Export Textures"),
+                                tr("These files already exist. Do you want to replace them?\n\n%1")
+                                    .arg(names),
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No)
+           == QMessageBox::Yes;
+}
+
+void MainWindow::finishExport(TextureExporter::Outcome outcome)
+{
+    const qsizetype saved = m_exporter->savedCount();
+    const QString file_name = QFileInfo(m_exporter->currentPath()).fileName();
+    const io::ExportErrorCode error = m_exporter->writeError().code;
+    m_exporter->deleteLater();
+    m_exporter = nullptr;
+    updateExportAction();
+
+    switch (outcome) {
+    case TextureExporter::Outcome::Saved:
+        statusBar()->showMessage(tr("Exported %1 texture(s)").arg(saved));
+        return;
+    case TextureExporter::Outcome::Cancelled:
+        statusBar()->showMessage(tr("Export canceled (%1 texture(s) saved)").arg(saved));
+        return;
+    case TextureExporter::Outcome::ReadFailed:
+    case TextureExporter::Outcome::WriteFailed:
+        break;
+    }
+    const QString reason = outcome == TextureExporter::Outcome::WriteFailed
+                               ? exportErrorText(error)
+                               : tr("The texture could not be read from the GPU. There may not be "
+                                    "enough memory. See the log file for details.");
+    statusBar()->showMessage(tr("Failed to export %1").arg(file_name));
+    QMessageBox::warning(this,
+                         tr("Export Textures"),
+                         tr("Failed to export \"%1\".\n\n%2").arg(file_name, reason));
+}
+
+void MainWindow::updateExportAction()
+{
+    m_exportAction->setEnabled(m_document.has_value() && m_exporter == nullptr);
 }
 
 core::TextureResolution MainWindow::fittedTextureResolution() const
