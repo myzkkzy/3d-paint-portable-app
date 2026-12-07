@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -337,6 +338,85 @@ private:
     Document m_document;
 };
 
+/// 立方体の上をジグザグに動く、小さなブラシの count 個のスタンプ（一部は立方体の外）
+std::vector<BrushStamp> zigzagStamps(std::size_t count)
+{
+    constexpr float kRadius = 4.0F;
+    constexpr std::size_t kPerRow = 150;
+    constexpr float kRowStep = 18.0F;
+    constexpr glm::vec2 kStart{50.0F, 60.0F};
+    std::vector<BrushStamp> stamps;
+    stamps.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t row = i / kPerRow;
+        const std::size_t step = i % kPerRow;
+        const std::size_t column = row % 2 == 0 ? step : kPerRow - 1 - step;
+        stamps.push_back(BrushStamp{.center = kStart
+                                              + glm::vec2(static_cast<float>(column),
+                                                          static_cast<float>(row) * kRowStep),
+                                    .radius = kRadius});
+    }
+    return stamps;
+}
+
+/// stamps を per_frame 個ずつのフレームに分けた 1 回のストロークで立方体に塗り、
+/// すべてのテクスチャセットの合成のテクスチャを続けて並べて返す（失敗したら空）。
+/// 色はリニア 0.5 の灰色（暗い色ほど sRGB の 1 段が細かく、マスクの 1 段の丸めが大きな差に見えるため）
+std::vector<std::uint8_t> paintCube(const std::vector<BrushStamp>& stamps, std::size_t per_frame)
+{
+    StrokeScene scene(ppa3d::core::makeCubeModel());
+    if (!scene.bindDocument()) {
+        return {};
+    }
+    allocateBaseColor(scene.document());
+    const Camera camera = obliqueCamera();
+    const std::span<const BrushStamp> all(stamps);
+    for (std::size_t first = 0; first < all.size(); first += per_frame) {
+        const auto part = all.subspan(first, std::min(per_frame, all.size() - first));
+        StrokeFrame frame = singleFrameStroke(std::vector<BrushStamp>(part.begin(), part.end()),
+                                              1.0F,
+                                              kHalf);
+        frame.color = glm::vec3(kHalf);
+        frame.begins = first == 0;
+        frame.ends = first + part.size() == all.size();
+        static_cast<void>(scene.render(camera, frame));
+    }
+    std::vector<std::uint8_t> pixels;
+    for (std::size_t i = 0; i < scene.document().textureSets().size(); ++i) {
+        const CompositeRead read = scene.readComposite(i);
+        if (read.status != ReadbackStatus::Ready) {
+            return {};
+        }
+        pixels.insert(pixels.end(), read.image.pixels.begin(), read.image.pixels.end());
+    }
+    EXPECT_TRUE(scene.finish());
+    return pixels;
+}
+
+/// 2 つの画像の違い
+struct PixelDifference
+{
+    int largest = 0;
+    /// 白（塗っていない）でない成分の数
+    std::size_t painted = 0;
+};
+
+PixelDifference comparePixels(const std::vector<std::uint8_t>& lhs,
+                              const std::vector<std::uint8_t>& rhs)
+{
+    constexpr std::uint8_t kWhite = 255;
+    PixelDifference result;
+    for (std::size_t i = 0; i < lhs.size(); ++i) {
+        result.largest = std::max(result.largest, std::abs(int{lhs.at(i)} - int{rhs.at(i)}));
+        result.painted += lhs.at(i) != kWhite ? 1U : 0U;
+    }
+    return result;
+}
+
+/// まとめ方で変わってもよい差（sRGB の 8bit の段）。切り落とす範囲が違うと、補間した位置がわずかにずれる
+/// （RTX 3060 で最大 2 段）。塗り残しがあれば 60 段ほど違う
+constexpr int kBatchTolerance = 3;
+
 } // namespace
 
 TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
@@ -376,6 +456,35 @@ TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
                      << reference.string();
     }
     EXPECT_TRUE(matchesReference("paint-cube-stroke", actual, gpu_name));
+}
+
+TEST(PaintStrokeTest, BatchedStampsMatchStampsPaintedOneByOne)
+{
+    // 1 フレームにまとめて塗っても（#189、ADR-050）、1 個ずつ塗ったときと同じ結果になる
+    constexpr std::size_t kCount = 200;
+    const std::vector<BrushStamp> stamps = zigzagStamps(kCount);
+    const std::vector<std::uint8_t> single = paintCube(stamps, 1);
+    const std::vector<std::uint8_t> batched = paintCube(stamps, kCount);
+    ASSERT_FALSE(single.empty());
+    ASSERT_EQ(single.size(), batched.size());
+    const PixelDifference difference = comparePixels(single, batched);
+    EXPECT_GT(difference.painted, 0U);
+    EXPECT_LE(difference.largest, kBatchTolerance);
+}
+
+TEST(PaintStrokeTest, ManyStampsInOneFrameAreAllPainted)
+{
+    // フレームが遅れて、1 つのバッファ（1024 個）に入らない数のスタンプがたまっても、残らず塗る
+    constexpr std::size_t kCount = 1200;
+    constexpr std::size_t kPerFrame = 100;
+    const std::vector<BrushStamp> stamps = zigzagStamps(kCount);
+    const std::vector<std::uint8_t> split = paintCube(stamps, kPerFrame);
+    const std::vector<std::uint8_t> batched = paintCube(stamps, kCount);
+    ASSERT_FALSE(split.empty());
+    ASSERT_EQ(split.size(), batched.size());
+    const PixelDifference difference = comparePixels(split, batched);
+    EXPECT_GT(difference.painted, 0U);
+    EXPECT_LE(difference.largest, kBatchTolerance);
 }
 
 TEST(PaintStrokeTest, PaintsOnlyInsideTheBrush)

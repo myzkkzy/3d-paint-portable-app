@@ -363,6 +363,7 @@ void MeshRenderer::recordStroke(rhi::CommandList& commands,
     }
     if (m_paint->isStroking()) {
         m_stroke->recordStamps(commands,
+                               frame.frameIndex,
                                view,
                                m_model,
                                stroke.stamps,
