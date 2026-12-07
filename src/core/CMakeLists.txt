@@ -37,6 +37,8 @@ add_library(ppa3d_core STATIC
     StrokeInterpolator.h
     StrokeInterpolator.cpp
     StrokeSample.h
+    StrokeTiming.h
+    StrokeTiming.cpp
     Tangents.h
     Tangents.cpp
     UvCheck.h
