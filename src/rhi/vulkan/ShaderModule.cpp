@@ -1,6 +1,7 @@
 #include "rhi/vulkan/ShaderModule.h"
 
 #include "core/Log.h"
+#include "core/PathText.h"
 #include "rhi/InitError.h"
 #include "rhi/vulkan/Device.h"
 
@@ -29,7 +30,7 @@ constexpr std::uint32_t kSpirvMagic = 0x07230203U;
 [[noreturn]] void fail(const std::filesystem::path& path, std::string_view reason)
 {
     throw InitError(InitErrorCode::ShaderLoadFailed,
-                    std::format("Failed to load shader {}: {}", path.string(), reason));
+                    std::format("Failed to load shader {}: {}", core::toUtf8(path), reason));
 }
 
 /// .spv を 32bit の語の並びとして読む
@@ -60,7 +61,7 @@ std::vector<std::uint32_t> readSpirv(const std::filesystem::path& path)
 ShaderModule ShaderModule::load(const Device& device, const std::filesystem::path& path)
 {
     const std::vector<std::uint32_t> code = readSpirv(path);
-    std::optional<ShaderModule> shader = create(device, code, path.filename().string());
+    std::optional<ShaderModule> shader = create(device, code, core::toUtf8(path.filename()));
     if (!shader) {
         fail(path, "vkCreateShaderModule failed");
     }

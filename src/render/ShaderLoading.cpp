@@ -1,5 +1,6 @@
 #include "render/ShaderLoading.h"
 
+#include "core/PathText.h"
 #include "rhi/Device.h"
 #include "rhi/InitError.h"
 
@@ -14,7 +15,7 @@ rhi::ShaderHandle loadShaderOrThrow(rhi::Device& device, const std::filesystem::
     if (!shader.valid()) {
         // 詳しい理由は Device がログに出している
         throw rhi::InitError(rhi::InitErrorCode::ShaderLoadFailed,
-                             "Failed to load shader " + path.string());
+                             "Failed to load shader " + core::toUtf8(path));
     }
     return shader;
 }

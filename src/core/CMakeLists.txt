@@ -28,6 +28,8 @@ add_library(ppa3d_core STATIC
     NewDocument.cpp
     OrbitCamera.h
     OrbitCamera.cpp
+    PathText.h
+    PathText.cpp
     Primitives.h
     Primitives.cpp
     Ray.h

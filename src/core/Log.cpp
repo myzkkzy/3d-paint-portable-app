@@ -1,5 +1,7 @@
 #include "core/Log.h"
 
+#include "core/PathText.h"
+
 #include <spdlog/logger.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #ifdef _WIN32
@@ -69,12 +71,6 @@ spdlog::filename_t toSpdlogFilename(const std::filesystem::path& path)
 #else
     return path.string();
 #endif
-}
-
-std::string toUtf8(const std::filesystem::path& path)
-{
-    const std::u8string utf8 = path.u8string();
-    return {utf8.begin(), utf8.end()};
 }
 
 } // namespace

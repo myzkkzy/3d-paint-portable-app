@@ -5,6 +5,7 @@
 #include "core/Lighting.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
+#include "core/PathText.h"
 #include "render/ShaderLoading.h"
 #include "render/StrokePainter.h"
 #include "rhi/CommandList.h"
@@ -147,7 +148,7 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
     auto renderer = std::make_unique<MeshRenderer>(Key{}, device);
     renderer->m_vertexShader = loadShaderOrThrow(device, shader_dir / "mesh.vert.spv");
     renderer->m_fragmentShader = loadShaderOrThrow(device, shader_dir / "mesh.frag.spv");
-    log::debug(kLogCategory, "Mesh shaders loaded from {}", shader_dir.string());
+    log::debug(kLogCategory, "Mesh shaders loaded from {}", core::toUtf8(shader_dir));
     renderer->m_paint = PaintTextures::create(device, shader_dir);
     renderer->m_stroke = StrokePainter::create(device, shader_dir);
 

@@ -1,6 +1,7 @@
 #include "render/TriangleRenderer.h"
 
 #include "core/Log.h"
+#include "core/PathText.h"
 #include "render/ShaderLoading.h"
 #include "rhi/CommandList.h"
 #include "rhi/Device.h"
@@ -29,7 +30,7 @@ std::unique_ptr<TriangleRenderer> TriangleRenderer::create(rhi::Device& device,
     auto renderer = std::make_unique<TriangleRenderer>(Key{}, device);
     renderer->m_vertexShader = loadShaderOrThrow(device, shader_dir / "triangle.vert.spv");
     renderer->m_fragmentShader = loadShaderOrThrow(device, shader_dir / "triangle.frag.spv");
-    log::debug(kLogCategory, "Triangle shaders loaded from {}", shader_dir.string());
+    log::debug(kLogCategory, "Triangle shaders loaded from {}", core::toUtf8(shader_dir));
     return renderer;
 }
 

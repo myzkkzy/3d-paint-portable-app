@@ -185,6 +185,9 @@ TEST(AssimpImporterTest, ReportsErrors)
     const TempDir dir;
     EXPECT_EQ(errorOf(dir.path() / "missing.glb"), ImportErrorCode::FileNotFound);
     EXPECT_EQ(errorOf(testModel("quad.mtl")), ImportErrorCode::UnsupportedFormat);
+    // 拡張子に、Windows の言語別の文字コードで表せない文字があっても落ちない
+    EXPECT_EQ(errorOf(dir.path() / std::filesystem::path(u8"モデル.한글")),
+              ImportErrorCode::UnsupportedFormat);
     EXPECT_EQ(errorOf(testModel("points-only.glb")), ImportErrorCode::NoTriangles);
 
     const std::filesystem::path broken = dir.path() / "broken.glb";
