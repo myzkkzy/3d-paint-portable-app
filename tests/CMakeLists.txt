@@ -32,11 +32,13 @@ gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 #   テストモデルは assets/test/models/（LFS。tools/test-models/make_gltf_models.py で作る）
 add_executable(ppa3d_io_tests
     io/AssimpImporterTest.cpp
+    io/PngWriterTest.cpp
 )
 target_compile_definitions(ppa3d_io_tests PRIVATE
     PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test")
 target_link_libraries(ppa3d_io_tests PRIVATE
     ppa3d::io
+    ppa3d_render_test_support
     GTest::gtest_main
     ppa3d_compile_options)
 gtest_discover_tests(ppa3d_io_tests PROPERTIES LABELS "io")
@@ -81,9 +83,8 @@ gtest_discover_tests(ppa3d_rhi_vulkan_gpu_tests PROPERTIES LABELS "gpu")
 
 # render：描画テストの道具（#28、ADR-021）
 #   Image：PNG の読み書きと比較（GPU 不要）。OffscreenRenderer：オフスクリーンに描いて読み戻す（テスト専用）
-#   stb の実装は C の小さなライブラリでビルドする（StbImage.c）。自前のコードではないので、
+#   stb_image（読む側。テストだけで使う）の実装は C の小さなライブラリでビルドする（StbImage.c）。自前のコードではないので、
 #   C++ のコンパイル設定（ppa3d_compile_options）を付けず、clang-tidy の対象（.cpp）からも外れる
-enable_language(C)
 find_package(Stb REQUIRED)
 add_library(ppa3d_stb STATIC render/StbImage.c)
 set_target_properties(ppa3d_stb PROPERTIES AUTOMOC OFF)  # Qt を使わない C のライブラリ
@@ -102,7 +103,7 @@ add_library(ppa3d_render_test_support STATIC
 target_include_directories(ppa3d_render_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ppa3d_render_test_support
     PUBLIC ppa3d::rhi_vulkan
-    PRIVATE ppa3d_stb ppa3d_compile_options)
+    PRIVATE ppa3d_stb ppa3d_stb_image_write ppa3d_compile_options)
 
 # render：画像の比較の規則（GPU 不要）。CI でも実行する
 add_executable(ppa3d_render_tests
@@ -163,13 +164,21 @@ gtest_discover_tests(ppa3d_shader_tests PROPERTIES LABELS "shaders")
 #   Qt の DLL の場所は実行時に渡す。ビルド時に exe を動かす gtest_discover_tests は使わず、1 つのテストとして登録する
 add_executable(ppa3d_app_tests
     app/BrushPanelTest.cpp
+    app/ExportNamesTest.cpp
+    app/TextureExporterTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.h
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ExportNames.h
+    ${CMAKE_SOURCE_DIR}/src/app/ExportNames.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
+    ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
 )
 target_link_libraries(ppa3d_app_tests PRIVATE
     ppa3d::core
+    ppa3d::io
+    ppa3d::render
     Qt6::Widgets
     GTest::gtest
     ppa3d_compile_options)

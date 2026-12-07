@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.25)
 project(3DPPA
     VERSION 0.1.0
     DESCRIPTION "Portable 3D texture painting application"
-    LANGUAGES CXX)
+    LANGUAGES C CXX)  # C は stb の実装だけ（src/io・tests）
 
 # プレリリースの接尾辞（例：rc.1）。正式リリースでは空にする（ADR-015）
 #   project(VERSION) と vcpkg.json の version には X.Y.Z だけを書き、接尾辞はここで持つ。

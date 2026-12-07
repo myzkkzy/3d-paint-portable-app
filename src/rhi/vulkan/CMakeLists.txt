@@ -37,6 +37,8 @@ add_library(ppa3d_rhi_vulkan STATIC
     SwapchainConfig.cpp
     Texture.h
     Texture.cpp
+    TextureReadback.h
+    TextureReadback.cpp
     Uploader.h
     Uploader.cpp
     Vma.h

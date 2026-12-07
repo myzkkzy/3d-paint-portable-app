@@ -75,6 +75,10 @@ public:
     void setPaintEnabled(bool enabled);
     [[nodiscard]] bool isPaintEnabled() const noexcept { return m_paintEnabled; }
 
+    /// 塗っている最中ならストロークを終え、まだ描いていないストロークをすぐに描く
+    /// （書き出しの前に、塗った分をすべてテクスチャに入れる。#86）
+    void flushStroke();
+
     /// マウスのドラッグで何をするか
     enum class DragMode : std::uint8_t {
         None,

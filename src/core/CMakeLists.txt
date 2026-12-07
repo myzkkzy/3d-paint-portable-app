@@ -15,6 +15,7 @@ add_library(ppa3d_core STATIC
     Command.cpp
     Document.h
     Document.cpp
+    Image.h
     Lighting.h
     Lighting.cpp
     Log.h

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -143,6 +144,44 @@ std::uint32_t Device::maxTextureDimension() const noexcept
 Format Device::depthTextureFormat() const noexcept
 {
     return fromVkFormat(m_depthFormat);
+}
+
+// テクスチャの読み戻し
+
+ReadbackHandle Device::beginReadback(TextureHandle texture)
+{
+    const Texture* source = m_textures.get(texture);
+    if (source == nullptr) {
+        logInvalidHandle("texture", "beginReadback");
+        return ReadbackHandle{};
+    }
+    std::unique_ptr<TextureReadback> readback = TextureReadback::begin(*this, *source);
+    return readback != nullptr ? m_readbacks.insert(std::move(readback)) : ReadbackHandle{};
+}
+
+ReadbackStatus Device::readbackStatus(ReadbackHandle readback)
+{
+    const std::unique_ptr<TextureReadback>* target = m_readbacks.get(readback);
+    if (target == nullptr) {
+        logInvalidHandle("readback", "readbackStatus");
+        return ReadbackStatus::Failed;
+    }
+    return (*target)->status();
+}
+
+bool Device::copyReadback(ReadbackHandle readback, std::span<std::byte> out)
+{
+    const std::unique_ptr<TextureReadback>* target = m_readbacks.get(readback);
+    if (target == nullptr) {
+        logInvalidHandle("readback", "copyReadback");
+        return false;
+    }
+    return (*target)->copyTo(out);
+}
+
+void Device::destroyReadback(ReadbackHandle readback)
+{
+    removeFrom(m_readbacks, readback, "readback");
 }
 
 // サンプラー
@@ -355,7 +394,8 @@ Uploader* Device::uploader()
 
 void Device::destroyResources() noexcept
 {
-    // 使う側から順に：pipeline（set layout を使う）→ bind group（バッファを指す）→ set layout → シェーダー → メモリ
+    // 使う側から順に：読み戻し（テクスチャを読む）→ pipeline（set layout を使う）→ bind group（バッファを指す）→ set layout → シェーダー → メモリ
+    m_readbacks.clear();
     m_pipelines.clear();
     m_bindGroups.clear();
     m_bindGroupLayouts.clear();

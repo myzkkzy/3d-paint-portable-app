@@ -14,6 +14,7 @@
 #include "rhi/vulkan/Sampler.h"
 #include "rhi/vulkan/ShaderModule.h"
 #include "rhi/vulkan/Texture.h"
+#include "rhi/vulkan/TextureReadback.h"
 #include "rhi/vulkan/Uploader.h"
 #include "rhi/vulkan/Vma.h"
 
@@ -124,6 +125,10 @@ public:
                                      std::span<const std::byte> data) override;
     [[nodiscard]] std::uint32_t maxTextureDimension() const noexcept override;
     [[nodiscard]] Format depthTextureFormat() const noexcept override;
+    [[nodiscard]] ReadbackHandle beginReadback(TextureHandle texture) override;
+    [[nodiscard]] ReadbackStatus readbackStatus(ReadbackHandle readback) override;
+    [[nodiscard]] bool copyReadback(ReadbackHandle readback, std::span<std::byte> out) override;
+    void destroyReadback(ReadbackHandle readback) override;
     [[nodiscard]] SamplerHandle createSampler(const rhi::SamplerDesc& desc) override;
     void destroySampler(SamplerHandle sampler) override;
 
@@ -178,6 +183,7 @@ private:
     rhi::ResourcePool<BindGroupLayout, rhi::BindGroupLayoutTag> m_bindGroupLayouts;
     rhi::ResourcePool<BindGroup, rhi::BindGroupTag> m_bindGroups;
     rhi::ResourcePool<GraphicsPipeline, rhi::PipelineTag> m_pipelines;
+    rhi::ResourcePool<std::unique_ptr<TextureReadback>, rhi::ReadbackTag> m_readbacks;
     std::optional<Uploader> m_uploader;
 };
 

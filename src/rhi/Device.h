@@ -55,6 +55,19 @@ public:
     /// 深度のテクスチャ・深度バッファの形式（深度の描画先にでき、シェーダーから読める。#82）
     [[nodiscard]] virtual Format depthTextureFormat() const noexcept = 0;
 
+    // テクスチャの読み戻し（書き出し・保存。#86、ADR-048）。GPU を待たず、終わったかを後で調べる
+
+    /// texture の 0 段目の全体を CPU に読み戻し始める（完了を待たない）。先に送ったフレームの描画の結果が入る。
+    /// texture は色の形式で、TextureUsage::TransferSource を付けて作ること。終わるまで破棄しないこと。
+    /// 始められなければ無効なハンドル
+    [[nodiscard]] virtual ReadbackHandle beginReadback(TextureHandle texture) = 0;
+    /// 終わったか（待たない）。無効なハンドルなら Failed
+    [[nodiscard]] virtual ReadbackStatus readbackStatus(ReadbackHandle readback) = 0;
+    /// 終わった読み戻しの中身を out に写す（行の隙間なし。大きさは 0 段目の全体と同じにする）
+    [[nodiscard]] virtual bool copyReadback(ReadbackHandle readback, std::span<std::byte> out) = 0;
+    /// 破棄する。終わっていなければ、GPU の完了を待ってから破棄する
+    virtual void destroyReadback(ReadbackHandle readback) = 0;
+
     // サンプラー
 
     [[nodiscard]] virtual SamplerHandle createSampler(const SamplerDesc& desc) = 0;
