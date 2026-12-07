@@ -31,6 +31,8 @@ add_library(ppa3d_core STATIC
     Ray.cpp
     StrokeCommand.h
     StrokeCommand.cpp
+    StrokeInterpolator.h
+    StrokeInterpolator.cpp
     StrokeSample.h
     Tangents.h
     Tangents.cpp
