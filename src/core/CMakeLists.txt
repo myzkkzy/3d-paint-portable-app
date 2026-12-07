@@ -9,6 +9,8 @@ add_library(ppa3d_core STATIC
     Camera.cpp
     Channel.h
     Channel.cpp
+    ColorSpace.h
+    ColorSpace.cpp
     Command.h
     Command.cpp
     Document.h

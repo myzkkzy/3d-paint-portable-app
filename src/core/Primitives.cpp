@@ -1,5 +1,6 @@
 #include "core/Primitives.h"
 
+#include "core/ColorSpace.h"
 #include "core/Mesh.h"
 
 #include <glm/vec2.hpp>
@@ -7,7 +8,6 @@
 #include <glm/vec4.hpp>
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -33,22 +33,6 @@ constexpr float kCubeHalfSize = 0.5F;
 constexpr std::array<std::uint32_t, 6> kFaceCorners{0, 1, 2, 0, 2, 3};
 /// 4 頂点の UV（左上原点。c−t−b が左下）
 constexpr std::array<glm::vec2, 4> kFaceUvs{{{0, 1}, {1, 1}, {1, 0}, {0, 0}}};
-
-/// sRGB（0〜1）→ リニア（IEC 61966-2-1。ADR-012）
-float srgbToLinear(float value)
-{
-    constexpr float kLinearThreshold = 0.04045F;
-    constexpr float kLinearScale = 12.92F;
-    constexpr float kOffset = 0.055F;
-    constexpr float kGamma = 2.4F;
-    return value <= kLinearThreshold ? value / kLinearScale
-                                     : std::pow((value + kOffset) / (1.0F + kOffset), kGamma);
-}
-
-glm::vec4 linearColor(const glm::vec3& srgb)
-{
-    return {srgbToLinear(srgb.r), srgbToLinear(srgb.g), srgbToLinear(srgb.b), 1.0F};
-}
 
 } // namespace
 
@@ -117,7 +101,8 @@ Model makeCubeModel()
                     .indexCount = static_cast<std::uint32_t>(kFaceCorners.size()),
                     .materialIndex = static_cast<std::uint32_t>(model.materials.size())});
         model.materials.push_back(
-            Material{.name = std::string(face.name), .baseColor = linearColor(face.srgbColor)});
+            Material{.name = std::string(face.name),
+                     .baseColor = glm::vec4(srgbToLinear(face.srgbColor), 1.0F)});
     }
     return model;
 }
