@@ -95,7 +95,7 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 | 項目 | 方針 |
 |---|---|
 | API バージョン | `VK_API_VERSION_1_3`（SDK は 1.4 だが 1.3 の機能だけを使う） |
-| 必須機能 | dynamic rendering、synchronization2、`shaderClipDistance`（投影スタンプの範囲を絞る。ADR-050） |
+| 必須機能 | dynamic rendering、synchronization2、`shaderClipDistance`（投影スタンプの範囲を絞る。ADR-050）。`samplerAnisotropy` は使えるときだけ使う（ADR-052） |
 | 関数の読み込み | volk（`VK_NO_PROTOTYPES`、`vulkan-1.lib` はリンクしない）。ヘッダだけを使い、実装（`VOLK_IMPLEMENTATION`）は `rhi/vulkan/Volk.cpp` でビルドする。`VK_USE_PLATFORM_WIN32_KHR` は `rhi/vulkan` の中だけで定義し、`windows.h` を外に出さない |
 | メモリ | VMA。オンボード GPU では DEVICE_LOCAL かつ HOST_VISIBLE なメモリを優先。allocator は `rhi::vk::Device` が持つ（`Device::allocator()`。device の直後に作り、device の前に破棄する）。Vulkan の関数は `vmaImportVulkanFunctionsFromVolk` で volk のものを渡し、実装（`VMA_IMPLEMENTATION`）は `rhi/vulkan/Vma.cpp` でビルドする。VMA は `rhi/vulkan/Vma.h` から読み込む（ADR-021） |
 | 深度 | reverse-Z（0 でクリアし、`GREATER` で比べる。投影行列も近い面が 1）。形式は `D32_SFLOAT` → `X8_D24_UNORM_PACK32` → `D16_UNORM` の順で、深度の描画先にでき、シェーダーから読めるもの（`Device::depthFormat()`）。深度バッファは描画先と同じ大きさで描画先を持つ側が持ち（画面は `Surface`）、frames-in-flight で 1 枚を使い回す（ADR-024） |
@@ -129,7 +129,7 @@ Document（解像度）
 
 - `core/Document.h`・`core/Channel.h` が持つのは構造と設定だけで、塗った画素は GPU のテクスチャだけにある（ADR-039）。render はレイヤーの ID とチャンネルでテクスチャを引く。書き出し・保存では非同期に読み戻す
 - 表示の合成は、テクスチャセットの既定値（ベースカラーはマテリアルの基本色）から始め、レイヤーを下から重ねる。新規作成の最初のレイヤーは空
-- GPU のテクスチャは `render/PaintTextures` が持つ（ADR-043）。レイヤーのテクスチャはレイヤーの ID とチャンネルで引き、マテリアルごとの合成のテクスチャ（RGBA8 sRGB、ミップマップ付き）を、変わったときだけ画面への描画の前に作り直す。ドキュメントの無いマテリアルは 1×1 を基本色で塗りつぶし、メッシュはいつも合成のテクスチャを読む。MVP で合成するのはベースカラーだけ
+- GPU のテクスチャは `render/PaintTextures` が持つ（ADR-043）。レイヤーのテクスチャはレイヤーの ID とチャンネルで引き、マテリアルごとの合成のテクスチャ（RGBA8 sRGB、ミップマップ付き）を、変わったときだけ画面への描画の前に作り直す。ドキュメントの無いマテリアルは 1×1 を基本色で塗りつぶし、メッシュはいつも合成のテクスチャを読む（異方性フィルタと、1 段細かいミップマップ。ADR-052）。MVP で合成するのはベースカラーだけ
 - 合成とシェーディングはリニアで行い、表示・書き出しで sRGB に変換する
 - 法線は専用の合成式（RNM など）で合成し、高さから作った法線を最後に重ねる
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）。`core/Command.h` の `CommandHistory` が履歴を持つ。ストロークは塗り終わってから `StrokeCommand` を反映済みとして入れ（`push`）、画素の変化は render が実装する `PixelChange` に任せる（ADR-040）
