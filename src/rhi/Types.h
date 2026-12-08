@@ -216,6 +216,11 @@ struct SamplerDesc
     AddressMode addressMode = AddressMode::Repeat;
     /// ミップマップを段の間で補間して読むか（false なら 0 段目だけを読む）
     bool mipmaps = true;
+    /// 異方性フィルタで読む点の数の上限（1 なら使わない。mipmaps が true のときだけ効く）。
+    /// GPU が対応していなければ使わない
+    float maxAnisotropy = 1.0F;
+    /// 読むミップマップの段に足す値（負なら細かい段を読む。mipmaps が true のときだけ効く）
+    float mipLodBias = 0.0F;
     std::string_view name;
 };
 

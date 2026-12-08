@@ -62,7 +62,6 @@ defaultTextureResolution=4K
 - モデルに付いているテクスチャは読み込みません。マテリアルの基本色から塗り始めます
 - 塗れるのはベースカラーだけです（ラフネス・メタリック・法線などはこれから）
 - 画面の表示は英語だけです
-- 塗った線の縁が、途中で切れて見えることがあります（[#192](https://github.com/myzkkzy/3d-paint-portable-app/issues/192)）
 
 これからの予定は [ロードマップ](docs/roadmap.md) にあります。不具合は [Issues](https://github.com/myzkkzy/3d-paint-portable-app/issues) へお知らせください。
 

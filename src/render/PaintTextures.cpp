@@ -36,6 +36,11 @@ constexpr rhi::Format kCompositeFormat = rhi::Format::R8G8B8A8Srgb;
 constexpr std::size_t kCompositeTexelBytes = 4;
 /// ストロークのマスクの形式（濃さ 0〜1）
 constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
+/// メッシュが合成のテクスチャを縮めて読むときの設定（#192、ADR-052）。粗いミップマップほど、UV の継ぎ目で
+/// 片側だけの平均になる幅が広がり、塗った線の縁が切れて見える。斜めの面や、UV の縦横で縮み方が違う面でも
+/// 細かい段を読めるように異方性フィルタを使い、さらに 1 段細かくする
+constexpr float kMeshMaxAnisotropy = 4.0F;
+constexpr float kMeshMipLodBias = -1.0F;
 /// MVP で塗るチャンネル
 constexpr core::Channel kPaintChannel = core::Channel::BaseColor;
 
@@ -201,6 +206,8 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     rhi::SamplerDesc mesh_sampler{.filter = rhi::Filter::Linear,
                                   .addressMode = rhi::AddressMode::Repeat,
                                   .mipmaps = true,
+                                  .maxAnisotropy = kMeshMaxAnisotropy,
+                                  .mipLodBias = kMeshMipLodBias,
                                   .name = "Paint mesh repeat sampler"};
     m_repeatSampler = m_device->createSampler(mesh_sampler);
     mesh_sampler.addressMode = rhi::AddressMode::ClampToEdge;
