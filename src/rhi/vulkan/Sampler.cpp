@@ -4,6 +4,7 @@
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -34,6 +35,11 @@ std::optional<Sampler> Sampler::create(const Device& device, const SamplerDesc& 
     info.minLod = 0.0F;
     // 0 段目だけを読むなら、詳細度の上限を 0 にする
     info.maxLod = desc.mipmaps ? VK_LOD_CLAMP_NONE : 0.0F;
+    if (desc.mipmaps) {
+        info.mipLodBias = desc.mipLodBias;
+        info.maxAnisotropy = std::min(desc.maxAnisotropy, device.maxSamplerAnisotropy());
+        info.anisotropyEnable = info.maxAnisotropy > 1.0F ? VK_TRUE : VK_FALSE;
+    }
     info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
 
     Sampler sampler;

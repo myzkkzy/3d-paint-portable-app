@@ -36,6 +36,8 @@ struct PhysicalDeviceReport
     GpuInfo info;
     std::uint32_t queueFamily = 0;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+    /// 異方性フィルタで読む点の数の上限（対応していなければ 1）
+    float maxSamplerAnisotropy = 1.0F;
 };
 
 /// GPU メモリの allocator（VMA）を作る。Vulkan の関数は volk で読み込んだものを渡す
@@ -218,6 +220,12 @@ PhysicalDeviceReport inspect(VkPhysicalDevice device, std::uint32_t index)
     report.info.apiVersion = properties.apiVersion;
     report.info.maxImageDimension2D = properties.limits.maxImageDimension2D;
 
+    VkPhysicalDeviceFeatures features{};
+    vkGetPhysicalDeviceFeatures(device, &features);
+    if (features.samplerAnisotropy == VK_TRUE) {
+        report.maxSamplerAnisotropy = properties.limits.maxSamplerAnisotropy;
+    }
+
     // ドライバの名前と版（Vulkan 1.2 で core）。ドライバの版の数値はベンダーごとに形式が違うため、文字列を使う
     if (properties.apiVersion >= VK_API_VERSION_1_2) {
         VkPhysicalDeviceDriverProperties driver{};
@@ -335,6 +343,8 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     features13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceFeatures features{};
     features.shaderClipDistance = VK_TRUE;
+    // 必須ではない。無ければ異方性フィルタを使わずに描く（ADR-052）
+    features.samplerAnisotropy = report.maxSamplerAnisotropy > 1.0F ? VK_TRUE : VK_FALSE;
 
     std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
                                         kRequiredDeviceExtensions.end());
@@ -365,6 +375,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     device->m_gpu = report.info;
     device->m_debugUtils = instance.validationEnabled();
     device->m_frameTiming = timing_extension != nullptr;
+    device->m_maxSamplerAnisotropy = report.maxSamplerAnisotropy;
 
     const VkResult result = vkCreateDevice(report.handle, &create_info, nullptr, &device->m_device);
     if (result != VK_SUCCESS) {

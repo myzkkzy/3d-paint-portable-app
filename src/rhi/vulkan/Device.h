@@ -97,6 +97,9 @@ public:
     /// 深度バッファの形式（#30、ADR-024）。深度の描画先にでき、シェーダーから読める形式
     [[nodiscard]] VkFormat depthFormat() const noexcept { return m_depthFormat; }
 
+    /// 異方性フィルタで読む点の数の上限。GPU が対応していなければ 1（ADR-052）
+    [[nodiscard]] float maxSamplerAnisotropy() const noexcept { return m_maxSamplerAnisotropy; }
+
     /// GPU メモリの allocator（VMA。#28）。確保したものは Device より先に解放すること
     [[nodiscard]] VmaAllocator allocator() const noexcept { return m_allocator; }
 
@@ -180,6 +183,7 @@ private:
     GpuInfo m_gpu;
     bool m_debugUtils = false;
     bool m_frameTiming = false;
+    float m_maxSamplerAnisotropy = 1.0F;
 
     // ハンドルで作ったリソース（#36）。allocator・device より先に、destroyResources で破棄する
     rhi::ResourcePool<Buffer, rhi::BufferTag> m_buffers;
