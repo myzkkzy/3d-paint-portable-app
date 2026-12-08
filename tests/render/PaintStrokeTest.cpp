@@ -417,6 +417,56 @@ PixelDifference comparePixels(const std::vector<std::uint8_t>& lhs,
 /// （RTX 3060 で最大 2 段）。塗り残しがあれば 60 段ほど違う
 constexpr int kBatchTolerance = 3;
 
+/// 塗った面を斜めに見る基準画像の許容誤差。異方性フィルタの計算は GPU によって違う（UHD Graphics 730 と
+/// RTX 3060 の差は最大 5 段。ADR-052）。塗り残しなどの違いは、これよりずっと大きい
+constexpr ppa3d::test::ImageTolerance
+    kAnisotropicReferenceTolerance{.channel = 8,
+                                   .mismatchRatio = ppa3d::test::kReferenceTolerance.mismatchRatio};
+
+/// x = 0 でつながる 2 枚の正方形（makeSeamQuads）に、x = 0 を浅い角度でまたぐ細い線を塗り、縮めて見た画像
+/// （UV の幅が 0.25 なら、1 画素が横に約 3 テクセル、縦に約 6 テクセル）。
+/// 継ぎ目の見え方は画素との位置関係で変わるので、約 1/4 画素ずつ横にずらした 4 つの視点で見る
+std::vector<Image> viewThinLine(const glm::vec2& left_uv, const glm::vec2& right_uv)
+{
+    constexpr float kDistance = 15.0F;
+    constexpr int kViewCount = 4;
+    constexpr float kViewStep = 0.0125F;
+    constexpr float kRadius = 4.0F;
+    constexpr float kHardness = 0.8F;
+    constexpr glm::vec2 kStep{0.1F, 0.25F};
+    constexpr int kCount = 60;
+    StrokeScene scene(makeSeamQuads(left_uv, right_uv));
+    EXPECT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera = cameraInFrontOf(glm::vec3(0.0F), kDistance);
+    // 線の右の縁が、継ぎ目の中央を通る
+    const glm::vec2 middle = project(camera, glm::vec3(0.0F)) - glm::vec2(kRadius, 0.0F);
+    std::vector<BrushStamp> stamps;
+    for (int i = -kCount; i <= kCount; ++i) {
+        stamps.push_back(
+            BrushStamp{.center = middle + (kStep * static_cast<float>(i)), .radius = kRadius});
+    }
+    static_cast<void>(scene.render(camera, singleFrameStroke(std::move(stamps), 1.0F, kHardness)));
+    std::vector<Image> views;
+    for (int i = 0; i < kViewCount; ++i) {
+        const glm::vec3 target(static_cast<float>(i) * kViewStep, 0.0F, 0.0F);
+        views.push_back(scene.render(cameraInFrontOf(target, kDistance)));
+    }
+    EXPECT_GT(redToGreen(views.front(), middle), kPaintedRatio) << "the line is not painted";
+    EXPECT_TRUE(scene.finish());
+    return views;
+}
+
+/// 緑の成分の差の合計（白に赤を塗ると、塗った濃さの差は緑に出る）
+int totalGreenDifference(const Image& lhs, const Image& rhs)
+{
+    int total = 0;
+    for (std::size_t i = 1; i < lhs.rgba.size(); i += kBytesPerTexel) {
+        total += std::abs(int{lhs.rgba.at(i)} - int{rhs.rgba.at(i)});
+    }
+    return total;
+}
+
 } // namespace
 
 TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
@@ -455,7 +505,8 @@ TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
         GTEST_SKIP() << "Updated the reference image with " << gpu_name << ": "
                      << reference.string();
     }
-    EXPECT_TRUE(matchesReference("paint-cube-stroke", actual, gpu_name));
+    EXPECT_TRUE(
+        matchesReference("paint-cube-stroke", actual, gpu_name, kAnisotropicReferenceTolerance));
 }
 
 TEST(PaintStrokeTest, BatchedStampsMatchStampsPaintedOneByOne)
@@ -660,6 +711,23 @@ TEST(PaintStrokeTest, UvSeamsHaveNoGap)
     EXPECT_GT(ratioAround(far_image, project(far, glm::vec3(0.0F)), kFarHalfWidth).min,
               kPaintedRatio);
     EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, UvSeamsDoNotCutTheEdgeOfAThinStroke)
+{
+    // 同じ線を、UV がつながった 2 枚（x = 0 が継ぎ目にならない）と、継ぎ目のある 2 枚に塗って比べる（#192）。
+    // 粗いミップマップを読むと、継ぎ目の両側が片側だけの平均になり、線の縁が段になって切れる
+    const std::vector<Image> connected = viewThinLine(glm::vec2(0.25F, 0.5F),
+                                                      glm::vec2(0.5F, 0.75F));
+    const std::vector<Image> seam = viewThinLine(glm::vec2(0.75F, 1.0F), glm::vec2(0.0F, 0.25F));
+    int total = 0;
+    for (std::size_t view = 0; view < seam.size(); ++view) {
+        total += totalGreenDifference(connected.at(view), seam.at(view));
+    }
+    // UHD Graphics 730 で 197、RTX 3060 で 246。異方性フィルタと段の指定のどちらかが欠けると 800〜1000、
+    // 両方ないと約 3400 になる
+    constexpr int kTolerance = 500;
+    EXPECT_LT(total, kTolerance) << "the edge of the stroke is cut at the UV seam";
 }
 
 TEST(PaintStrokeTest, PaddingDoesNotSpreadIntoTheNextIsland)

@@ -30,8 +30,10 @@ inline constexpr ImageTolerance kReferenceTolerance{.channel = 2, .mismatchRatio
 [[nodiscard]] std::filesystem::path referenceImagePath(std::string_view name);
 
 /// actual を基準画像 name と比べる。一致しなければ実際の画像と差分画像をビルドフォルダに書き出す
-[[nodiscard]] testing::AssertionResult matchesReference(std::string_view name,
-                                                        const Image& actual,
-                                                        std::string_view gpu_name);
+[[nodiscard]] testing::AssertionResult matchesReference(
+    std::string_view name,
+    const Image& actual,
+    std::string_view gpu_name,
+    const ImageTolerance& tolerance = kReferenceTolerance);
 
 } // namespace ppa3d::test

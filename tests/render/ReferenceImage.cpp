@@ -61,7 +61,8 @@ std::filesystem::path referenceImagePath(std::string_view name)
 
 testing::AssertionResult matchesReference(std::string_view name,
                                           const Image& actual,
-                                          std::string_view gpu_name)
+                                          std::string_view gpu_name,
+                                          const ImageTolerance& tolerance)
 {
     const std::filesystem::path reference = referenceImagePath(name);
     const std::optional<Image> expected = loadPng(reference);
@@ -70,7 +71,7 @@ testing::AssertionResult matchesReference(std::string_view name,
                << "cannot read the reference image " << reference.string() << " (run with "
                << kUpdateVariable << "=1 to create it, or check that Git LFS fetched it)";
     }
-    const ImageComparison comparison = compareImages(*expected, actual, kReferenceTolerance);
+    const ImageComparison comparison = compareImages(*expected, actual, tolerance);
     // 許容誤差を決める・見直すときのために、一致したときも差を出しておく
     std::cout << "[ compare  ] " << name << " on " << gpu_name << ": " << comparison.summary()
               << '\n';
@@ -83,8 +84,8 @@ testing::AssertionResult matchesReference(std::string_view name,
                        && (comparison.diff.rgba.empty() || savePng(diff_path, comparison.diff));
     auto failure = testing::AssertionFailure();
     failure << name << " differs from the reference on " << gpu_name << ": " << comparison.summary()
-            << " (tolerance: channel " << kReferenceTolerance.channel << ", ratio "
-            << kReferenceTolerance.mismatchRatio << ")";
+            << " (tolerance: channel " << tolerance.channel << ", ratio " << tolerance.mismatchRatio
+            << ")";
     if (saved) {
         failure << "\n  actual: " << actual_path.string() << "\n  diff:   " << diff_path.string();
     }
