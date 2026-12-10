@@ -99,6 +99,9 @@ signals:
     void strokeStarted();
     /// ストロークを終えた（終わりを載せたフレームを描いた後とは限らない）
     void strokeFinished();
+    /// ストロークの終わりを載せたフレームを記録した（render が塗った分をレイヤーに書き込んだ。
+    /// 描けずに捨てたときも送る）。この後で、塗った分を Undo の履歴に入れる（#89、ADR-053）
+    void strokeCommitted();
 
 protected:
     bool event(QEvent* event) override;
