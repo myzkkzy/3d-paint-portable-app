@@ -59,6 +59,8 @@
 | [049](049-stroke-latency.md) | ストロークの遅延は入力から GPU の処理の完了までで測り、目標を 2K 33ms・4K 50ms にする | 承認 |
 | [050](050-batched-clipped-stamps.md) | スタンプをまとめて塗り、ブラシの周りだけを gl_ClipDistance で残す | 承認 |
 | [051](051-release-smoke-test.md) | 配布物は、別のランナーでの起動と基準の GPU で確かめてから公開する | 承認 |
+| [052](052-mesh-texture-filtering.md) | メッシュのテクスチャは異方性フィルタを使い、1 段細かいミップマップを読む | 承認 |
+| [053](053-tile-undo-on-gpu.md) | ストロークの Undo は、変わりうるタイルの前後を GPU で CPU 側のメモリに写して持つ | 承認 |
 
 ## テンプレート
 
