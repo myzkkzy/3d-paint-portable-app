@@ -52,6 +52,10 @@ std::optional<Buffer> Buffer::create(const Device& device, const BufferDesc& des
         alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
                            | VMA_ALLOCATION_CREATE_MAPPED_BIT;
         break;
+    case BufferMemory::HostStorage:
+        // GPU のメモリ（外部 GPU の VRAM）を使わない。CPU から触らないので map しない
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        break;
     }
 
     Buffer buffer;
@@ -78,14 +82,15 @@ std::optional<Buffer> Buffer::create(const Device& device, const BufferDesc& des
     VkMemoryPropertyFlags properties = 0;
     vmaGetAllocationMemoryProperties(device.allocator(), buffer.m_allocation, &properties);
     buffer.m_hostWritable = desc.memory != BufferMemory::DeviceOnly
+                            && desc.memory != BufferMemory::HostStorage
                             && (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
 
     device.setObjectName(VK_OBJECT_TYPE_BUFFER, buffer.m_buffer, desc.name);
-    log::debug(kLogCategory,
-               "Buffer created: {} ({} bytes, {})",
-               desc.name,
-               desc.size,
-               buffer.m_hostWritable ? "host-writable" : "device-only");
+    std::string_view access = buffer.m_hostWritable ? "host-writable" : "device-only";
+    if (desc.memory == BufferMemory::HostStorage) {
+        access = "host storage"; // CPU 側のメモリだが、CPU からは触らない
+    }
+    log::debug(kLogCategory, "Buffer created: {} ({} bytes, {})", desc.name, desc.size, access);
     return buffer;
 }
 

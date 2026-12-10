@@ -72,4 +72,5 @@ TEST(ConvertTest, MemoryUsageMapsToBufferMemory)
     EXPECT_EQ(toBufferMemory(MemoryUsage::Device), BufferMemory::Device);
     EXPECT_EQ(toBufferMemory(MemoryUsage::DeviceOnly), BufferMemory::DeviceOnly);
     EXPECT_EQ(toBufferMemory(MemoryUsage::HostVisible), BufferMemory::HostVisible);
+    EXPECT_EQ(toBufferMemory(MemoryUsage::HostStorage), BufferMemory::HostStorage);
 }

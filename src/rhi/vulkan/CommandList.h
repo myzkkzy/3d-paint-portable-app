@@ -49,6 +49,12 @@ public:
     void endRendering() override;
     void generateMipmaps(TextureHandle texture) override;
     void copyTexture(const TextureCopy& copy) override;
+    void copyTextureToBuffer(TextureHandle texture,
+                             BufferHandle buffer,
+                             std::span<const BufferTextureRegion> regions) override;
+    void copyBufferToTexture(BufferHandle buffer,
+                             TextureHandle texture,
+                             std::span<const BufferTextureRegion> regions) override;
 
 private:
     /// target の 0 段目を色の描画先の layout に移し、attachment の設定を返す

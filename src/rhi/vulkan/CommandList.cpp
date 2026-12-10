@@ -1,12 +1,15 @@
 #include "rhi/vulkan/CommandList.h"
 
 #include "core/Log.h"
+#include "rhi/vulkan/Buffer.h"
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Texture.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -54,6 +57,74 @@ void pipelineBarrier(VkCommandBuffer command_buffer, const VkImageMemoryBarrier2
     dependency.imageMemoryBarrierCount = 1;
     dependency.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(command_buffer, &dependency);
+}
+
+/// rect がテクスチャの 0 段目に収まり、空でないか
+bool isInside(const Rect2D& rect, const Texture& texture)
+{
+    return rect.x >= 0 && rect.y >= 0 && rect.extent.width > 0 && rect.extent.height > 0
+           && static_cast<std::uint64_t>(rect.x) + rect.extent.width <= texture.width()
+           && static_cast<std::uint64_t>(rect.y) + rect.extent.height <= texture.height();
+}
+
+VkOffset3D toOffset(const Rect2D& rect)
+{
+    return VkOffset3D{.x = rect.x, .y = rect.y, .z = 0};
+}
+
+VkExtent3D toExtent(const Rect2D& rect)
+{
+    return VkExtent3D{.width = rect.extent.width, .height = rect.extent.height, .depth = 1};
+}
+
+/// バッファとテクスチャの間の転送の前後に置く、メモリのバリア（前後のすべての処理と順序を付ける）。
+/// バッファは前のフレームで書いたものを読むことがあるので、フレームをまたいだ書き込みも見えるようにする
+void transferMemoryBarrier(VkCommandBuffer command_buffer, bool before)
+{
+    VkMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = before ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                                  : VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.srcAccessMask = before ? VK_ACCESS_2_MEMORY_WRITE_BIT : VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    barrier.dstStageMask = before ? VK_PIPELINE_STAGE_2_COPY_BIT
+                                  : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.dstAccessMask = before ? VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                                   : VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(command_buffer, &dependency);
+}
+
+/// バッファとテクスチャの間の転送の範囲（Vulkan の形）。範囲外なら空
+std::optional<std::vector<VkBufferImageCopy2>> bufferImageRegions(
+    std::span<const BufferTextureRegion> regions, const Texture& texture, const Buffer& buffer)
+{
+    const std::uint32_t texel = texelSize(texture.format());
+    std::vector<VkBufferImageCopy2> result;
+    result.reserve(regions.size());
+    for (const BufferTextureRegion& region : regions) {
+        const std::uint64_t bytes = std::uint64_t{region.rect.extent.width}
+                                    * region.rect.extent.height * texel;
+        if (!isInside(region.rect, texture) || region.bufferOffset % texel != 0
+            || region.bufferOffset + bytes > buffer.size()) {
+            return std::nullopt;
+        }
+        VkBufferImageCopy2 copy{};
+        copy.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2;
+        copy.bufferOffset = region.bufferOffset;
+        copy.bufferRowLength = 0; // 行を隙間なく並べる
+        copy.bufferImageHeight = 0;
+        copy.imageSubresource = VkImageSubresourceLayers{.aspectMask = texture.aspect(),
+                                                         .mipLevel = 0,
+                                                         .baseArrayLayer = 0,
+                                                         .layerCount = 1};
+        copy.imageOffset = toOffset(region.rect);
+        copy.imageExtent = toExtent(region.rect);
+        result.push_back(copy);
+    }
+    return result;
 }
 
 /// 段の大きさ（1 より小さくしない）
@@ -372,6 +443,12 @@ void CommandList::copyTexture(const TextureCopy& copy)
         logSkipped("copyTexture", "rendering to a texture");
         return;
     }
+    if (!std::ranges::all_of(copy.regions,
+                             [&](const Rect2D& rect) { return isInside(rect, *source); })) {
+        logSkipped("copyTexture", "a region is outside the texture");
+        return;
+    }
+    const bool whole = copy.regions.empty();
     VkImageMemoryBarrier2 to_source
         = levelBarrier(*source,
                        0,
@@ -382,11 +459,12 @@ void CommandList::copyTexture(const TextureCopy& copy)
     to_source.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     to_source.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
     pipelineBarrier(m_commandBuffer, to_source);
-    // 0 段目の全体を書き換えるので、前の中身は要らない
+    // 0 段目の全体を書き換えるなら、前の中身は要らない。一部だけなら残す
     VkImageMemoryBarrier2 to_destination
         = levelBarrier(*destination,
                        0,
-                       LayoutChange{.from = VK_IMAGE_LAYOUT_UNDEFINED,
+                       LayoutChange{.from = whole ? VK_IMAGE_LAYOUT_UNDEFINED
+                                                  : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                     .to = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL});
     to_destination.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     to_destination.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
@@ -398,19 +476,30 @@ void CommandList::copyTexture(const TextureCopy& copy)
                                           .mipLevel = 0,
                                           .baseArrayLayer = 0,
                                           .layerCount = 1};
-    VkImageCopy2 region{};
-    region.sType = VK_STRUCTURE_TYPE_IMAGE_COPY_2;
-    region.srcSubresource = layers;
-    region.dstSubresource = layers;
-    region.extent = VkExtent3D{.width = source->width(), .height = source->height(), .depth = 1};
+    const Rect2D all{.x = 0,
+                     .y = 0,
+                     .extent = Extent2D{.width = source->width(), .height = source->height()}};
+    const std::span<const Rect2D> rects = whole ? std::span(&all, 1) : copy.regions;
+    std::vector<VkImageCopy2> regions;
+    regions.reserve(rects.size());
+    for (const Rect2D& rect : rects) {
+        VkImageCopy2 region{};
+        region.sType = VK_STRUCTURE_TYPE_IMAGE_COPY_2;
+        region.srcSubresource = layers;
+        region.srcOffset = toOffset(rect);
+        region.dstSubresource = layers;
+        region.dstOffset = toOffset(rect);
+        region.extent = toExtent(rect);
+        regions.push_back(region);
+    }
     VkCopyImageInfo2 info{};
     info.sType = VK_STRUCTURE_TYPE_COPY_IMAGE_INFO_2;
     info.srcImage = source->handle();
     info.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     info.dstImage = destination->handle();
     info.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    info.regionCount = 1;
-    info.pRegions = &region;
+    info.regionCount = static_cast<std::uint32_t>(regions.size());
+    info.pRegions = regions.data();
     vkCmdCopyImage2(m_commandBuffer, &info);
 
     VkImageMemoryBarrier2 source_back
@@ -433,6 +522,117 @@ void CommandList::copyTexture(const TextureCopy& copy)
     destination_back.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     destination_back.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
     pipelineBarrier(m_commandBuffer, destination_back);
+}
+
+void CommandList::copyTextureToBuffer(TextureHandle texture,
+                                      BufferHandle buffer,
+                                      std::span<const BufferTextureRegion> regions)
+{
+    const Texture* source = m_device->texture(texture);
+    const Buffer* destination = m_device->buffer(buffer);
+    if (source == nullptr || destination == nullptr) {
+        logSkipped("copyTextureToBuffer", "the texture or buffer handle is invalid or destroyed");
+        return;
+    }
+    if (m_colorTarget != nullptr || m_depthTarget != nullptr) {
+        logSkipped("copyTextureToBuffer", "rendering to a texture");
+        return;
+    }
+    const std::optional<std::vector<VkBufferImageCopy2>> copies = bufferImageRegions(regions,
+                                                                                     *source,
+                                                                                     *destination);
+    if (!copies || copies->empty()) {
+        logSkipped("copyTextureToBuffer", "no regions, or a region is out of range");
+        return;
+    }
+    transferMemoryBarrier(m_commandBuffer, true);
+    VkImageMemoryBarrier2 to_source
+        = levelBarrier(*source,
+                       0,
+                       LayoutChange{.from = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                    .to = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL});
+    to_source.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    to_source.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    to_source.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    to_source.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    pipelineBarrier(m_commandBuffer, to_source);
+
+    VkCopyImageToBufferInfo2 info{};
+    info.sType = VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2;
+    info.srcImage = source->handle();
+    info.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    info.dstBuffer = destination->handle();
+    info.regionCount = static_cast<std::uint32_t>(copies->size());
+    info.pRegions = copies->data();
+    vkCmdCopyImageToBuffer2(m_commandBuffer, &info);
+
+    VkImageMemoryBarrier2 back
+        = levelBarrier(*source,
+                       0,
+                       LayoutChange{.from = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    .to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    back.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    back.srcAccessMask = VK_ACCESS_2_NONE;
+    back.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    back.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    pipelineBarrier(m_commandBuffer, back);
+    transferMemoryBarrier(m_commandBuffer, false);
+}
+
+void CommandList::copyBufferToTexture(BufferHandle buffer,
+                                      TextureHandle texture,
+                                      std::span<const BufferTextureRegion> regions)
+{
+    const Buffer* source = m_device->buffer(buffer);
+    const Texture* destination = m_device->texture(texture);
+    if (source == nullptr || destination == nullptr) {
+        logSkipped("copyBufferToTexture", "the texture or buffer handle is invalid or destroyed");
+        return;
+    }
+    if (m_colorTarget != nullptr || m_depthTarget != nullptr) {
+        logSkipped("copyBufferToTexture", "rendering to a texture");
+        return;
+    }
+    const std::optional<std::vector<VkBufferImageCopy2>> copies = bufferImageRegions(regions,
+                                                                                     *destination,
+                                                                                     *source);
+    if (!copies || copies->empty()) {
+        logSkipped("copyBufferToTexture", "no regions, or a region is out of range");
+        return;
+    }
+    transferMemoryBarrier(m_commandBuffer, true);
+    // 一部だけを書き換えるので、前の中身は残す
+    VkImageMemoryBarrier2 to_destination
+        = levelBarrier(*destination,
+                       0,
+                       LayoutChange{.from = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                    .to = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL});
+    to_destination.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    to_destination.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    to_destination.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    to_destination.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    pipelineBarrier(m_commandBuffer, to_destination);
+
+    VkCopyBufferToImageInfo2 info{};
+    info.sType = VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2;
+    info.srcBuffer = source->handle();
+    info.dstImage = destination->handle();
+    info.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    info.regionCount = static_cast<std::uint32_t>(copies->size());
+    info.pRegions = copies->data();
+    vkCmdCopyBufferToImage2(m_commandBuffer, &info);
+
+    VkImageMemoryBarrier2 back
+        = levelBarrier(*destination,
+                       0,
+                       LayoutChange{.from = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    .to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    back.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    back.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    back.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    back.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    pipelineBarrier(m_commandBuffer, back);
+    transferMemoryBarrier(m_commandBuffer, false);
 }
 
 void CommandList::generateMipmaps(TextureHandle texture)
