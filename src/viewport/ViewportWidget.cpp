@@ -480,6 +480,10 @@ void ViewportWidget::destroySurface()
 void ViewportWidget::renderFrame()
 {
     if (!m_surface) {
+        // 描けないので、ストロークは捨てる
+        if (std::exchange(m_pendingStroke, std::nullopt).value_or(core::StrokeFrame{}).ends) {
+            emit strokeCommitted();
+        }
         return;
     }
     // 大きさは物理ピクセル（高 DPI の拡大率を掛ける）
@@ -504,6 +508,9 @@ void ViewportWidget::renderFrame()
         m_strokeTiming->beginFrame(*frame.timingId, core::TimingClock::now());
     }
     const rhi::FrameResult result = m_surface->renderFrame(frame);
+    if (stroke_ends) {
+        emit strokeCommitted();
+    }
     if (m_strokeTiming) {
         if (frame.timingId) {
             m_strokeTiming->endFrame(*frame.timingId,

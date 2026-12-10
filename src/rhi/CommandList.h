@@ -60,6 +60,19 @@ public:
     /// copy.source の 0 段目を copy.destination の 0 段目に写す（同じ大きさ・形式。#82）。
     /// 描画中・合わないときは記録しない（理由はログに出す）
     virtual void copyTexture(const TextureCopy& copy) = 0;
+    /// texture の 0 段目の regions の四角を、buffer の指定の位置に写す（Undo のタイル。#89、ADR-053）。
+    /// texture は TextureUsage::TransferSource、buffer は BufferUsage::TransferSource か転送先にできるもの。
+    /// 描画中・範囲外・空なら記録しない（理由はログに出す）
+    virtual void copyTextureToBuffer(TextureHandle texture,
+                                     BufferHandle buffer,
+                                     std::span<const BufferTextureRegion> regions)
+        = 0;
+    /// buffer の指定の位置から、texture の 0 段目の regions の四角に写す（#89、ADR-053）。
+    /// buffer は BufferUsage::TransferSource で作ったもの。描画中・範囲外・空なら記録しない（理由はログに出す）
+    virtual void copyBufferToTexture(BufferHandle buffer,
+                                     TextureHandle texture,
+                                     std::span<const BufferTextureRegion> regions)
+        = 0;
 };
 
 } // namespace ppa3d::rhi

@@ -1,4 +1,4 @@
-﻿3D Paint Portable App (3DPPA)
+3D Paint Portable App (3DPPA)
 =============================
 
 [日本語]  (English follows)
@@ -26,9 +26,10 @@
   ホイール                         拡大・縮小
   F                                全体を表示
   [ と ]                           ブラシを小さく・大きく
+  Ctrl + Z、Ctrl + Y               元に戻す・やり直す
 
 ■ 今の版の制限
-  - 元に戻す（Undo）と、作業の途中を保存する機能はまだありません。
+  - 作業の途中を保存する機能はまだありません。
   - 終了するときや別のモデルを開くときに、確認は出ません。
     先に PNG に書き出してください。
   - モデルに付いているテクスチャは読み込みません。
@@ -65,9 +66,10 @@ How to use
   Wheel                            Zoom
   F                                Frame all
   [ and ]                          Smaller / larger brush
+  Ctrl + Z, Ctrl + Y               Undo / redo
 
 Limitations of this version
-  - There is no undo, and work in progress cannot be saved.
+  - Work in progress cannot be saved.
   - There is no confirmation when you exit or open another model.
     Export your textures first.
   - Textures that come with the model are not loaded.

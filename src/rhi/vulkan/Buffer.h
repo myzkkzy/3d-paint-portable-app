@@ -29,6 +29,8 @@ enum class BufferMemory : std::uint8_t {
     /// CPU からいつでも書けるメモリ（常に map しておく）。毎フレーム書き換える UBO など。
     /// Buffer::write で書く
     HostVisible,
+    /// CPU 側のメモリ（HOST_VISIBLE を優先）。GPU が転送で書き読みし、CPU からは触らない（Undo のタイル。#89）
+    HostStorage,
 };
 
 struct BufferDesc

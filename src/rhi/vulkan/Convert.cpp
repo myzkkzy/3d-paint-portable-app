@@ -73,6 +73,8 @@ BufferMemory toBufferMemory(MemoryUsage memory) noexcept
         return BufferMemory::DeviceOnly;
     case MemoryUsage::HostVisible:
         return BufferMemory::HostVisible;
+    case MemoryUsage::HostStorage:
+        return BufferMemory::HostStorage;
     }
     return BufferMemory::Device;
 }

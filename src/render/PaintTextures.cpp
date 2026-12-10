@@ -3,7 +3,9 @@
 #include "core/Image.h"
 #include "core/Log.h"
 #include "core/NewDocument.h"
+#include "core/StrokeTiles.h"
 #include "render/ShaderLoading.h"
+#include "render/UndoTiles.h"
 #include "rhi/CommandList.h"
 #include "rhi/Device.h"
 #include "rhi/InitError.h"
@@ -152,6 +154,23 @@ rhi::BindGroupHandle createLayerGroup(rhi::Device& device,
     return device.createBindGroup(layout, entries, name);
 }
 
+/// tiles（core::tileRect の番号）の四角
+std::vector<rhi::Rect2D> tileRects(std::span<const std::uint32_t> tiles, std::uint32_t texture_size)
+{
+    std::vector<rhi::Rect2D> rects;
+    rects.reserve(tiles.size());
+    for (const std::uint32_t tile : tiles) {
+        const core::TileRect rect = core::tileRect(tile, texture_size);
+        if (rect.width > 0 && rect.height > 0) {
+            rects.push_back(
+                rhi::Rect2D{.x = static_cast<std::int32_t>(rect.x),
+                            .y = static_cast<std::int32_t>(rect.y),
+                            .extent = rhi::Extent2D{.width = rect.width, .height = rect.height}});
+        }
+    }
+    return rects;
+}
+
 /// 描画先にもでき、シェーダーから読めるテクスチャ（ミップマップなし）を作る
 rhi::TextureHandle createPaintTexture(rhi::Device& device,
                                       rhi::Format format,
@@ -183,6 +202,7 @@ PaintTextures::~PaintTextures()
 {
     // 使う側から順に壊す：テクスチャと BindGroup → pipeline → layout → サンプラー → シェーダー
     destroyTextures();
+    m_undo.reset(); // 残っている TilePixelChange は、何もしなくなる
     m_padding.reset();
     m_device->destroyTexture(m_emptyMask);
     m_device->destroyPipeline(m_commitPipeline);
@@ -198,6 +218,8 @@ PaintTextures::~PaintTextures()
 
 void PaintTextures::createResources(const std::filesystem::path& shader_dir)
 {
+    m_undo = std::make_shared<UndoTiles>(*m_device);
+    m_undo->setSelf(m_undo);
     m_vertexShader = loadShaderOrThrow(*m_device, shader_dir / "composite.vert.spv");
     m_fragmentShader = loadShaderOrThrow(*m_device, shader_dir / "composite.frag.spv");
 
@@ -300,6 +322,9 @@ void PaintTextures::destroyTextures() noexcept
 {
     cancelCompositeRead(); // 合成のテクスチャを読んでいるので先に
     m_strokeTargets.clear();
+    if (m_undo) {
+        m_undo->clear(); // Undo のタイルは前のレイヤーのもの（履歴は app が消す）
+    }
     for (const auto& [layer, group] : m_strokeGroups) {
         m_device->destroyBindGroup(group);
     }
@@ -417,11 +442,13 @@ rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, cor
                                                  static_cast<std::uint32_t>(layer_id),
                                                  core::channelName(channel));
     LayerTexture layer;
-    // 塗り終わったときに書き込み用のテクスチャから写すので、写す先にもなる（作った Texture はいつも写せる）
+    // 塗り終わったときに書き込み用のテクスチャから写すので、写す先にもなる（作った Texture はいつも写せる）。
+    // Undo のために、書き込む前のタイルをバッファに写すので、写す元にもする（ADR-053）
     layer.texture = createPaintTexture(*m_device,
                                        toRhiFormat(core::channelFormat(channel)),
                                        size,
-                                       texture_name);
+                                       texture_name,
+                                       rhi::TextureUsage::TransferSource);
     if (layer.texture.valid()) {
         const std::string group_name = std::format("Paint layer {} {} bind group",
                                                    static_cast<std::uint32_t>(layer_id),
@@ -567,11 +594,21 @@ void PaintTextures::markStrokeDirty() noexcept
     }
 }
 
-void PaintTextures::recordCommitStroke(rhi::CommandList& commands)
+void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
+                                       std::span<const std::vector<std::uint32_t>> tiles)
 {
-    // レイヤーとストロークを重ねた結果を書き込み用のテクスチャに描き、レイヤーに写す
-    // （レイヤーを読みながら同じレイヤーには描けないため）
-    for (const StrokeTarget& target : m_strokeTargets) {
+    // レイヤーとストロークを重ねた結果を書き込み用のテクスチャに描き、変わりうるタイルだけをレイヤーに写す
+    // （レイヤーを読みながら同じレイヤーには描けないため）。写す前と後のタイルを Undo のために残す（ADR-053）
+    const std::uint32_t size = documentTextureSize();
+    for (std::size_t i = 0; i < m_strokeTargets.size(); ++i) {
+        const StrokeTarget& target = m_strokeTargets[i];
+        markDirty(target.textureSet); // 塗っている間のマスクの表示を消す
+        const std::span<const std::uint32_t> target_tiles = i < tiles.size()
+                                                                ? std::span(tiles[i])
+                                                                : std::span<const std::uint32_t>{};
+        if (target_tiles.empty()) {
+            continue; // どのタイルも変わらない
+        }
         const rhi::TextureHandle scratch = m_strokeTextures.at(target.textureSet).scratch;
         const rhi::TextureHandle layer = layerTexture(target.layer, kPaintChannel);
         const auto group = m_strokeGroups.find(target.layer);
@@ -592,10 +629,50 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands)
                                std::as_bytes(std::span(&constants, 1)));
         commands.draw(3, 0);
         commands.endRendering();
-        commands.copyTexture(rhi::TextureCopy{.source = scratch, .destination = layer});
-        markDirty(target.textureSet);
+
+        const std::vector<rhi::Rect2D> rects = tileRects(target_tiles, size);
+        // 書き込む前のタイルを残す（残せなくても、塗るのは続ける。そのストロークは取り消せない）
+        const std::optional<std::size_t> slot = m_undo->recordBefore(commands,
+                                                                     target.textureSet,
+                                                                     target.layer,
+                                                                     kPaintChannel,
+                                                                     layer,
+                                                                     size,
+                                                                     target_tiles);
+        commands.copyTexture(
+            rhi::TextureCopy{.source = scratch, .destination = layer, .regions = rects});
+        if (slot) {
+            m_undo->recordAfter(commands, *slot, scratch);
+        }
     }
+    m_undo->finishStroke();
     m_strokeTargets.clear();
+}
+
+void PaintTextures::beginFrame()
+{
+    m_undo->beginFrame();
+}
+
+void PaintTextures::recordUndoRequests(rhi::CommandList& commands)
+{
+    if (!m_undo->hasRequests()) {
+        return;
+    }
+    m_undo->recordRequests(
+        commands,
+        [this](core::LayerId layer, core::Channel channel) { return layerTexture(layer, channel); },
+        [this](std::size_t texture_set) { markDirty(texture_set); });
+}
+
+std::vector<std::unique_ptr<core::PixelChange>> PaintTextures::takeStrokeChanges()
+{
+    return m_undo->takeChanges();
+}
+
+std::uint32_t PaintTextures::documentTextureSize() const noexcept
+{
+    return m_document != nullptr ? core::textureSize(m_document->resolution()) : 0;
 }
 
 void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& mesh)

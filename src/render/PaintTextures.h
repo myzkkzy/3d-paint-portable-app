@@ -17,6 +17,7 @@
 #include "core/Document.h"
 #include "core/Image.h"
 #include "core/Mesh.h"
+#include "core/StrokeCommand.h"
 #include "render/GpuMesh.h"
 #include "render/SeamPadding.h"
 #include "rhi/Handle.h"
@@ -41,6 +42,8 @@ class Device;
 } // namespace ppa3d::rhi
 
 namespace ppa3d::render {
+
+class UndoTiles;
 
 /// ストロークで塗るテクスチャセット 1 つ分
 struct StrokeTarget
@@ -138,8 +141,22 @@ public:
     void recordClearMasks(rhi::CommandList& commands);
     /// 塗ったテクスチャセットを、次の合成で合成し直す（スタンプを記録した後に呼ぶ）
     void markStrokeDirty() noexcept;
-    /// マスクをレイヤーに書き込み、ストロークを終える（合成の前に記録する）
-    void recordCommitStroke(rhi::CommandList& commands);
+    /// マスクをレイヤーに書き込み、ストロークを終える（合成の前に記録する）。
+    /// tiles[i] は strokeTargets()[i] の変わりうるタイル（core::strokeTiles）。その外は書き込まない。
+    /// 書き込む前と後のタイルを Undo のために残し、takeStrokeChanges で渡す（#89、ADR-053）
+    void recordCommitStroke(rhi::CommandList& commands,
+                            std::span<const std::vector<std::uint32_t>> tiles);
+
+    // Undo（#89、ADR-053）
+
+    /// フレームの記録を始める（使い終わった Undo のタイルを壊す）。recordOffscreen の始めに呼ぶ
+    void beginFrame();
+    /// 取り消し・やり直しで頼まれた、タイルを写す命令を記録する（ストロークの書き込みの後、始めの前に呼ぶ）
+    void recordUndoRequests(rhi::CommandList& commands);
+    /// 書き込みを終えたストロークの画素の変化（古い順）。app の履歴に入れる
+    [[nodiscard]] std::vector<std::unique_ptr<core::PixelChange>> takeStrokeChanges();
+    /// ドキュメントのテクスチャの 1 辺（ドキュメントが無ければ 0）
+    [[nodiscard]] std::uint32_t documentTextureSize() const noexcept;
 
     /// 印を付けた合成のテクスチャを合成し直し、ミップマップを作り直す
     /// （FrameRecorder::recordOffscreen から呼ぶ）。rebuild の後の最初の 1 回は、mesh の UV で継ぎ目対策の表も描く
@@ -228,6 +245,8 @@ private:
     rhi::TextureHandle m_emptyMask;
 
     std::unique_ptr<SeamPadding> m_padding;
+    /// Undo のタイル（ADR-053）。TilePixelChange が weak_ptr で指す
+    std::shared_ptr<UndoTiles> m_undo;
 
     const core::Document* m_document = nullptr;
     /// マテリアルの番号の順

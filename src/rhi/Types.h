@@ -86,6 +86,9 @@ enum class MemoryUsage : std::uint8_t {
     DeviceOnly,
     /// CPU からいつでも書けるメモリ（毎フレーム書き換える UBO など）。Device::writeBuffer で書く
     HostVisible,
+    /// GPU が転送で書き、後で転送で読む、CPU 側のメモリ（Undo のタイル。#89、ADR-053）。
+    /// GPU のメモリを使わずに、大きなデータを置いておく。CPU からは読み書きしない
+    HostStorage,
 };
 
 /// テクスチャの読み戻しの途中経過（#86）
@@ -327,6 +330,16 @@ struct TextureCopy
     TextureHandle source;
     /// 写す先。元と同じ大きさ・形式
     TextureHandle destination;
+    /// 写す四角（0 段目。元と先で同じ位置）。空なら全体（#89）
+    std::span<const Rect2D> regions;
+};
+
+/// テクスチャの 0 段目の四角と、バッファの中の位置（CommandList::copyTextureToBuffer・copyBufferToTexture。#89）。
+/// バッファの中では、四角の行を隙間なく並べる（1 行は幅 × 1 テクセルのバイト数）
+struct BufferTextureRegion
+{
+    std::uint64_t bufferOffset = 0;
+    Rect2D rect;
 };
 
 } // namespace ppa3d::rhi

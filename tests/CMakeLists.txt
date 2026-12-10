@@ -19,6 +19,7 @@ add_executable(ppa3d_core_tests
     core/StrokeInterpolatorTest.cpp
     core/StrokeSampleTest.cpp
     core/StrokeTimingTest.cpp
+    core/StrokeTilesTest.cpp
     core/TangentsTest.cpp
     core/UvCheckTest.cpp
 )

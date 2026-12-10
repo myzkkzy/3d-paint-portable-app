@@ -7,6 +7,7 @@
 
 #include "core/Brush.h"
 #include "core/Mesh.h"
+#include "core/StrokeTiles.h"
 #include "render/GpuMesh.h"
 #include "render/PaintTextures.h"
 #include "render/StrokePainter.h"
@@ -91,6 +92,8 @@ private:
     void recordStroke(rhi::CommandList& commands,
                       const rhi::FrameContext& frame,
                       const core::StrokeFrame& stroke);
+    /// 変わりうるタイルを求め、ストロークをレイヤーに書き込む（ADR-053）
+    void commitStroke(rhi::CommandList& commands);
 
     rhi::Device* m_device;
     rhi::ShaderHandle m_vertexShader;
@@ -98,6 +101,11 @@ private:
     GpuMesh m_model;
     /// 今のモデルのマテリアル（ドキュメントを替えたときに合成のテクスチャを作り直すため）
     std::vector<core::Material> m_materials;
+    /// 今のモデルの位置・UV・インデックス・区分の CPU 側の写し（Undo のタイルを求める。ADR-053）
+    core::Mesh m_cpuMesh;
+    /// 塗っているストロークの視点と、スタンプが掛かった画面の範囲（塗っていなければ空）
+    std::optional<StrokeView> m_strokeView;
+    core::ScreenCoverage m_strokeCoverage;
     std::unique_ptr<PaintTextures> m_paint;
     /// 深度パスと投影スタンプ（m_paint より先に壊す）
     std::unique_ptr<StrokePainter> m_stroke;

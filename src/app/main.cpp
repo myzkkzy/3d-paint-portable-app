@@ -290,6 +290,8 @@ int run(int argc, char** argv)
                     [&vulkan](const ppa3d::core::Document* document) {
                         return vulkan.mesh->setDocument(document);
                     },
+                .takeStrokeChanges =
+                    [&vulkan] { return vulkan.mesh->paintTextures().takeStrokeChanges(); },
                 .textureReader
                 = {.poll =
                        [&vulkan](std::size_t texture_set) {

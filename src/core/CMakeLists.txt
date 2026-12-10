@@ -41,6 +41,8 @@ add_library(ppa3d_core STATIC
     StrokeSample.h
     StrokeTiming.h
     StrokeTiming.cpp
+    StrokeTiles.h
+    StrokeTiles.cpp
     Tangents.h
     Tangents.cpp
     UvCheck.h

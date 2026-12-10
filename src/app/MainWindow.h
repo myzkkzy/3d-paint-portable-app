@@ -1,9 +1,11 @@
 #pragma once
 
 #include "app/TextureExporter.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
+#include "core/StrokeCommand.h"
 #include "core/UvCheck.h"
 #include "viewport/ViewportWidget.h"
 
@@ -15,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class QAction;
 class QDockWidget;
@@ -39,12 +42,15 @@ struct GpuDisplayInfo
 using ModelUploader = std::function<bool(const core::Model& model)>;
 /// 表示するドキュメントを描画に渡す（#81。nullptr なら外す）。GPU のテクスチャを作れなければ false
 using DocumentBinder = std::function<bool(const core::Document* document)>;
+/// 塗り終わったストロークの画素の変化を描画から受け取る（#89、ADR-053。古い順。何も塗らなければ空）
+using StrokeChangeTaker = std::function<std::vector<std::unique_ptr<core::PixelChange>>()>;
 
 /// 描画とのつなぎ（app は Vulkan を知らないので、main.cpp が作って渡す）
 struct RenderLink
 {
     ModelUploader uploadModel;
     DocumentBinder bindDocument;
+    StrokeChangeTaker takeStrokeChanges;
     /// 書き出すテクスチャを GPU から読む（#86）
     TextureReader textureReader;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
@@ -81,6 +87,15 @@ private:
     void stepBrushSize(int steps);
     /// ストロークを始める前に、塗るレイヤーのチャンネルを確保する（#82）
     void prepareStroke();
+    /// 塗り終わったストロークを Undo の履歴に入れる（#89、ADR-053）
+    void recordStroke();
+    /// 「編集 > 元に戻す」「やり直す」（#89、F-10）
+    void undo();
+    void redo();
+    /// 取り消し・やり直しのメニューの表示と、使えるかを今の履歴に合わせる
+    void updateUndoActions();
+    /// 履歴の操作の表示名（ADR-011。core は種類だけを返す）
+    [[nodiscard]] static QString commandName(core::CommandType type);
     /// 「ファイル > 開く」：ファイルを選んで読み込み、表示する（#35）
     void openModel();
     /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す
@@ -113,6 +128,14 @@ private:
     /// GPU のテクスチャ（#81）は、これのレイヤーの ID とチャンネルで作る。描画はこれを指すので、
     /// 置き換える・壊す前に描画から外す（RenderLink::bindDocument(nullptr)）
     std::optional<core::Document> m_document;
+    /// m_document の Undo の履歴（#89、ADR-040、ADR-053）。ドキュメントを替えたら消す
+    core::CommandHistory m_history;
+    /// 塗っているストロークで塗るレイヤーと、そのストロークで初めて確保したチャンネル
+    std::vector<core::StrokeLayer> m_strokeLayers;
+    /// ストロークを始めてから、書き込みを履歴に入れるまで（この間は取り消し・やり直しをしない）
+    bool m_strokeInProgress = false;
+    QAction* m_undoAction = nullptr;
+    QAction* m_redoAction = nullptr;
     /// 開いているモデルのファイル名（拡張子なし）。書き出すファイルの名前の初期値
     QString m_modelName;
     QAction* m_exportAction = nullptr;

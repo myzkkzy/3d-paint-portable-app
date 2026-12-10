@@ -7,11 +7,13 @@
 #include "core/Bounds.h"
 #include "core/Brush.h"
 #include "core/Channel.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/MeshBvh.h"
 #include "core/NewDocument.h"
+#include "core/StrokeCommand.h"
 #include "core/UvCheck.h"
 #include "io/AssimpImporter.h"
 #include "io/IImporter.h"
@@ -37,8 +39,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ppa3d::app {
 
@@ -167,6 +171,7 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     m_viewport = new viewport::ViewportWidget(std::move(surface_factory), this);
     setCentralWidget(m_viewport);
     connect(m_viewport, &viewport::ViewportWidget::strokeStarted, this, &MainWindow::prepareStroke);
+    connect(m_viewport, &viewport::ViewportWidget::strokeCommitted, this, &MainWindow::recordStroke);
 
     createBrushDock();
     createMenus();
@@ -218,6 +223,17 @@ void MainWindow::createMenus()
     quit_action->setShortcut(QKeySequence::Quit);
     connect(quit_action, &QAction::triggered, this, &QWidget::close);
 
+    // 取り消し・やり直し（#89、F-10、F-49）。Windows の慣習どおり Ctrl+Z・Ctrl+Y（Ctrl+Shift+Z も）
+    QMenu* edit_menu = menuBar()->addMenu(tr("&Edit"));
+    m_undoAction = edit_menu->addAction(tr("&Undo"));
+    m_undoAction->setShortcut(QKeySequence::Undo);
+    connect(m_undoAction, &QAction::triggered, this, &MainWindow::undo);
+    m_redoAction = edit_menu->addAction(tr("&Redo"));
+    m_redoAction->setShortcuts(
+        {QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
+    connect(m_redoAction, &QAction::triggered, this, &MainWindow::redo);
+    updateUndoActions();
+
     // カメラの操作（#33）。ドラッグとホイールは ViewportWidget が受ける
     QMenu* view_menu = menuBar()->addMenu(tr("&View"));
     QAction* frame_action = view_menu->addAction(tr("&Frame All"));
@@ -258,13 +274,101 @@ void MainWindow::prepareStroke()
         return;
     }
     // 塗るレイヤーのベースカラーを、最初に塗るときに確保する（F-17。MVP で塗るのはベースカラーだけ）。
-    // ロックしたレイヤーには塗らない。どのレイヤーに塗るかは render が同じ条件で選ぶ（ADR-044）
+    // ロックしたレイヤーには塗らない。どのレイヤーに塗るかは render が同じ条件で選ぶ（ADR-044）。
+    // 初めて確保したチャンネルは、取り消したら手放す（ADR-040）
+    m_strokeInProgress = true;
+    m_strokeLayers.clear();
     for (core::TextureSet& texture_set : m_document->textureSets()) {
         core::Layer* layer = m_document->findLayer(texture_set.activeLayer);
         if (layer != nullptr && !layer->isLocked()) {
-            static_cast<void>(layer->allocate(core::Channel::BaseColor));
+            core::StrokeLayer stroke_layer{.layer = layer->id(), .allocatedChannels = {}};
+            if (layer->allocate(core::Channel::BaseColor)) {
+                stroke_layer.allocatedChannels.push_back(core::Channel::BaseColor);
+            }
+            m_strokeLayers.push_back(std::move(stroke_layer));
         }
     }
+    updateUndoActions();
+}
+
+void MainWindow::recordStroke()
+{
+    m_strokeInProgress = false;
+    std::vector<core::StrokeLayer> layers = std::exchange(m_strokeLayers, {});
+    if (!m_document || !m_renderLink.takeStrokeChanges) {
+        updateUndoActions();
+        return;
+    }
+    std::vector<std::unique_ptr<core::PixelChange>> changes = m_renderLink.takeStrokeChanges();
+    if (changes.empty()) {
+        // 何も塗らなかった（モデルの外だけを塗ったなど）。履歴には入れず、確保したチャンネルを戻す
+        for (const core::StrokeLayer& stroke_layer : layers) {
+            if (core::Layer* layer = m_document->findLayer(stroke_layer.layer)) {
+                for (const core::Channel channel : stroke_layer.allocatedChannels) {
+                    layer->release(channel);
+                }
+            }
+        }
+        updateUndoActions();
+        return;
+    }
+    // 描けなかったフレームがあると、前のストロークの分も一緒に届く。どれも 1 つずつ入れる
+    for (std::unique_ptr<core::PixelChange>& change : changes) {
+        m_history.push(
+            std::make_unique<core::StrokeCommand>(std::exchange(layers, {}), std::move(change)));
+    }
+    core::log::debug("app",
+                     "Undo history: {} steps, {:.1f} MiB",
+                     m_history.undoCount(),
+                     static_cast<double>(m_history.memoryBytes()) / kMebibyte);
+    updateUndoActions();
+}
+
+void MainWindow::undo()
+{
+    if (!m_document || m_strokeInProgress) {
+        return; // 塗っている最中は、塗り終わって履歴に入るまで待つ
+    }
+    if (m_history.undo(*m_document)) {
+        m_viewport->update(); // 次のフレームで、レイヤーのタイルを戻して合成し直す
+    }
+    updateUndoActions();
+}
+
+void MainWindow::redo()
+{
+    if (!m_document || m_strokeInProgress) {
+        return;
+    }
+    if (m_history.redo(*m_document)) {
+        m_viewport->update();
+    }
+    updateUndoActions();
+}
+
+void MainWindow::updateUndoActions()
+{
+    if (m_undoAction == nullptr || m_redoAction == nullptr) {
+        return;
+    }
+    const bool editable = m_document.has_value() && !m_strokeInProgress;
+    const core::Command* next_undo = m_history.nextUndo();
+    const core::Command* next_redo = m_history.nextRedo();
+    m_undoAction->setText(next_undo != nullptr ? tr("&Undo %1").arg(commandName(next_undo->type()))
+                                               : tr("&Undo"));
+    m_redoAction->setText(next_redo != nullptr ? tr("&Redo %1").arg(commandName(next_redo->type()))
+                                               : tr("&Redo"));
+    m_undoAction->setEnabled(editable && next_undo != nullptr);
+    m_redoAction->setEnabled(editable && next_redo != nullptr);
+}
+
+QString MainWindow::commandName(core::CommandType type)
+{
+    switch (type) {
+    case core::CommandType::Stroke:
+        return tr("Stroke");
+    }
+    return {};
 }
 
 void MainWindow::openModel()
@@ -334,6 +438,10 @@ void MainWindow::loadModel(const QString& path)
     // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
     // モデルを替えた時点で描画からは外れている（MeshRenderer::setModel）
     m_viewport->setPaintEnabled(false);
+    // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
+    m_history.clear();
+    m_strokeLayers.clear();
+    m_strokeInProgress = false;
     m_document.reset();
     const auto plan = core::planNewDocument(model, uv_report, fittedTextureResolution());
     if (plan) {
@@ -349,6 +457,7 @@ void MainWindow::loadModel(const QString& path)
     m_viewport->setPaintEnabled(m_document.has_value());
     m_modelName = QFileInfo(path).completeBaseName();
     updateExportAction();
+    updateUndoActions();
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
     const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));

@@ -14,6 +14,8 @@ add_library(ppa3d_render STATIC
     StrokePainter.cpp
     TriangleRenderer.h
     TriangleRenderer.cpp
+    UndoTiles.h
+    UndoTiles.cpp
 )
 add_library(ppa3d::render ALIAS ppa3d_render)
 
