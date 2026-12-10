@@ -467,6 +467,37 @@ int totalGreenDifference(const Image& lhs, const Image& rhs)
     return total;
 }
 
+/// すべてのテクスチャセットの合成のテクスチャを続けて並べる（読めなければ空）
+std::vector<std::uint8_t> readAllComposites(StrokeScene& scene)
+{
+    std::vector<std::uint8_t> pixels;
+    for (std::size_t i = 0; i < scene.document().textureSets().size(); ++i) {
+        const CompositeRead read = scene.readComposite(i);
+        if (read.status != ReadbackStatus::Ready) {
+            return {};
+        }
+        pixels.insert(pixels.end(), read.image.pixels.begin(), read.image.pixels.end());
+    }
+    return pixels;
+}
+
+/// stamps を 2 フレームに分けた 1 回のストロークで塗る
+void paintTwoFrames(StrokeScene& scene, const Camera& camera, const std::vector<BrushStamp>& stamps)
+{
+    const auto half = static_cast<std::ptrdiff_t>(stamps.size() / 2);
+    StrokeFrame first = singleFrameStroke(std::vector<BrushStamp>(stamps.begin(),
+                                                                  stamps.begin() + half),
+                                          1.0F,
+                                          kHalf);
+    first.ends = false;
+    static_cast<void>(scene.render(camera, first));
+    StrokeFrame second = singleFrameStroke(std::vector<BrushStamp>(stamps.begin() + half,
+                                                                   stamps.end()),
+                                           1.0F,
+                                           kHalf);
+    second.begins = false;
+    static_cast<void>(scene.render(camera, second));
+}
 } // namespace
 
 TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
@@ -844,5 +875,84 @@ TEST(PaintStrokeTest, ReadingTheCompositeWaitsForTheNextFrame)
     ASSERT_TRUE(scene.bindDocument());
     // 無いテクスチャセットは読めない
     EXPECT_EQ(scene.paintTextures().pollComposite(2).status, ReadbackStatus::Failed);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, UndoAndRedoRestoreTheLayerExactly)
+{
+    // タイルの Undo（#89、ADR-053）：取り消し・やり直しで、合成の結果が 1 段も違わずに戻る
+    StrokeScene scene(ppa3d::core::makeCubeModel());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera = obliqueCamera();
+    static_cast<void>(scene.render(camera));
+    const std::vector<std::uint8_t> unpainted = readAllComposites(scene);
+    ASSERT_FALSE(unpainted.empty());
+
+    constexpr std::size_t kStamps = 600;
+    paintTwoFrames(scene, camera, zigzagStamps(kStamps));
+    const std::vector<std::uint8_t> first = readAllComposites(scene);
+    auto first_changes = scene.paintTextures().takeStrokeChanges();
+    ASSERT_EQ(first_changes.size(), 1U);
+    EXPECT_GT(first_changes.front()->memoryBytes(), 0U);
+    EXPECT_TRUE(scene.paintTextures().takeStrokeChanges().empty()); // 渡したものは返さない
+
+    // 2 回目は大きなブラシで、1 回目の上にも重ねて塗る
+    std::vector<BrushStamp> wide = zigzagStamps(kStamps);
+    constexpr float kWider = 3.0F;
+    for (BrushStamp& stamp : wide) {
+        stamp.radius *= kWider;
+    }
+    paintTwoFrames(scene, camera, wide);
+    const std::vector<std::uint8_t> second = readAllComposites(scene);
+    auto second_changes = scene.paintTextures().takeStrokeChanges();
+    ASSERT_EQ(second_changes.size(), 1U);
+    ASSERT_GT(comparePixels(first, unpainted).painted, 0U);
+    ASSERT_GT(comparePixels(first, second).largest, 0);
+
+    const auto expect_same = [&scene, &camera](const std::vector<std::uint8_t>& expected) {
+        static_cast<void>(scene.render(camera)); // 頼んだ取り消し・やり直しを行う
+        const std::vector<std::uint8_t> actual = readAllComposites(scene);
+        ASSERT_EQ(actual.size(), expected.size());
+        EXPECT_EQ(comparePixels(expected, actual).largest, 0);
+    };
+    constexpr int kRepeats = 3;
+    for (int i = 0; i < kRepeats; ++i) {
+        second_changes.front()->undo();
+        expect_same(first);
+        first_changes.front()->undo();
+        expect_same(unpainted);
+        first_changes.front()->redo();
+        expect_same(first);
+        second_changes.front()->redo();
+        expect_same(second);
+    }
+    // 1 フレームに続けて頼んでも、頼んだ順に行う
+    second_changes.front()->undo();
+    first_changes.front()->undo();
+    first_changes.front()->redo();
+    expect_same(first);
+
+    // 履歴から捨てても、残りの取り消しはそのまま使える
+    second_changes.clear();
+    first_changes.front()->undo();
+    expect_same(unpainted);
+    EXPECT_TRUE(scene.finish());
+    // 描画が先に無くなっても、何もしない
+    first_changes.front()->redo();
+    first_changes.clear();
+}
+
+TEST(PaintStrokeTest, StrokeOutsideTheModelLeavesNoUndo)
+{
+    StrokeScene scene(ppa3d::core::makeCubeModel());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    // 画面の隅（立方体の外）だけを塗る
+    constexpr glm::vec2 kCorner{2.0F, 2.0F};
+    static_cast<void>(
+        scene.render(obliqueCamera(),
+                     singleFrameStroke({BrushStamp{.center = kCorner, .radius = 1.0F}}, 1.0F, 1.0F)));
+    EXPECT_TRUE(scene.paintTextures().takeStrokeChanges().empty());
     EXPECT_TRUE(scene.finish());
 }

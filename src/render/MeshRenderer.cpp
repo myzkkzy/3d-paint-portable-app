@@ -6,6 +6,7 @@
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/PathText.h"
+#include "core/StrokeTiles.h"
 #include "render/ShaderLoading.h"
 #include "render/StrokePainter.h"
 #include "rhi/CommandList.h"
@@ -139,6 +140,17 @@ bool usesRepeatedUvs(const core::Mesh& mesh, const core::Submesh& submesh)
     });
 }
 
+/// Undo のタイルを求めるのに使う分だけを写す（位置・UV・インデックス・区分。ADR-053）
+core::Mesh paintingMesh(const core::Mesh& mesh)
+{
+    core::Mesh result;
+    result.positions = mesh.positions;
+    result.uvs = mesh.uvs;
+    result.indices = mesh.indices;
+    result.submeshes = mesh.submeshes;
+    return result;
+}
+
 } // namespace
 
 std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
@@ -158,6 +170,7 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
     }
     renderer->m_model = std::move(*gpu);
     renderer->m_materials = model.materials;
+    renderer->m_cpuMesh = paintingMesh(model.mesh);
     if (!renderer->m_paint->rebuild(renderer->m_materials, renderer->m_model, nullptr)) {
         throwResourceError("the composite textures");
     }
@@ -255,6 +268,9 @@ bool MeshRenderer::setModel(const core::Model& model)
     destroyModel(m_model);
     m_model = std::move(*gpu);
     m_materials = model.materials;
+    m_cpuMesh = paintingMesh(model.mesh);
+    m_strokeView.reset();
+    m_strokeCoverage = core::ScreenCoverage{};
     // 前のドキュメントは前のモデルのものなので外す。作れなかったマテリアルは描かない（理由はログに出す）
     static_cast<void>(m_paint->rebuild(m_materials, m_model, nullptr));
     return true;
@@ -338,10 +354,37 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
 
 void MeshRenderer::recordOffscreen(rhi::CommandList& commands, const rhi::FrameContext& frame)
 {
+    m_paint->beginFrame();
     if (frame.stroke) {
         recordStroke(commands, frame, *frame.stroke);
     }
+    // 取り消し・やり直し（ADR-053）。このフレームで書き込んだストロークの後に行う
+    m_paint->recordUndoRequests(commands);
     m_paint->recordComposite(commands, m_model);
+}
+
+void MeshRenderer::commitStroke(rhi::CommandList& commands)
+{
+    // 書き込むテクスチャセットごとに、変わりうるタイルを求める（ADR-053）
+    std::vector<std::vector<std::uint32_t>> tiles;
+    const std::span<const StrokeTarget> targets = m_paint->strokeTargets();
+    tiles.reserve(targets.size());
+    const std::uint32_t size = m_paint->documentTextureSize();
+    if (m_strokeView && m_strokeView->extent.width > 0 && m_strokeView->extent.height > 0) {
+        const float aspect = static_cast<float>(m_strokeView->extent.width)
+                             / static_cast<float>(m_strokeView->extent.height);
+        const glm::mat4 view_projection = core::viewProjectionMatrix(m_strokeView->camera, aspect);
+        for (const StrokeTarget& target : targets) {
+            tiles.push_back(core::strokeTiles(m_cpuMesh,
+                                              target.materialIndex,
+                                              view_projection,
+                                              m_strokeCoverage,
+                                              size));
+        }
+    }
+    m_paint->recordCommitStroke(commands, tiles);
+    m_strokeView.reset();
+    m_strokeCoverage = core::ScreenCoverage{};
 }
 
 void MeshRenderer::recordStroke(rhi::CommandList& commands,
@@ -352,13 +395,18 @@ void MeshRenderer::recordStroke(rhi::CommandList& commands,
     if (stroke.begins) {
         // 前のストロークが終わっていなければ（終わりのフレームが来なかった）、ここで書き込んでおく
         if (m_paint->isStroking()) {
-            m_paint->recordCommitStroke(commands);
+            commitStroke(commands);
         }
+        // 頼まれた取り消し・やり直しは、新しいストロークを始める前に行う
+        m_paint->recordUndoRequests(commands);
         // ストロークの間は視点が変わらないので、深度は始めに 1 回だけ描く（ADR-044）
         if (m_paint->beginStroke(stroke.color, stroke.opacity)) {
+            m_strokeView = view;
+            m_strokeCoverage = core::ScreenCoverage(
+                glm::uvec2(view.extent.width, view.extent.height));
             m_paint->recordClearMasks(commands);
             if (!m_stroke->recordDepth(commands, view, m_model)) {
-                m_paint->recordCommitStroke(commands); // マスクは 0 なので、何も塗らずに終わる
+                commitStroke(commands); // 何も塗っていないので、何も書き込まずに終わる
             }
         }
     }
@@ -370,9 +418,10 @@ void MeshRenderer::recordStroke(rhi::CommandList& commands,
                                stroke.stamps,
                                stroke.hardness,
                                m_paint->strokeTargets());
+        m_strokeCoverage.add(stroke.stamps);
         m_paint->markStrokeDirty();
         if (stroke.ends) {
-            m_paint->recordCommitStroke(commands);
+            commitStroke(commands);
         }
     }
 }
