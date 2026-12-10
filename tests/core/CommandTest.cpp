@@ -30,6 +30,7 @@ using ppa3d::core::LayerId;
 using ppa3d::core::NewDocumentPlan;
 using ppa3d::core::PixelChange;
 using ppa3d::core::StrokeCommand;
+using ppa3d::core::StrokeLayer;
 using ppa3d::core::TextureResolution;
 
 /// テクスチャセット 1 つの小さなドキュメント
@@ -306,10 +307,9 @@ TEST(StrokeCommandTest, UndoReleasesAllocatedChannelsAndRedoRestores)
     // 塗る途中で確保し、塗り終わってから履歴に入れる
     layer.allocate(Channel::BaseColor);
     CommandHistory history;
-    history.push(
-        std::make_unique<StrokeCommand>(layer_id,
-                                        std::vector<Channel>{Channel::BaseColor},
-                                        std::make_unique<FakePixelChange>(log, kPixelBytes)));
+    history.push(std::make_unique<StrokeCommand>(
+        std::vector<StrokeLayer>{{.layer = layer_id, .allocatedChannels = {Channel::BaseColor}}},
+        std::make_unique<FakePixelChange>(log, kPixelBytes)));
     EXPECT_EQ(history.memoryBytes(), kPixelBytes);
     ASSERT_NE(history.nextUndo(), nullptr);
     EXPECT_EQ(history.nextUndo()->type(), CommandType::Stroke);
@@ -328,7 +328,7 @@ TEST(StrokeCommandTest, KeepsChannelsAllocatedBefore)
     Layer& layer = activeLayer(document);
     // 前のストロークで確保済み。このストロークは新しく確保していない
     layer.allocate(Channel::BaseColor);
-    StrokeCommand stroke(layer.id(), {}, nullptr);
+    StrokeCommand stroke({{.layer = layer.id(), .allocatedChannels = {}}}, nullptr);
     stroke.undo(document);
     EXPECT_TRUE(activeLayer(document).isAllocated(Channel::BaseColor));
     EXPECT_EQ(stroke.memoryBytes(), 0U);
@@ -340,7 +340,9 @@ TEST(StrokeCommandTest, MultipleChannels)
     Layer& layer = activeLayer(document);
     layer.allocate(Channel::BaseColor);
     layer.allocate(Channel::Roughness);
-    StrokeCommand stroke(layer.id(), {Channel::BaseColor, Channel::Roughness}, nullptr);
+    StrokeCommand stroke({{.layer = layer.id(),
+                           .allocatedChannels = {Channel::BaseColor, Channel::Roughness}}},
+                         nullptr);
     stroke.undo(document);
     EXPECT_EQ(activeLayer(document).allocatedCount(), 0U);
     stroke.redo(document);
@@ -351,10 +353,118 @@ TEST(StrokeCommandTest, MissingLayerDoesNotCrash)
 {
     Document document = makeDocument();
     Log log;
-    StrokeCommand stroke(kMissingLayer,
-                         {Channel::BaseColor},
+    StrokeCommand stroke({{.layer = kMissingLayer, .allocatedChannels = {Channel::BaseColor}}},
                          std::make_unique<FakePixelChange>(log, kPixelBytes));
     stroke.undo(document);
     stroke.redo(document);
     EXPECT_EQ(activeLayer(document).allocatedCount(), 0U);
+}
+
+TEST(StrokeCommandTest, SeveralLayersAreUndoneTogether)
+{
+    // テクスチャセット 2 つのドキュメント。1 回のストロークで両方の塗る対象のレイヤーを塗る
+    const NewDocumentPlan plan{.resolution = TextureResolution::Size256,
+                               .textureSets = {{.materialIndex = 0,
+                                                .name = "Body",
+                                                .initialBaseColor = glm::vec4(1.0F)},
+                                               {.materialIndex = 1,
+                                                .name = "Head",
+                                                .initialBaseColor = glm::vec4(1.0F)}}};
+    Document document = Document::create(plan, "Layer 1");
+    std::vector<StrokeLayer> layers;
+    for (const auto& texture_set : document.textureSets()) {
+        Layer* layer = document.findLayer(texture_set.activeLayer);
+        ASSERT_NE(layer, nullptr);
+        layer->allocate(Channel::BaseColor);
+        layers.push_back({.layer = layer->id(), .allocatedChannels = {Channel::BaseColor}});
+    }
+    Log log;
+    StrokeCommand stroke(std::move(layers), std::make_unique<FakePixelChange>(log, kPixelBytes));
+    stroke.undo(document);
+    for (const auto& texture_set : document.textureSets()) {
+        EXPECT_FALSE(document.findLayer(texture_set.activeLayer)->isAllocated(Channel::BaseColor));
+    }
+    stroke.redo(document);
+    for (const auto& texture_set : document.textureSets()) {
+        EXPECT_TRUE(document.findLayer(texture_set.activeLayer)->isAllocated(Channel::BaseColor));
+    }
+    const Log expected{"pixels undo", "pixels redo"};
+    EXPECT_EQ(log, expected); // 画素の変化は 1 回ずつ
+}
+
+TEST(CommandHistoryTest, DropsOldestCommandsOverTheMemoryLimit)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    EXPECT_EQ(history.memoryLimit(), ppa3d::core::kDefaultHistoryMemoryLimit);
+    history.setMemoryLimit(static_cast<std::size_t>(kSecond) + kThird);
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    run(history, document, value, kSecond, log);
+    EXPECT_EQ(history.undoCount(), 2U); // 10 + 20 は上限 50 に収まる
+    run(history, document, value, kThird, log);
+    // 10 + 20 + 30 は上限を超えるので、一番古い 10 を捨てる
+    EXPECT_EQ(history.undoCount(), 2U);
+    EXPECT_EQ(history.droppedCount(), 1U);
+    EXPECT_EQ(history.memoryBytes(), static_cast<std::size_t>(kSecond) + kThird);
+    // 残った 2 つは順に取り消せる
+    EXPECT_TRUE(history.undo(document));
+    EXPECT_EQ(value, kSecond);
+    EXPECT_TRUE(history.undo(document));
+    EXPECT_EQ(value, kFirst);
+    EXPECT_FALSE(history.undo(document));
+}
+
+TEST(CommandHistoryTest, KeepsTheLatestCommandEvenIfItIsTooLarge)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    history.setMemoryLimit(static_cast<std::size_t>(kFirst));
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    run(history, document, value, kThird, log);
+    EXPECT_EQ(history.undoCount(), 1U);
+    EXPECT_EQ(history.memoryBytes(), static_cast<std::size_t>(kThird));
+}
+
+TEST(CommandHistoryTest, LoweringTheLimitDropsAtOnce)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    run(history, document, value, kSecond, log);
+    run(history, document, value, kThird, log);
+    history.setMemoryLimit(static_cast<std::size_t>(kThird));
+    EXPECT_EQ(history.undoCount(), 1U);
+    EXPECT_EQ(history.droppedCount(), 2U);
+}
+
+TEST(CommandHistoryTest, DroppingKeepsTheCleanMarkWhenStillReachable)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    history.setMemoryLimit(static_cast<std::size_t>(kSecond) + kThird);
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    run(history, document, value, kSecond, log);
+    history.markClean(); // 10 と 20 を実行した状態で保存
+    run(history, document, value, kThird, log);
+    EXPECT_FALSE(history.isClean());
+    history.undo(document); // 10 を捨てても、保存した状態（20 の後）には戻れる
+    EXPECT_TRUE(history.isClean());
+
+    CommandHistory other;
+    other.setMemoryLimit(static_cast<std::size_t>(kSecond) + kThird);
+    // 何も実行していない状態が保存済み。10 を捨てると、その状態には戻れない
+    run(other, document, value, kFirst, log);
+    run(other, document, value, kSecond, log);
+    run(other, document, value, kThird, log);
+    other.undo(document);
+    other.undo(document);
+    EXPECT_FALSE(other.isClean());
 }

@@ -12,11 +12,8 @@
 
 namespace ppa3d::core {
 
-StrokeCommand::StrokeCommand(LayerId layer,
-                             std::vector<Channel> allocated_channels,
-                             std::unique_ptr<PixelChange> pixels)
-    : m_layer(layer)
-    , m_allocatedChannels(std::move(allocated_channels))
+StrokeCommand::StrokeCommand(std::vector<StrokeLayer> layers, std::unique_ptr<PixelChange> pixels)
+    : m_layers(std::move(layers))
     , m_pixels(std::move(pixels))
 {}
 
@@ -25,26 +22,34 @@ void StrokeCommand::undo(Document& document)
     if (m_pixels) {
         m_pixels->undo();
     }
-    Layer* layer = document.findLayer(m_layer);
-    if (layer == nullptr) {
-        // 履歴は順に戻すので、塗ったレイヤーは必ずある。無ければ履歴の使い方の誤り
-        log::error("core", "Undo stroke: layer {} not found", static_cast<std::uint32_t>(m_layer));
-        return;
-    }
-    for (const Channel channel : m_allocatedChannels) {
-        layer->release(channel);
+    for (const StrokeLayer& stroke_layer : m_layers) {
+        Layer* layer = document.findLayer(stroke_layer.layer);
+        if (layer == nullptr) {
+            // 履歴は順に戻すので、塗ったレイヤーは必ずある。無ければ履歴の使い方の誤り
+            log::error("core",
+                       "Undo stroke: layer {} not found",
+                       static_cast<std::uint32_t>(stroke_layer.layer));
+            continue;
+        }
+        for (const Channel channel : stroke_layer.allocatedChannels) {
+            layer->release(channel);
+        }
     }
 }
 
 void StrokeCommand::redo(Document& document)
 {
-    Layer* layer = document.findLayer(m_layer);
-    if (layer == nullptr) {
-        log::error("core", "Redo stroke: layer {} not found", static_cast<std::uint32_t>(m_layer));
-        return;
-    }
-    for (const Channel channel : m_allocatedChannels) {
-        layer->allocate(channel);
+    for (const StrokeLayer& stroke_layer : m_layers) {
+        Layer* layer = document.findLayer(stroke_layer.layer);
+        if (layer == nullptr) {
+            log::error("core",
+                       "Redo stroke: layer {} not found",
+                       static_cast<std::uint32_t>(stroke_layer.layer));
+            continue;
+        }
+        for (const Channel channel : stroke_layer.allocatedChannels) {
+            layer->allocate(channel);
+        }
     }
     if (m_pixels) {
         m_pixels->redo();

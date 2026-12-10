@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace ppa3d::core {
@@ -24,6 +25,36 @@ void CommandHistory::push(std::unique_ptr<Command> command)
     dropRedo();
     m_commands.push_back(std::move(command));
     ++m_position;
+    trimToLimit();
+}
+
+void CommandHistory::setMemoryLimit(std::size_t bytes)
+{
+    m_memoryLimit = bytes;
+    trimToLimit();
+}
+
+void CommandHistory::trimToLimit()
+{
+    std::size_t bytes = memoryBytes();
+    std::size_t drop = 0;
+    // 実行済みの古いものから捨てる。最後に入れたもの（実行済みの最後）は残す
+    while (bytes > m_memoryLimit && drop + 1 < m_position) {
+        bytes -= m_commands.at(drop)->memoryBytes();
+        ++drop;
+    }
+    if (drop == 0) {
+        return;
+    }
+    m_commands.erase(m_commands.begin(),
+                     std::next(m_commands.begin(), static_cast<std::ptrdiff_t>(drop)));
+    m_position -= drop;
+    m_droppedCount += drop;
+    // 保存済みの状態が捨てた側にあれば、もう戻れない
+    if (m_cleanPosition) {
+        m_cleanPosition = *m_cleanPosition >= drop ? std::optional(*m_cleanPosition - drop)
+                                                   : std::nullopt;
+    }
 }
 
 bool CommandHistory::undo(Document& document)

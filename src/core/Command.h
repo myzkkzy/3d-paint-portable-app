@@ -52,6 +52,9 @@ public:
     [[nodiscard]] virtual std::size_t memoryBytes() const noexcept { return 0; }
 };
 
+/// 履歴のメモリの上限の既定値（1 GiB）。設定で変えられるようにするのは #147（ADR-053）
+inline constexpr std::size_t kDefaultHistoryMemoryLimit = std::size_t{1} << 30U;
+
 /// Undo の履歴。ドキュメント 1 つに 1 つ持つ
 class CommandHistory
 {
@@ -94,15 +97,26 @@ public:
     /// 履歴の全コマンドの memoryBytes の合計
     [[nodiscard]] std::size_t memoryBytes() const noexcept;
 
+    /// 履歴のメモリの上限（バイト）。execute・push で入れた後、合計が上限を超えていれば、
+    /// 古い操作から捨てる（N-09）。最後に入れた操作は、上限より大きくても残す
+    void setMemoryLimit(std::size_t bytes);
+    [[nodiscard]] std::size_t memoryLimit() const noexcept { return m_memoryLimit; }
+    /// 上限に収まるよう捨てた、古い操作の数の合計（ログ・テスト用）
+    [[nodiscard]] std::size_t droppedCount() const noexcept { return m_droppedCount; }
+
 private:
     /// やり直しの履歴（m_position から後）を捨てる
     void dropRedo() noexcept;
+    /// 合計が上限を超えていれば、古い操作から捨てる
+    void trimToLimit();
 
     /// 先頭が一番古い。[0, m_position) が実行済み、[m_position, size) が取り消し済み
     std::vector<std::unique_ptr<Command>> m_commands;
     std::size_t m_position = 0;
     /// 保存済みの状態の位置。保存済みの状態に戻れなくなったら空
     std::optional<std::size_t> m_cleanPosition = 0;
+    std::size_t m_memoryLimit = kDefaultHistoryMemoryLimit;
+    std::size_t m_droppedCount = 0;
 };
 
 } // namespace ppa3d::core
