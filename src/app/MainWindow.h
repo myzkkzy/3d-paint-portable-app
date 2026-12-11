@@ -8,6 +8,7 @@
 #include "core/NewDocument.h"
 #include "core/StrokeCommand.h"
 #include "core/UvCheck.h"
+#include "render/LayerThumbnails.h"
 #include "viewport/ViewportWidget.h"
 
 #include <QMainWindow>
@@ -25,10 +26,12 @@ class QAction;
 class QDockWidget;
 class QSettings;
 class QLabel;
+class QTimer;
 
 namespace ppa3d::app {
 
 class BrushPanel;
+class LayerPanel;
 
 /// 使用中の GPU の表示用の情報（N-06）。文字列は表示する形に整えたもの
 struct GpuDisplayInfo
@@ -59,6 +62,8 @@ struct RenderLink
     /// レイヤーの構成・設定を変えた（取り消し・やり直しを含む）ので、次のフレームで合成し直す（#90）
     std::function<void()> documentChanged;
     LayerReleaserFactory layerReleaser;
+    /// 描き直したレイヤーのサムネイルを受け取る（#91、ADR-055。待たない）
+    std::function<render::ThumbnailPoll()> pollThumbnails;
     /// 書き出すテクスチャを GPU から読む（#86）
     TextureReader textureReader;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
@@ -90,6 +95,20 @@ protected:
 private:
     /// 右のドックにブラシの設定パネルを置く（#84）。createMenus より先に呼ぶ
     void createBrushDock();
+    /// 右のドックにレイヤーパネルを置く（#91）。createMenus より先に呼ぶ
+    void createLayerDock();
+    /// レイヤーパネルに、今のテクスチャセットのレイヤーを出し直す
+    void refreshLayerPanel();
+    /// レイヤーパネルの操作（#91、F-11）。選択は Undo の履歴に入れない（ADR-055）
+    void selectLayer(core::LayerId layer);
+    void setLayerVisible(core::LayerId layer, bool visible);
+    /// スライダーのドラッグの間は、ドキュメントの値を直接変えて表示だけを変える
+    void previewLayerOpacity(core::LayerId layer, float opacity);
+    /// 確定した不透明度を 1 回の操作として履歴に入れる
+    void setLayerOpacity(core::LayerId layer, float opacity);
+    /// サムネイルの受け取りを始める（描き直すものがある間、タイマーで繰り返す）
+    void startThumbnailPolling();
+    void pollThumbnails();
     void createMenus();
     /// ブラシの大きさを steps 段（正で大きく）変え、ステータスバーに出す（#80、[ ]）
     void stepBrushSize(int steps);
@@ -163,6 +182,14 @@ private:
     /// ブラシの設定パネル（今のブラシの設定はこれが持つ。#84）と、それを入れたドック
     BrushPanel* m_brushPanel = nullptr;
     QDockWidget* m_brushDock = nullptr;
+    /// レイヤーパネル（#91）と、それを入れたドック
+    LayerPanel* m_layerPanel = nullptr;
+    QDockWidget* m_layerDock = nullptr;
+    /// サムネイルを受け取るタイマー（親子関係で所有する）
+    QTimer* m_thumbnailTimer = nullptr;
+    /// 不透明度のスライダーをドラッグしているレイヤーと、ドラッグを始める前の不透明度
+    core::LayerId m_opacityDragLayer{};
+    float m_opacityDragStart = 1.0F;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };

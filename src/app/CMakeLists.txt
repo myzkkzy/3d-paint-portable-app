@@ -6,6 +6,8 @@ qt_add_executable(ppa3d_app
     ColorPicker.cpp
     ExportNames.h
     ExportNames.cpp
+    LayerPanel.h
+    LayerPanel.cpp
     MainWindow.h
     MainWindow.cpp
     PortableSettings.h

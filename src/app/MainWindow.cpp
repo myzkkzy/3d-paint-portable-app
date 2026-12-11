@@ -2,6 +2,7 @@
 
 #include "app/BrushPanel.h"
 #include "app/ExportNames.h"
+#include "app/LayerPanel.h"
 #include "app/PortableSettings.h"
 #include "app/TextureExporter.h"
 #include "core/Bounds.h"
@@ -35,6 +36,7 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QStringList>
+#include <QTimer>
 #include <QVariant>
 
 #include <algorithm>
@@ -176,6 +178,7 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     connect(m_viewport, &viewport::ViewportWidget::strokeCommitted, this, &MainWindow::recordStroke);
 
     createBrushDock();
+    createLayerDock();
     createMenus();
     createStatusBar();
     restoreWindowState();
@@ -210,6 +213,125 @@ void MainWindow::createBrushDock()
             &viewport::ViewportWidget::setBrush);
 }
 
+void MainWindow::createLayerDock()
+{
+    m_layerPanel = new LayerPanel(this);
+    m_layerDock = new QDockWidget(tr("Layers"), this);
+    m_layerDock->setObjectName("layerDock"); // 配置の保存（saveState）に使う名前
+    m_layerDock->setWidget(m_layerPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_layerDock); // Brush パネルの下
+
+    // 一覧の項目のシグナルの中で一覧を作り直す（項目を消す）と、Qt が処理中の項目を指したままになるので、
+    // 選択と表示切替は処理が終わってから受け取る
+    connect(m_layerPanel,
+            &LayerPanel::layerSelected,
+            this,
+            &MainWindow::selectLayer,
+            Qt::QueuedConnection);
+    connect(m_layerPanel,
+            &LayerPanel::visibilityChanged,
+            this,
+            &MainWindow::setLayerVisible,
+            Qt::QueuedConnection);
+    connect(m_layerPanel, &LayerPanel::opacityPreviewed, this, &MainWindow::previewLayerOpacity);
+    connect(m_layerPanel, &LayerPanel::opacityChanged, this, &MainWindow::setLayerOpacity);
+
+    constexpr int kThumbnailPollMilliseconds = 50;
+    m_thumbnailTimer = new QTimer(this);
+    m_thumbnailTimer->setInterval(kThumbnailPollMilliseconds);
+    connect(m_thumbnailTimer, &QTimer::timeout, this, &MainWindow::pollThumbnails);
+}
+
+void MainWindow::refreshLayerPanel()
+{
+    if (m_layerPanel == nullptr) {
+        return;
+    }
+    std::vector<LayerRow> rows;
+    core::LayerId active{};
+    if (m_document && m_currentTextureSet < m_document->textureSets().size()) {
+        const core::TextureSet& texture_set = m_document->textureSets()[m_currentTextureSet];
+        rows.reserve(texture_set.layers.size());
+        for (const core::Layer& layer : texture_set.layers) {
+            rows.push_back(LayerRow{.id = layer.id(),
+                                    .name = QString::fromStdString(layer.name()),
+                                    .visible = layer.isVisible(),
+                                    .opacity = layer.opacity(),
+                                    .painted = layer.isAllocated(core::Channel::BaseColor)});
+        }
+        active = texture_set.activeLayer;
+    }
+    m_layerPanel->setLayers(rows, active);
+    m_layerPanel->setEnabled(m_document.has_value());
+}
+
+void MainWindow::selectLayer(core::LayerId layer)
+{
+    // 塗る対象を替えるだけで、画素も見た目も変えないので、履歴には入れない（ADR-055）
+    if (m_document && !m_strokeInProgress
+        && m_document->textureSetOf(layer) == std::optional<std::size_t>{m_currentTextureSet}) {
+        m_document->textureSets()[m_currentTextureSet].activeLayer = layer;
+    }
+    updateUndoActions(); // 塗っている最中なら、パネルの選択を元に戻す
+}
+
+void MainWindow::setLayerVisible(core::LayerId layer, bool visible)
+{
+    executeCommand(std::make_unique<core::SetLayerVisibleCommand>(layer, visible));
+}
+
+void MainWindow::previewLayerOpacity(core::LayerId layer, float opacity)
+{
+    if (!m_document || m_strokeInProgress) {
+        return;
+    }
+    core::Layer* target = m_document->findLayer(layer);
+    if (target == nullptr) {
+        return;
+    }
+    if (m_opacityDragLayer != layer) {
+        m_opacityDragLayer = layer;
+        m_opacityDragStart = target->opacity();
+    }
+    target->setOpacity(opacity);
+    notifyDocumentChanged();
+}
+
+void MainWindow::setLayerOpacity(core::LayerId layer, float opacity)
+{
+    if (m_document && m_opacityDragLayer == layer) {
+        // ドラッグの間に直接変えた値を戻してから、1 回の操作として実行する
+        if (core::Layer* target = m_document->findLayer(layer)) {
+            target->setOpacity(m_opacityDragStart);
+        }
+        m_opacityDragLayer = core::LayerId{};
+        notifyDocumentChanged(); // 実行できなかった（値が同じ）ときも、戻した値で合成し直す
+    }
+    executeCommand(std::make_unique<core::SetLayerOpacityCommand>(layer, opacity));
+}
+
+void MainWindow::startThumbnailPolling()
+{
+    if (m_thumbnailTimer != nullptr && m_renderLink.pollThumbnails) {
+        m_thumbnailTimer->start();
+    }
+}
+
+void MainWindow::pollThumbnails()
+{
+    if (!m_renderLink.pollThumbnails) {
+        m_thumbnailTimer->stop();
+        return;
+    }
+    render::ThumbnailPoll poll = m_renderLink.pollThumbnails();
+    for (const render::LayerThumbnail& thumbnail : poll.ready) {
+        m_layerPanel->setThumbnail(thumbnail.layer, thumbnail.image);
+    }
+    if (!poll.pending) {
+        m_thumbnailTimer->stop();
+    }
+}
+
 void MainWindow::createMenus()
 {
     QMenu* file_menu = menuBar()->addMenu(tr("&File"));
@@ -242,6 +364,7 @@ void MainWindow::createMenus()
     connect(m_addLayerAction, &QAction::triggered, this, &MainWindow::addLayer);
     m_deleteLayerAction = layer_menu->addAction(tr("&Delete Layer"));
     connect(m_deleteLayerAction, &QAction::triggered, this, &MainWindow::deleteLayer);
+    m_layerPanel->setLayerActions(m_addLayerAction, m_deleteLayerAction);
     updateUndoActions();
 
     // カメラの操作（#33）。ドラッグとホイールは ViewportWidget が受ける
@@ -251,6 +374,7 @@ void MainWindow::createMenus()
     connect(frame_action, &QAction::triggered, m_viewport, &viewport::ViewportWidget::frameScene);
     view_menu->addSeparator();
     view_menu->addAction(m_brushDock->toggleViewAction()); // 閉じたパネルを出し直せるように
+    view_menu->addAction(m_layerDock->toggleViewAction());
 
     // ブラシの大きさ（#80、F-49）。ほかの設定はブラシのパネル（#84）
     QMenu* brush_menu = menuBar()->addMenu(tr("&Brush"));
@@ -332,6 +456,7 @@ void MainWindow::recordStroke()
                      m_history.undoCount(),
                      static_cast<double>(m_history.memoryBytes()) / kMebibyte);
     updateUndoActions();
+    startThumbnailPolling(); // 塗ったレイヤーのサムネイル
 }
 
 void MainWindow::undo()
@@ -378,6 +503,7 @@ void MainWindow::updateUndoActions()
         m_deleteLayerAction->setEnabled(
             has_set && m_document->textureSets()[m_currentTextureSet].layers.size() > 1);
     }
+    refreshLayerPanel();
 }
 
 bool MainWindow::executeCommand(std::unique_ptr<core::Command> command)
@@ -399,6 +525,7 @@ void MainWindow::notifyDocumentChanged()
         m_renderLink.documentChanged();
     }
     m_viewport->update();
+    startThumbnailPolling(); // 取り消し・やり直しで変わったレイヤーのサムネイル
 }
 
 void MainWindow::addLayer()
@@ -512,6 +639,8 @@ void MainWindow::loadModel(const QString& path)
     // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
     m_history.clear();
     m_currentTextureSet = 0;
+    m_opacityDragLayer = core::LayerId{};
+    m_layerPanel->clearThumbnails(); // 前のドキュメントのレイヤー（新しいドキュメントの ID も 1 から）
     m_strokeLayers.clear();
     m_strokeInProgress = false;
     m_document.reset();
