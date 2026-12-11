@@ -62,6 +62,7 @@
 | [052](052-mesh-texture-filtering.md) | メッシュのテクスチャは異方性フィルタを使い、1 段細かいミップマップを読む | 承認 |
 | [053](053-tile-undo-on-gpu.md) | ストロークの Undo は、変わりうるタイルの前後を GPU で CPU 側のメモリに写して持つ | 承認 |
 | [054](054-layer-commands-and-removed-layer-textures.md) | レイヤーの追加・削除・設定の変更はコマンドにし、消したレイヤーのテクスチャは履歴にある間 GPU に残す | 承認 |
+| [055](055-layer-panel-and-gpu-thumbnails.md) | レイヤーパネルは選択を履歴に入れず、サムネイルは GPU で縮めて非同期に読み戻す | 承認 |
 
 ## テンプレート
 
