@@ -12,10 +12,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -33,6 +35,7 @@ using ppa3d::core::kChannels;
 using ppa3d::core::Layer;
 using ppa3d::core::LayerId;
 using ppa3d::core::NewDocumentPlan;
+using ppa3d::core::RemovedLayer;
 using ppa3d::core::textureBytes;
 using ppa3d::core::TextureResolution;
 using ppa3d::core::TextureSet;
@@ -64,6 +67,16 @@ Layer& layerOf(Document& document, LayerId layer_id)
         throw std::runtime_error("layer not found");
     }
     return *layer;
+}
+
+/// 外したレイヤー（外せなければ例外にしてテストを失敗させる）
+RemovedLayer removeOrThrow(Document& document, LayerId layer_id)
+{
+    std::optional<RemovedLayer> removed = document.removeLayer(layer_id);
+    if (!removed) {
+        throw std::runtime_error("layer not removed");
+    }
+    return std::move(*removed);
 }
 
 /// レイヤーが 1 枚だけで、それが塗る対象で、どのチャンネルも確保していない（塗るまでメモリを使わない）
@@ -194,6 +207,75 @@ TEST(DocumentTest, AddLayerPlacesAndActivates)
     EXPECT_EQ(set.activeLayer, top);
     // ほかのテクスチャセットは変わらない
     EXPECT_EQ(document.textureSets().at(1).layers.size(), 1U);
+}
+
+TEST(DocumentTest, RemoveLayerActivatesTheLayerBelow)
+{
+    Document document = Document::create(twoSetPlan(), kFirstLayer);
+    const LayerId first = document.textureSets().at(0).layers.front().id();
+    const LayerId second = document.addLayer(0, "Layer 2", kBeyondTop);
+    const LayerId third = document.addLayer(0, "Layer 3", kBeyondTop);
+    layerOf(document, second).setOpacity(kHalf);
+
+    // 塗る対象（一番上）を外すと、すぐ下が塗る対象になる
+    const RemovedLayer removed_third = removeOrThrow(document, third);
+    EXPECT_EQ(removed_third.textureSet, 0U);
+    EXPECT_EQ(removed_third.position, 2U);
+    EXPECT_EQ(document.textureSets().at(0).activeLayer, second);
+
+    // 塗る対象でないレイヤーを外しても、塗る対象は変わらない。設定は外したレイヤーに残る
+    const RemovedLayer removed_second = removeOrThrow(document, second);
+    EXPECT_EQ(removed_second.position, 1U);
+    EXPECT_FLOAT_EQ(removed_second.layer.opacity(), kHalf);
+    EXPECT_EQ(document.findLayer(second), nullptr);
+    EXPECT_EQ(document.textureSets().at(0).activeLayer, first);
+
+    // 無いレイヤーは外せない
+    EXPECT_FALSE(document.removeLayer(second).has_value());
+}
+
+TEST(DocumentTest, RemovingTheBottomActiveLayerActivatesTheLayerAbove)
+{
+    Document document = Document::create(twoSetPlan(), kFirstLayer);
+    const LayerId bottom = document.addLayer(0, "Bottom", 0);
+    const LayerId first = document.textureSets().at(0).layers.at(1).id();
+    ASSERT_TRUE(document.removeLayer(bottom).has_value());
+    EXPECT_EQ(document.textureSets().at(0).activeLayer, first);
+    // 最後の 1 枚を外すと、塗る対象は無くなる
+    ASSERT_TRUE(document.removeLayer(first).has_value());
+    EXPECT_EQ(document.textureSets().at(0).activeLayer, LayerId{});
+}
+
+TEST(DocumentTest, InsertLayerRestoresTheSameId)
+{
+    Document document = Document::create(twoSetPlan(), kFirstLayer);
+    const LayerId second = document.addLayer(0, "Layer 2", kBeyondTop);
+    const RemovedLayer removed = removeOrThrow(document, second);
+
+    // 同じ ID のまま元の位置に戻る。塗る対象は変えない
+    const LayerId active = document.textureSets().at(0).activeLayer;
+    ASSERT_TRUE(document.insertLayer(removed.textureSet, removed.layer, removed.position));
+    EXPECT_EQ(document.textureSets().at(0).indexOf(second), 1U);
+    EXPECT_EQ(document.textureSets().at(0).activeLayer, active);
+    EXPECT_EQ(document.textureSetOf(second), std::optional<std::size_t>{0});
+
+    // 同じ ID が既にある・出していない ID・0・無いテクスチャセットは入れない
+    EXPECT_FALSE(document.insertLayer(0, removed.layer, 0));
+    EXPECT_FALSE(document.insertLayer(0, Layer(LayerId{999}, "Unknown"), 0));
+    EXPECT_FALSE(document.insertLayer(0, Layer(LayerId{}, "Zero"), 0));
+    ASSERT_TRUE(document.removeLayer(second).has_value());
+    EXPECT_FALSE(document.insertLayer(kBeyondTop, removed.layer, 0));
+    EXPECT_EQ(document.textureSets().at(0).layers.size(), 1U);
+    // 新しいレイヤーの ID は、外したレイヤーの ID を使い回さない
+    EXPECT_NE(document.addLayer(0, "Layer 3", kBeyondTop), second);
+}
+
+TEST(DocumentTest, TextureSetOfFindsTheSet)
+{
+    Document document = Document::create(twoSetPlan(), kFirstLayer);
+    const LayerId eyes = document.textureSets().at(1).layers.front().id();
+    EXPECT_EQ(document.textureSetOf(eyes), std::optional<std::size_t>{1});
+    EXPECT_FALSE(document.textureSetOf(LayerId{999}).has_value());
 }
 
 TEST(DocumentTest, FindLayerAndIndexOfMissing)

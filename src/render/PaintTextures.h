@@ -9,6 +9,8 @@
 //   - ストロークのマスクと書き込み用のテクスチャ（テクスチャセットごと。最初に塗るときに作る。ADR-044）。
 //     塗っている間は、塗る対象のレイヤーの上にマスク × 不透明度でストロークの色を重ねて表示し、
 //     塗り終わったら同じ計算でレイヤーに書き込む
+//   レイヤーを消しても、テクスチャはすぐには壊さない（Undo で同じ ID のレイヤーが戻ったら、そのまま合成する）。
+//   消したまま履歴から捨てられたら、layerReleaser で頼まれ、GPU が使い終わってから壊す（#90、ADR-054）。
 //   UV アイランドの外側は、合成のときに一番近い内側の色で埋める（継ぎ目対策。#85、ADR-047、SeamPadding）。
 //   合成し直すのは、印を付けたもの（markDirty）だけ。フレームの描画の前（recordOffscreen）に行う。
 //   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは MVP の後）
@@ -16,6 +18,7 @@
 #include "core/Channel.h"
 #include "core/Document.h"
 #include "core/Image.h"
+#include "core/LayerCommands.h"
 #include "core/Mesh.h"
 #include "core/StrokeCommand.h"
 #include "render/GpuMesh.h"
@@ -162,6 +165,14 @@ public:
     /// （FrameRecorder::recordOffscreen から呼ぶ）。rebuild の後の最初の 1 回は、mesh の UV で継ぎ目対策の表も描く
     void recordComposite(rhi::CommandList& commands, const GpuMesh& mesh);
 
+    // レイヤーの削除（#90、ADR-054）
+
+    /// ドキュメントから外したレイヤーのテクスチャを手放す関数（core::DeleteLayerCommand などに渡す）。
+    /// 頼まれたレイヤーのテクスチャは、GPU が使い終わってから（kFramesInFlight フレームの後の beginFrame で）壊す。
+    /// rebuild より前に作った関数は、rebuild の後は何もしない（新しいドキュメントの ID は 1 から始まるため）。
+    /// PaintTextures が先に無くなっても安全に何もしない
+    [[nodiscard]] core::LayerReleaser layerReleaser() const;
+
     // 書き出し（#86、ADR-048）
 
     /// texture_set の合成のテクスチャを CPU に読む。待たないので、Ready か Failed になるまで繰り返し呼ぶ。
@@ -203,7 +214,26 @@ private:
         rhi::TextureHandle scratch;
     };
 
+    /// layerReleaser から頼まれたレイヤー（PaintTextures と関数で共有する）
+    struct ReleaseRequests
+    {
+        /// rebuild のたびに増やす。違う世代の関数からの頼みは受けない
+        std::uint64_t generation = 0;
+        std::vector<core::LayerId> layers;
+    };
+    /// 壊すのを待っているレイヤー
+    struct PendingRelease
+    {
+        core::LayerId layer{};
+        /// 頼みを受け取ったフレーム
+        std::uint64_t frame = 0;
+    };
+
     void createResources(const std::filesystem::path& shader_dir);
+    /// 頼まれたレイヤーを受け取り、GPU が使い終わったものを壊す（beginFrame から）
+    void releaseLayers();
+    /// layer_id のレイヤーのすべてのチャンネルのテクスチャと、ストロークの BindGroup を壊す
+    void destroyLayer(core::LayerId layer_id);
     [[nodiscard]] std::optional<Composite> createComposite(std::uint32_t material,
                                                            rhi::Extent2D size,
                                                            rhi::SamplerHandle sampler);
@@ -247,6 +277,11 @@ private:
     std::unique_ptr<SeamPadding> m_padding;
     /// Undo のタイル（ADR-053）。TilePixelChange が weak_ptr で指す
     std::shared_ptr<UndoTiles> m_undo;
+    /// 外したレイヤーのテクスチャを手放す頼み（layerReleaser が weak_ptr で指す）
+    std::shared_ptr<ReleaseRequests> m_releaseRequests = std::make_shared<ReleaseRequests>();
+    std::vector<PendingRelease> m_pendingReleases;
+    /// beginFrame の回数
+    std::uint64_t m_frame = 0;
 
     const core::Document* m_document = nullptr;
     /// マテリアルの番号の順

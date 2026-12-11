@@ -9,6 +9,7 @@
 #include "core/Channel.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/LayerCommands.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/MeshBvh.h"
@@ -37,6 +38,7 @@
 #include <QVariant>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -232,6 +234,14 @@ void MainWindow::createMenus()
     m_redoAction->setShortcuts(
         {QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
     connect(m_redoAction, &QAction::triggered, this, &MainWindow::redo);
+
+    // レイヤー（#90、F-11）。一覧・不透明度・表示切替はレイヤーパネル（#91）
+    QMenu* layer_menu = menuBar()->addMenu(tr("&Layer"));
+    m_addLayerAction = layer_menu->addAction(tr("&New Layer"));
+    m_addLayerAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N));
+    connect(m_addLayerAction, &QAction::triggered, this, &MainWindow::addLayer);
+    m_deleteLayerAction = layer_menu->addAction(tr("&Delete Layer"));
+    connect(m_deleteLayerAction, &QAction::triggered, this, &MainWindow::deleteLayer);
     updateUndoActions();
 
     // カメラの操作（#33）。ドラッグとホイールは ViewportWidget が受ける
@@ -330,7 +340,7 @@ void MainWindow::undo()
         return; // 塗っている最中は、塗り終わって履歴に入るまで待つ
     }
     if (m_history.undo(*m_document)) {
-        m_viewport->update(); // 次のフレームで、レイヤーのタイルを戻して合成し直す
+        notifyDocumentChanged(); // 次のフレームで、レイヤーのタイルを戻して合成し直す
     }
     updateUndoActions();
 }
@@ -341,7 +351,7 @@ void MainWindow::redo()
         return;
     }
     if (m_history.redo(*m_document)) {
-        m_viewport->update();
+        notifyDocumentChanged();
     }
     updateUndoActions();
 }
@@ -360,6 +370,59 @@ void MainWindow::updateUndoActions()
                                                : tr("&Redo"));
     m_undoAction->setEnabled(editable && next_undo != nullptr);
     m_redoAction->setEnabled(editable && next_redo != nullptr);
+
+    if (m_addLayerAction != nullptr && m_deleteLayerAction != nullptr) {
+        const bool has_set = editable && m_currentTextureSet < m_document->textureSets().size();
+        m_addLayerAction->setEnabled(has_set);
+        // テクスチャセットの最後の 1 枚は消さない（DeleteLayerCommand）
+        m_deleteLayerAction->setEnabled(
+            has_set && m_document->textureSets()[m_currentTextureSet].layers.size() > 1);
+    }
+}
+
+bool MainWindow::executeCommand(std::unique_ptr<core::Command> command)
+{
+    if (!m_document || m_strokeInProgress) {
+        return false; // 塗っている最中は、ストロークが履歴に入るまで待つ
+    }
+    const bool executed = m_history.execute(std::move(command), *m_document);
+    if (executed) {
+        notifyDocumentChanged();
+    }
+    updateUndoActions();
+    return executed;
+}
+
+void MainWindow::notifyDocumentChanged()
+{
+    if (m_renderLink.documentChanged) {
+        m_renderLink.documentChanged();
+    }
+    m_viewport->update();
+}
+
+void MainWindow::addLayer()
+{
+    if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
+        return;
+    }
+    const std::size_t count = m_document->textureSets()[m_currentTextureSet].layers.size();
+    const QString name = tr("Layer %1").arg(static_cast<qulonglong>(count + 1));
+    executeCommand(std::make_unique<core::AddLayerCommand>(m_currentTextureSet,
+                                                           name.toStdString(),
+                                                           m_renderLink.layerReleaser
+                                                               ? m_renderLink.layerReleaser()
+                                                               : core::LayerReleaser{}));
+}
+
+void MainWindow::deleteLayer()
+{
+    if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
+        return;
+    }
+    executeCommand(std::make_unique<core::DeleteLayerCommand>(
+        m_document->textureSets()[m_currentTextureSet].activeLayer,
+        m_renderLink.layerReleaser ? m_renderLink.layerReleaser() : core::LayerReleaser{}));
 }
 
 QString MainWindow::commandName(core::CommandType type)
@@ -367,6 +430,14 @@ QString MainWindow::commandName(core::CommandType type)
     switch (type) {
     case core::CommandType::Stroke:
         return tr("Stroke");
+    case core::CommandType::AddLayer:
+        return tr("New Layer");
+    case core::CommandType::DeleteLayer:
+        return tr("Delete Layer");
+    case core::CommandType::LayerOpacity:
+        return tr("Layer Opacity");
+    case core::CommandType::LayerVisibility:
+        return tr("Layer Visibility");
     }
     return {};
 }
@@ -440,6 +511,7 @@ void MainWindow::loadModel(const QString& path)
     m_viewport->setPaintEnabled(false);
     // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
     m_history.clear();
+    m_currentTextureSet = 0;
     m_strokeLayers.clear();
     m_strokeInProgress = false;
     m_document.reset();

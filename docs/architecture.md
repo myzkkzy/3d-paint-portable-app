@@ -133,6 +133,7 @@ Document（解像度）
 - 合成とシェーディングはリニアで行い、表示・書き出しで sRGB に変換する
 - 法線は専用の合成式（RNM など）で合成し、高さから作った法線を最後に重ねる
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）。`core/Command.h` の `CommandHistory` が履歴を持つ。ストロークは塗り終わってから `StrokeCommand` を反映済みとして入れ（`push`）、画素の変化は render が実装する `PixelChange` に任せる（ADR-040）。render はストロークで変わりうるタイル（`core::strokeTiles`）の前後を GPU の命令で CPU 側のメモリのバッファに写し（`render::UndoTiles`）、取り消し・やり直しは次のフレームでバッファからレイヤーに写す。履歴は 1 GiB を超えたら古いものから捨てる（ADR-053）
+- レイヤーの追加・削除・不透明度・表示切替は `core/LayerCommands.h` のコマンドにする。消したレイヤーは設定ごとコマンドが持ち、取り消すと同じ ID で戻す。GPU のテクスチャは消しても `PaintTextures` に残し、消したまま履歴から捨てられたら `core::LayerReleaser` で手放すよう頼む（GPU が使い終わってから壊す。ADR-054）
 - 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K。GPU が作れる大きさに下げる。ADR-043）。ベースカラーの既定値はマテリアルの基本色にする（ADR-039）。塗れないモデル（UV が無いなど）ではドキュメントを作らない
 
 ### 5.2 ストロークの処理（ADR-009、ADR-044、ADR-045、ADR-047、ADR-050）

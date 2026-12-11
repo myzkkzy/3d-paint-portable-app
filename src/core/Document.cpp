@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -97,6 +98,52 @@ LayerId Document::addLayer(std::size_t texture_set, std::string name, std::size_
                        std::move(name));
     set.activeLayer = layer_id;
     return layer_id;
+}
+
+std::optional<RemovedLayer> Document::removeLayer(LayerId layer_id)
+{
+    const std::optional<std::size_t> set_index = textureSetOf(layer_id);
+    if (!set_index) {
+        return std::nullopt;
+    }
+    TextureSet& set = m_textureSets.at(*set_index);
+    const std::size_t position = set.indexOf(layer_id);
+    const auto found = std::next(set.layers.begin(), static_cast<std::ptrdiff_t>(position));
+    RemovedLayer removed{.textureSet = *set_index, .position = position, .layer = std::move(*found)};
+    set.layers.erase(found);
+    if (set.activeLayer == layer_id) {
+        if (set.layers.empty()) {
+            set.activeLayer = LayerId{};
+        } else {
+            // すぐ下（一番下を外したなら、新しく一番下になったすぐ上）
+            set.activeLayer = set.layers.at(position > 0 ? position - 1 : 0).id();
+        }
+    }
+    return removed;
+}
+
+bool Document::insertLayer(std::size_t texture_set, Layer layer, std::size_t position)
+{
+    const auto id_value = static_cast<std::uint32_t>(layer.id());
+    if (texture_set >= m_textureSets.size() || id_value == 0 || id_value >= m_nextLayerId
+        || findLayer(layer.id()) != nullptr) {
+        return false;
+    }
+    TextureSet& set = m_textureSets.at(texture_set);
+    const std::size_t clamped = std::min(position, set.layers.size());
+    set.layers.insert(std::next(set.layers.begin(), static_cast<std::ptrdiff_t>(clamped)),
+                      std::move(layer));
+    return true;
+}
+
+std::optional<std::size_t> Document::textureSetOf(LayerId layer_id) const noexcept
+{
+    for (std::size_t i = 0; i < m_textureSets.size(); ++i) {
+        if (m_textureSets[i].indexOf(layer_id) < m_textureSets[i].layers.size()) {
+            return i;
+        }
+    }
+    return std::nullopt;
 }
 
 Layer* Document::findLayer(LayerId layer_id) noexcept
