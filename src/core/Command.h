@@ -18,7 +18,11 @@ class Document;
 /// コマンドの種類。Undo 履歴パネル（#140）やメニューの表示名は、app がこれから tr() で作る（ADR-011）。
 /// コマンドを足すときに値を足す
 enum class CommandType : std::uint8_t {
-    Stroke, ///< ブラシのストローク（StrokeCommand）
+    Stroke,          ///< ブラシのストローク（StrokeCommand）
+    AddLayer,        ///< レイヤーの追加（AddLayerCommand）
+    DeleteLayer,     ///< レイヤーの削除（DeleteLayerCommand）
+    LayerOpacity,    ///< レイヤーの不透明度（SetLayerOpacityCommand）
+    LayerVisibility, ///< レイヤーの表示切替（SetLayerVisibleCommand）
 };
 
 /// 編集操作 1 回分。undo と redo は、ドキュメントを実行の前と後の状態に交互に戻す

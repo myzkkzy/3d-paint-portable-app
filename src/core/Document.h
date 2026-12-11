@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -101,6 +102,16 @@ struct TextureSet
     [[nodiscard]] std::size_t indexOf(LayerId layer_id) const noexcept;
 };
 
+/// ドキュメントから外したレイヤー（Document::removeLayer。Undo で同じ ID のまま戻す）
+struct RemovedLayer
+{
+    /// あったテクスチャセットの番号
+    std::size_t textureSet = 0;
+    /// テクスチャセットの中の位置（先頭が一番下）
+    std::size_t position = 0;
+    Layer layer;
+};
+
 /// ペイントのドキュメント
 class Document
 {
@@ -124,6 +135,18 @@ public:
     /// texture_set 番目のテクスチャセットの position 番目（先頭が一番下）にレイヤーを足す。
     /// position が大きすぎれば一番上に置く。足したレイヤーを塗る対象にし、その ID を返す
     LayerId addLayer(std::size_t texture_set, std::string name, std::size_t position);
+
+    /// layer_id のレイヤーを外して返す。無ければ空。
+    /// 外したのが塗る対象なら、すぐ下のレイヤー（無ければすぐ上。どちらも無ければ 0）を塗る対象にする
+    std::optional<RemovedLayer> removeLayer(LayerId layer_id);
+
+    /// removeLayer で外したレイヤーを、texture_set 番目のテクスチャセットの position 番目に同じ ID のまま戻す
+    /// （Undo・Redo 用）。position が大きすぎれば一番上に置く。塗る対象は変えない。
+    /// このドキュメントが出した ID でない・同じ ID のレイヤーがある・テクスチャセットが無ければ false で何もしない
+    bool insertLayer(std::size_t texture_set, Layer layer, std::size_t position);
+
+    /// layer_id のレイヤーがあるテクスチャセットの番号。無ければ空
+    [[nodiscard]] std::optional<std::size_t> textureSetOf(LayerId layer_id) const noexcept;
 
     /// layer_id のレイヤー。無ければ nullptr
     [[nodiscard]] Layer* findLayer(LayerId layer_id) noexcept;
