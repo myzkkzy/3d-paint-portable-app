@@ -1,6 +1,8 @@
 # render: 描く中身（#36、ADR-030）。rhi の抽象（rhi::Device・rhi::CommandList）と core だけを使う。
 #   Qt と Vulkan のヘッダは使わない（ppa3d::rhi は Vulkan に依存しない INTERFACE ライブラリ）
 add_library(ppa3d_render STATIC
+    LayerThumbnails.h
+    LayerThumbnails.cpp
     MeshRenderer.h
     MeshRenderer.cpp
     PaintTextures.h

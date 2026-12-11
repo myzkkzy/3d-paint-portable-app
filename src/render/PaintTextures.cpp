@@ -5,6 +5,7 @@
 #include "core/Log.h"
 #include "core/NewDocument.h"
 #include "core/StrokeTiles.h"
+#include "render/LayerThumbnails.h"
 #include "render/ShaderLoading.h"
 #include "render/UndoTiles.h"
 #include "rhi/CommandList.h"
@@ -192,6 +193,7 @@ PaintTextures::~PaintTextures()
     // 使う側から順に壊す：テクスチャと BindGroup → pipeline → layout → サンプラー → シェーダー
     destroyTextures();
     m_undo.reset(); // 残っている TilePixelChange は、何もしなくなる
+    m_thumbnails.reset();
     m_padding.reset();
     m_device->destroyTexture(m_emptyMask);
     m_device->destroyPipeline(m_commitPipeline);
@@ -213,6 +215,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     m_fragmentShader = loadShaderOrThrow(*m_device, shader_dir / "composite.frag.spv");
 
     m_padding = SeamPadding::create(*m_device, shader_dir);
+    m_thumbnails = LayerThumbnails::create(*m_device, shader_dir);
 
     rhi::SamplerDesc mesh_sampler{.filter = rhi::Filter::Linear,
                                   .addressMode = rhi::AddressMode::Repeat,
@@ -314,6 +317,9 @@ void PaintTextures::destroyTextures() noexcept
     ++m_releaseRequests->generation;
     m_releaseRequests->layers.clear();
     m_pendingReleases.clear();
+    if (m_thumbnails) {
+        m_thumbnails->clear(); // レイヤーのテクスチャを指しているので先に
+    }
     m_strokeTargets.clear();
     if (m_undo) {
         m_undo->clear(); // Undo のタイルは前のレイヤーのもの（履歴は app が消す）
@@ -638,6 +644,7 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
         if (slot) {
             m_undo->recordAfter(commands, *slot, scratch);
         }
+        m_thumbnails->markDirty(target.layer);
     }
     m_undo->finishStroke();
     m_strokeTargets.clear();
@@ -680,6 +687,7 @@ void PaintTextures::releaseLayers()
 void PaintTextures::destroyLayer(core::LayerId layer_id)
 {
     // テクスチャを指す BindGroup から先に壊す
+    m_thumbnails->forget(layer_id);
     if (const auto group = m_strokeGroups.find(layer_id); group != m_strokeGroups.end()) {
         m_device->destroyBindGroup(group->second);
         m_strokeGroups.erase(group);
@@ -708,7 +716,10 @@ void PaintTextures::recordUndoRequests(rhi::CommandList& commands)
     m_undo->recordRequests(
         commands,
         [this](core::LayerId layer, core::Channel channel) { return layerTexture(layer, channel); },
-        [this](std::size_t texture_set) { markDirty(texture_set); });
+        [this](std::size_t texture_set, core::LayerId layer) {
+            markDirty(texture_set);
+            m_thumbnails->markDirty(layer);
+        });
 }
 
 std::vector<std::unique_ptr<core::PixelChange>> PaintTextures::takeStrokeChanges()
@@ -743,6 +754,22 @@ void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& m
         commands.generateMipmaps(composite.texture);
         composite.dirty = false;
     }
+    if (m_document != nullptr) {
+        m_thumbnails->record(
+            commands,
+            [this](core::LayerId layer) { return layerTexture(layer, kPaintChannel); },
+            documentTextureSize());
+    }
+}
+
+void PaintTextures::markThumbnailDirty(core::LayerId layer_id)
+{
+    m_thumbnails->markDirty(layer_id);
+}
+
+ThumbnailPoll PaintTextures::pollThumbnails()
+{
+    return m_thumbnails->poll();
 }
 
 CompositeRead PaintTextures::pollComposite(std::size_t texture_set)

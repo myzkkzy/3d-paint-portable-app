@@ -34,8 +34,8 @@ namespace ppa3d::render {
 
 /// レイヤーのチャンネルのテクスチャを引く（無ければ無効なハンドル）
 using LayerTextureLookup = std::function<rhi::TextureHandle(core::LayerId, core::Channel)>;
-/// テクスチャセットを合成し直す印を付ける
-using MarkDirty = std::function<void(std::size_t)>;
+/// レイヤー（とそのテクスチャセット）の画素が変わったので、合成とサムネイルを描き直す印を付ける
+using MarkDirty = std::function<void(std::size_t, core::LayerId)>;
 
 /// Undo のタイルを持ち、写す命令を記録する。std::shared_ptr で持つ（TilePixelChange は weak_ptr で指す）。
 /// Device より先に破棄すること。破棄・clear の前に、GPU がバッファを使い終わっていること
