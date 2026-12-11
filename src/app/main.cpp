@@ -292,6 +292,8 @@ int run(int argc, char** argv)
                     },
                 .takeStrokeChanges =
                     [&vulkan] { return vulkan.mesh->paintTextures().takeStrokeChanges(); },
+                .documentChanged = [&vulkan] { vulkan.mesh->paintTextures().markAllDirty(); },
+                .layerReleaser = [&vulkan] { return vulkan.mesh->paintTextures().layerReleaser(); },
                 .textureReader
                 = {.poll =
                        [&vulkan](std::size_t texture_set) {

@@ -3,6 +3,7 @@
 #include "app/TextureExporter.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/LayerCommands.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
 #include "core/StrokeCommand.h"
@@ -13,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -45,12 +47,18 @@ using DocumentBinder = std::function<bool(const core::Document* document)>;
 /// 塗り終わったストロークの画素の変化を描画から受け取る（#89、ADR-053。古い順。何も塗らなければ空）
 using StrokeChangeTaker = std::function<std::vector<std::unique_ptr<core::PixelChange>>()>;
 
+/// 外したレイヤーのテクスチャを手放す関数を描画から受け取る（#90、ADR-054。ドキュメントを渡した後に呼ぶ）
+using LayerReleaserFactory = std::function<core::LayerReleaser()>;
+
 /// 描画とのつなぎ（app は Vulkan を知らないので、main.cpp が作って渡す）
 struct RenderLink
 {
     ModelUploader uploadModel;
     DocumentBinder bindDocument;
     StrokeChangeTaker takeStrokeChanges;
+    /// レイヤーの構成・設定を変えた（取り消し・やり直しを含む）ので、次のフレームで合成し直す（#90）
+    std::function<void()> documentChanged;
+    LayerReleaserFactory layerReleaser;
     /// 書き出すテクスチャを GPU から読む（#86）
     TextureReader textureReader;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
@@ -92,8 +100,15 @@ private:
     /// 「編集 > 元に戻す」「やり直す」（#89、F-10）
     void undo();
     void redo();
-    /// 取り消し・やり直しのメニューの表示と、使えるかを今の履歴に合わせる
+    /// 取り消し・やり直し・レイヤーの操作のメニューの表示と、使えるかを今の状態に合わせる
     void updateUndoActions();
+    /// command を実行して履歴に入れ、合成し直す（#90）。実行できなければ何もせず false
+    bool executeCommand(std::unique_ptr<core::Command> command);
+    /// レイヤーの構成・設定を変えたので、合成し直して描き直す
+    void notifyDocumentChanged();
+    /// 「レイヤー > 新しいレイヤー」「レイヤーを削除」（#90、F-11）
+    void addLayer();
+    void deleteLayer();
     /// 履歴の操作の表示名（ADR-011。core は種類だけを返す）
     [[nodiscard]] static QString commandName(core::CommandType type);
     /// 「ファイル > 開く」：ファイルを選んで読み込み、表示する（#35）
@@ -136,6 +151,10 @@ private:
     bool m_strokeInProgress = false;
     QAction* m_undoAction = nullptr;
     QAction* m_redoAction = nullptr;
+    /// レイヤーを操作するテクスチャセット。切り替える UI は #94 で作る（それまでは最初のテクスチャセット）
+    std::size_t m_currentTextureSet = 0;
+    QAction* m_addLayerAction = nullptr;
+    QAction* m_deleteLayerAction = nullptr;
     /// 開いているモデルのファイル名（拡張子なし）。書き出すファイルの名前の初期値
     QString m_modelName;
     QAction* m_exportAction = nullptr;
