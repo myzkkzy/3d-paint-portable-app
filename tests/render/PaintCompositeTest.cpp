@@ -8,7 +8,9 @@
 
 #include "core/Camera.h"
 #include "core/Channel.h"
+#include "core/Command.h"
 #include "core/Document.h"
+#include "core/LayerCommands.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
@@ -17,6 +19,7 @@
 #include "render/OffscreenRenderer.h"
 #include "render/PaintTextures.h"
 #include "rhi/Handle.h"
+#include "rhi/Types.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
@@ -30,6 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -332,5 +336,71 @@ TEST(PaintCompositeTest, MipmapsAverageSmallDetails)
     constexpr float kHalf = 0.5F;
     constexpr std::uint32_t kRadius = 2;
     EXPECT_TRUE(centerIsNear(scene.render(far), kRadius, glm::vec3(kHalf, 0.0F, kHalf) * white.r));
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, DeletedLayerIsKeptForUndoAndReleasedWhenDropped)
+{
+    // レイヤーを消すと合成から外れ、取り消すと同じ画素で戻る。消したまま履歴から捨てると、
+    // GPU が使い終わってからテクスチャを壊す（#90、ADR-054）
+    PaintScene scene;
+    const glm::vec3 white = centerOf(scene.render());
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(scene.fillLayer(document, 0, solidTexels(kRed)));
+    const ppa3d::core::LayerId top = document.addLayer(0, "Layer 2", 1);
+    ASSERT_TRUE(scene.fillLayer(document, 1, solidTexels(kBlue)));
+    const glm::vec3 red = glm::vec3(1.0F, 0.0F, 0.0F) * white.r;
+    const glm::vec3 blue = glm::vec3(0.0F, 0.0F, 1.0F) * white.r;
+    ASSERT_TRUE(isNear(centerOf(scene.render()), blue));
+
+    auto& paint = scene.mesh().paintTextures();
+    {
+        ppa3d::core::CommandHistory history;
+        ASSERT_TRUE(
+            history.execute(std::make_unique<ppa3d::core::DeleteLayerCommand>(top,
+                                                                              paint.layerReleaser()),
+                            document));
+        paint.markAllDirty();
+        EXPECT_TRUE(isNear(centerOf(scene.render()), red));
+
+        ASSERT_TRUE(history.undo(document));
+        paint.markAllDirty();
+        EXPECT_TRUE(isNear(centerOf(scene.render()), blue));
+
+        ASSERT_TRUE(history.redo(document));
+        paint.markAllDirty();
+        EXPECT_TRUE(isNear(centerOf(scene.render()), red));
+        EXPECT_TRUE(paint.layerTexture(top, Channel::BaseColor).valid());
+    } // 消したまま履歴を捨てる
+
+    // 前のフレームが読み終わるまでは残し、その後に壊す
+    static_cast<void>(scene.render());
+    EXPECT_TRUE(paint.layerTexture(top, Channel::BaseColor).valid());
+    for (std::uint32_t i = 0; i < ppa3d::rhi::kFramesInFlight; ++i) {
+        static_cast<void>(scene.render());
+    }
+    EXPECT_FALSE(paint.layerTexture(top, Channel::BaseColor).valid());
+    EXPECT_TRUE(isNear(centerOf(scene.render()), red));
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, ReleaserFromAnEarlierDocumentDoesNothing)
+{
+    // ドキュメントを作り直すと ID が 1 から始まるので、前のドキュメントの頼みで新しいレイヤーを壊さない
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    const ppa3d::core::LayerReleaser old_releaser = scene.mesh().paintTextures().layerReleaser();
+
+    Document next = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&next));
+    ASSERT_TRUE(scene.fillLayer(next, 0, solidTexels(kRed)));
+    const ppa3d::core::LayerId layer = next.textureSets().front().layers.front().id();
+    old_releaser(layer);
+    for (std::uint32_t i = 0; i <= ppa3d::rhi::kFramesInFlight; ++i) {
+        static_cast<void>(scene.render());
+    }
+    EXPECT_TRUE(scene.mesh().paintTextures().layerTexture(layer, Channel::BaseColor).valid());
     EXPECT_TRUE(scene.finish());
 }

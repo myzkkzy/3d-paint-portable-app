@@ -1,6 +1,7 @@
 #include "render/PaintTextures.h"
 
 #include "core/Image.h"
+#include "core/LayerCommands.h"
 #include "core/Log.h"
 #include "core/NewDocument.h"
 #include "core/StrokeTiles.h"
@@ -104,18 +105,6 @@ rhi::Format toRhiFormat(core::ChannelFormat format) noexcept
 rhi::Color toColor(const glm::vec4& value) noexcept
 {
     return rhi::Color{.r = value.r, .g = value.g, .b = value.b, .a = value.a};
-}
-
-/// layer_id のレイヤーがあるテクスチャセットの番号。無ければテクスチャセットの数
-std::size_t textureSetOf(const core::Document& document, core::LayerId layer_id)
-{
-    const auto& sets = document.textureSets();
-    const auto found = std::ranges::find_if(sets, [layer_id](const core::TextureSet& texture_set) {
-        return std::ranges::any_of(texture_set.layers, [layer_id](const core::Layer& layer) {
-            return layer.id() == layer_id;
-        });
-    });
-    return static_cast<std::size_t>(std::ranges::distance(sets.begin(), found));
 }
 
 /// メッシュの set 1 の BindGroup（合成のテクスチャ）
@@ -321,6 +310,10 @@ void PaintTextures::destroyLayerTexture(const LayerTexture& layer) noexcept
 void PaintTextures::destroyTextures() noexcept
 {
     cancelCompositeRead(); // 合成のテクスチャを読んでいるので先に
+    // 前のドキュメントのレイヤーへの頼みは受けない（下でレイヤーのテクスチャをすべて壊す）
+    ++m_releaseRequests->generation;
+    m_releaseRequests->layers.clear();
+    m_pendingReleases.clear();
     m_strokeTargets.clear();
     if (m_undo) {
         m_undo->clear(); // Undo のタイルは前のレイヤーのもの（履歴は app が消す）
@@ -458,7 +451,8 @@ rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, cor
                                        LayerBinding{.layer = layer.texture,
                                                     .mask = m_emptyMask,
                                                     .seamOffsets = seamOffsets(
-                                                        textureSetOf(*m_document, layer_id))},
+                                                        m_document->textureSetOf(layer_id).value_or(
+                                                            m_document->textureSets().size()))},
                                        m_layerSampler,
                                        group_name);
     }
@@ -651,7 +645,59 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
 
 void PaintTextures::beginFrame()
 {
+    ++m_frame;
     m_undo->beginFrame();
+    releaseLayers();
+}
+
+core::LayerReleaser PaintTextures::layerReleaser() const
+{
+    return [requests = std::weak_ptr<ReleaseRequests>(m_releaseRequests),
+            generation = m_releaseRequests->generation](core::LayerId layer_id) {
+        const std::shared_ptr<ReleaseRequests> shared = requests.lock();
+        if (shared && shared->generation == generation) {
+            shared->layers.push_back(layer_id);
+        }
+    };
+}
+
+void PaintTextures::releaseLayers()
+{
+    for (const core::LayerId layer_id : std::exchange(m_releaseRequests->layers, {})) {
+        m_pendingReleases.push_back(PendingRelease{.layer = layer_id, .frame = m_frame});
+    }
+    // 頼まれたのはレイヤーをドキュメントから外した後なので、このフレームから合成には使わない。
+    // 前のフレームがまだ読んでいるかもしれないので、kFramesInFlight フレーム待つ
+    std::erase_if(m_pendingReleases, [this](const PendingRelease& pending) {
+        if (pending.frame + rhi::kFramesInFlight > m_frame) {
+            return false;
+        }
+        destroyLayer(pending.layer);
+        return true;
+    });
+}
+
+void PaintTextures::destroyLayer(core::LayerId layer_id)
+{
+    // テクスチャを指す BindGroup から先に壊す
+    if (const auto group = m_strokeGroups.find(layer_id); group != m_strokeGroups.end()) {
+        m_device->destroyBindGroup(group->second);
+        m_strokeGroups.erase(group);
+    }
+    std::size_t destroyed = 0;
+    for (auto it = m_layers.begin(); it != m_layers.end();) {
+        if (it->first.first == layer_id) {
+            destroyLayerTexture(it->second);
+            it = m_layers.erase(it);
+            ++destroyed;
+        } else {
+            ++it;
+        }
+    }
+    log::debug(kLogCategory,
+               "Released {} textures of removed layer {}",
+               destroyed,
+               static_cast<std::uint32_t>(layer_id));
 }
 
 void PaintTextures::recordUndoRequests(rhi::CommandList& commands)
