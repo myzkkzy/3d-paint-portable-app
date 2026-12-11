@@ -61,6 +61,7 @@
 | [051](051-release-smoke-test.md) | 配布物は、別のランナーでの起動と基準の GPU で確かめてから公開する | 承認 |
 | [052](052-mesh-texture-filtering.md) | メッシュのテクスチャは異方性フィルタを使い、1 段細かいミップマップを読む | 承認 |
 | [053](053-tile-undo-on-gpu.md) | ストロークの Undo は、変わりうるタイルの前後を GPU で CPU 側のメモリに写して持つ | 承認 |
+| [054](054-layer-commands-and-removed-layer-textures.md) | レイヤーの追加・削除・設定の変更はコマンドにし、消したレイヤーのテクスチャは履歴にある間 GPU に残す | 承認 |
 
 ## テンプレート
 

@@ -27,6 +27,7 @@
   F                                全体を表示
   [ と ]                           ブラシを小さく・大きく
   Ctrl + Z、Ctrl + Y               元に戻す・やり直す
+  Ctrl + Shift + N                 新しいレイヤー（消すのは Layer > Delete Layer）
 
 ■ 今の版の制限
   - 作業の途中を保存する機能はまだありません。
@@ -34,6 +35,8 @@
     先に PNG に書き出してください。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
+  - レイヤーの一覧のパネルはまだありません。マテリアルが複数あるモデルでは、
+    レイヤーを足す・消すのは 1 つ目のマテリアルだけです。
 
 ■ 利用条件
   無料で使えます。作った画像の使い道に制限はありません。
@@ -67,6 +70,7 @@ How to use
   F                                Frame all
   [ and ]                          Smaller / larger brush
   Ctrl + Z, Ctrl + Y               Undo / redo
+  Ctrl + Shift + N                 New layer (Layer > Delete Layer deletes it)
 
 Limitations of this version
   - Work in progress cannot be saved.
@@ -74,6 +78,8 @@ Limitations of this version
     Export your textures first.
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
+  - There is no layer panel yet. In a model with several materials, layers
+    are added and deleted only in the first material.
 
 Terms of use
   Free to use. There are no restrictions on the images you create.
