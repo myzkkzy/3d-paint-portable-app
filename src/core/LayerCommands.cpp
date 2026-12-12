@@ -211,4 +211,34 @@ void SetLayerVisibleCommand::redo(Document& document)
     }
 }
 
+SetLayerBlendModeCommand::SetLayerBlendModeCommand(LayerId layer, BlendMode mode)
+    : m_layer(layer)
+    , m_mode(mode)
+{}
+
+bool SetLayerBlendModeCommand::execute(Document& document)
+{
+    Layer* layer = document.findLayer(m_layer);
+    if (layer == nullptr || layer->blendMode() == m_mode) {
+        return false;
+    }
+    m_previous = layer->blendMode();
+    layer->setBlendMode(m_mode);
+    return true;
+}
+
+void SetLayerBlendModeCommand::undo(Document& document)
+{
+    if (Layer* layer = document.findLayer(m_layer)) {
+        layer->setBlendMode(m_previous);
+    }
+}
+
+void SetLayerBlendModeCommand::redo(Document& document)
+{
+    if (Layer* layer = document.findLayer(m_layer)) {
+        layer->setBlendMode(m_mode);
+    }
+}
+
 } // namespace ppa3d::core

@@ -18,6 +18,7 @@
 namespace {
 
 using ppa3d::core::AddLayerCommand;
+using ppa3d::core::BlendMode;
 using ppa3d::core::Channel;
 using ppa3d::core::CommandHistory;
 using ppa3d::core::CommandType;
@@ -26,6 +27,7 @@ using ppa3d::core::Document;
 using ppa3d::core::LayerId;
 using ppa3d::core::LayerReleaser;
 using ppa3d::core::NewDocumentPlan;
+using ppa3d::core::SetLayerBlendModeCommand;
 using ppa3d::core::SetLayerOpacityCommand;
 using ppa3d::core::SetLayerVisibleCommand;
 using ppa3d::core::textureBytes;
@@ -234,6 +236,35 @@ TEST(LayerCommandsTest, VisibilityIsToggledAndUndone)
     EXPECT_TRUE(document.findLayer(layer)->isVisible());
     ASSERT_TRUE(history.redo(document));
     EXPECT_FALSE(document.findLayer(layer)->isVisible());
+}
+
+TEST(LayerCommandsTest, BlendModeIsChangedAndUndone)
+{
+    // #92、ADR-056
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId layer = firstSet(document).activeLayer;
+    EXPECT_EQ(document.findLayer(layer)->blendMode(), BlendMode::Normal);
+
+    EXPECT_FALSE(
+        history.execute(std::make_unique<SetLayerBlendModeCommand>(layer, BlendMode::Normal),
+                        document));
+    EXPECT_FALSE(history.execute(std::make_unique<SetLayerBlendModeCommand>(LayerId{kMissingSet},
+                                                                            BlendMode::Add),
+                                 document));
+    ASSERT_TRUE(
+        history.execute(std::make_unique<SetLayerBlendModeCommand>(layer, BlendMode::Multiply),
+                        document));
+    ASSERT_TRUE(
+        history.execute(std::make_unique<SetLayerBlendModeCommand>(layer, BlendMode::Overlay),
+                        document));
+    EXPECT_EQ(history.nextUndo()->type(), CommandType::LayerBlendMode);
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_EQ(document.findLayer(layer)->blendMode(), BlendMode::Multiply);
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_EQ(document.findLayer(layer)->blendMode(), BlendMode::Normal);
+    ASSERT_TRUE(history.redo(document));
+    EXPECT_EQ(document.findLayer(layer)->blendMode(), BlendMode::Multiply);
 }
 
 TEST(LayerCommandsTest, UndoingInOrderRestoresAddDeleteAndSettings)

@@ -95,7 +95,8 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
     // 既定は上書き。AlphaBlend なら、色は src × a + dst × (1 − a)、不透明度は a + dst × (1 − a)。
-    // Max なら成分ごとに大きいほう（係数は使わない）
+    // Max なら成分ごとに大きいほう（係数は使わない）。
+    // Multiply・Screen・Additive はレイヤーのブレンドモード（#92、ADR-056）。不透明度は AlphaBlend と同じ
     VkPipelineColorBlendAttachmentState blend_attachment{};
     blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
                                       | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -115,6 +116,23 @@ std::optional<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
         blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         blend_attachment.alphaBlendOp = VK_BLEND_OP_MAX;
+    } else if (desc.blend == BlendState::Multiply || desc.blend == BlendState::Screen
+               || desc.blend == BlendState::Additive) {
+        blend_attachment.blendEnable = VK_TRUE;
+        if (desc.blend == BlendState::Multiply) {
+            blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+            blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        } else if (desc.blend == BlendState::Screen) {
+            blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+            blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        } else {
+            blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        }
+        blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     // 深度だけに描くパイプライン（#82）は色の描画先を持たない
     const bool has_color = desc.colorFormat != VK_FORMAT_UNDEFINED;
