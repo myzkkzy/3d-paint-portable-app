@@ -69,6 +69,16 @@ struct Model
 /// 頂点を囲む箱。頂点が無ければ原点の大きさ 0 の箱
 [[nodiscard]] Bounds computeBounds(const Mesh& mesh) noexcept;
 
+/// UV の範囲（#96。プロジェクトファイルに記録し、開いたモデルと比べる。ADR-057）
+struct UvBounds
+{
+    glm::vec2 min{0.0F};
+    glm::vec2 max{0.0F};
+};
+
+/// UV を囲む範囲（0〜1 の外の UV もそのまま含める）。UV が無ければ原点の大きさ 0 の範囲
+[[nodiscard]] UvBounds computeUvBounds(const Mesh& mesh) noexcept;
+
 /// 配列の長さ・インデックスの範囲・Submesh の覆い方が正しいか（読み込み結果の確認とテストに使う）
 [[nodiscard]] bool isValid(const Model& model) noexcept;
 

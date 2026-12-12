@@ -312,6 +312,17 @@ public:
         }
         return read;
     }
+    /// プロジェクトの保存と同じく、レイヤーのテクスチャを読む（読めるまで繰り返し調べる）
+    [[nodiscard]] ppa3d::render::LayerRead readLayer(ppa3d::core::LayerId layer,
+                                                     ppa3d::core::Channel channel)
+    {
+        ppa3d::render::LayerRead read = m_mesh->paintTextures().pollLayer(layer, channel);
+        while (read.status == ReadbackStatus::Pending) {
+            std::this_thread::yield();
+            read = m_mesh->paintTextures().pollLayer(layer, channel);
+        }
+        return read;
+    }
     [[nodiscard]] ppa3d::render::PaintTextures& paintTextures() { return m_mesh->paintTextures(); }
 
     /// 描画先 → renderer → device → instance の順に壊し、Validation Layer などの問題があれば失敗にする
@@ -876,6 +887,61 @@ TEST(PaintStrokeTest, ReadingTheCompositeWaitsForTheNextFrame)
     // 無いテクスチャセットは読めない
     EXPECT_EQ(scene.paintTextures().pollComposite(2).status, ReadbackStatus::Failed);
     EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, SavingReadsTheLayerTextureAsItIs)
+{
+    // プロジェクトの保存（#96、ADR-057）：塗ったレイヤーのテクスチャを、形式のまま読む
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const ppa3d::core::LayerId layer = scene.document().textureSets().at(0).activeLayer;
+    // 合成し直す印が付いている間（塗り終わったストロークを写していないかもしれない）は始めない
+    EXPECT_EQ(scene.paintTextures().pollLayer(layer, Channel::BaseColor).status,
+              ReadbackStatus::Pending);
+    const Camera camera;
+    StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(camera, glm::vec3(0.0F)),
+                                                       .radius = kHugeRadius}},
+                                           1.0F,
+                                           1.0F);
+    stroke.color = glm::vec3(kHalf, 0.0F, 0.0F);
+    static_cast<void>(scene.render(camera, stroke));
+
+    const ppa3d::render::LayerRead read = scene.readLayer(layer, Channel::BaseColor);
+    ASSERT_EQ(read.status, ReadbackStatus::Ready);
+    constexpr std::uint32_t kSize = 256;
+    EXPECT_EQ(read.image.format, ppa3d::core::ChannelFormat::Rgba8Srgb);
+    ASSERT_EQ(read.image.width, kSize);
+    ASSERT_EQ(read.image.height, kSize);
+    ASSERT_EQ(read.image.pixels.size(), std::size_t{kSize} * kSize * kBytesPerTexel);
+    const auto texel = [&read](std::size_t column) {
+        constexpr std::size_t kRow = 128; // アイランドの縦の範囲（64〜192）の中央
+        const std::size_t offset = ((kRow * kSize) + column) * kBytesPerTexel;
+        const std::span<const std::uint8_t> bytes = std::span(read.image.pixels)
+                                                        .subspan(offset, kBytesPerTexel);
+        return std::vector<int>(bytes.begin(), bytes.end());
+    };
+    // 左のアイランドの中はリニア 0.5 の赤（sRGB の 188）で覆われる。レイヤーには継ぎ目の外側を埋めない
+    constexpr std::size_t kInside = 64;
+    constexpr std::size_t kFarOutside = 128;
+    constexpr int kSrgbHalf = 188;
+    constexpr int kOpaque = 255;
+    const std::vector<int> inside = texel(kInside);
+    EXPECT_NEAR(inside.at(0), kSrgbHalf, 1);
+    EXPECT_EQ(inside.at(1), 0);
+    EXPECT_EQ(inside.at(2), 0);
+    EXPECT_EQ(inside.at(3), kOpaque);
+    EXPECT_EQ(texel(kFarOutside).at(3), 0); // 塗っていない所は透明
+
+    // 確保していないチャンネル・無いレイヤーは読めない。途中でやめても片付く
+    EXPECT_EQ(scene.paintTextures().pollLayer(layer, Channel::Roughness).status,
+              ReadbackStatus::Failed);
+    EXPECT_EQ(scene.paintTextures().pollLayer(ppa3d::core::LayerId{99}, Channel::BaseColor).status,
+              ReadbackStatus::Failed);
+    static_cast<void>(scene.paintTextures().pollLayer(layer, Channel::BaseColor));
+    scene.paintTextures().cancelLayerRead();
+    static_cast<void>(scene.paintTextures().pollLayer(layer, Channel::BaseColor));
+    EXPECT_TRUE(scene.finish()); // 読んでいる途中で壊しても、Validation Layer の問題は出ない
 }
 
 TEST(PaintStrokeTest, UndoAndRedoRestoreTheLayerExactly)

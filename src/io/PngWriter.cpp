@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // stb の実装は StbImageWrite.c でビルドする
@@ -20,7 +21,7 @@ namespace ppa3d::io {
 
 namespace {
 
-constexpr std::size_t kChannels = 4;
+constexpr std::uint32_t kRgbaComponents = 4;
 
 /// PNG の先頭の署名（8 バイト）と IHDR チャンク（25 バイト）の長さ。sRGB チャンクはこの直後に入れる
 constexpr std::size_t kHeaderSize = 33;
@@ -50,13 +51,39 @@ void appendBytes(void* context, // NOLINT(bugprone-easily-swappable-parameters)
     }
 }
 
-bool isValid(const core::ImageRgba8& image) noexcept
+bool isValid(const PngSource& source) noexcept
 {
     // stb は大きさを int で扱う
-    constexpr std::size_t kMaxBytes = std::numeric_limits<int>::max();
-    const std::uint64_t pixels = std::uint64_t{image.width} * image.height;
-    return pixels > 0 && pixels <= kMaxBytes / kChannels
-           && image.pixels.size() == pixels * kChannels;
+    constexpr std::uint64_t kMaxBytes = std::numeric_limits<int>::max();
+    const std::uint64_t pixels = std::uint64_t{source.width} * source.height;
+    return (source.components == 1 || source.components == kRgbaComponents) && pixels > 0
+           && pixels <= kMaxBytes / source.components
+           && source.pixels.size() == pixels * source.components;
+}
+
+ExportError encode(const PngSource& source, std::vector<std::uint8_t>& out)
+{
+    if (!isValid(source)) {
+        return {.code = ExportErrorCode::InvalidImage,
+                .detail = "the image is empty, too large or has the wrong size"};
+    }
+    PngBytes png;
+    const int written = stbi_write_png_to_func(&appendBytes,
+                                               &png,
+                                               static_cast<int>(source.width),
+                                               static_cast<int>(source.height),
+                                               static_cast<int>(source.components),
+                                               source.pixels.data(),
+                                               static_cast<int>(source.width * source.components));
+    if (written == 0 || png.outOfMemory || png.data.size() <= kHeaderSize) {
+        return {.code = ExportErrorCode::EncodeFailed, .detail = "cannot encode the PNG"};
+    }
+    if (source.srgb) {
+        const auto chunk_at = png.data.begin() + static_cast<std::ptrdiff_t>(kHeaderSize);
+        png.data.insert(chunk_at, kSrgbChunk.begin(), kSrgbChunk.end());
+    }
+    out = std::move(png.data);
+    return {};
 }
 
 void writeBytes(std::ofstream& file, std::span<const std::uint8_t> bytes)
@@ -69,20 +96,15 @@ void writeBytes(std::ofstream& file, std::span<const std::uint8_t> bytes)
 
 ExportError encodeAndWrite(const std::filesystem::path& path, const core::ImageRgba8& image)
 {
-    if (!isValid(image)) {
-        return {.code = ExportErrorCode::InvalidImage,
-                .detail = "the image is empty, too large or has the wrong size"};
-    }
-    PngBytes png;
-    const int written = stbi_write_png_to_func(&appendBytes,
-                                               &png,
-                                               static_cast<int>(image.width),
-                                               static_cast<int>(image.height),
-                                               static_cast<int>(kChannels),
-                                               image.pixels.data(),
-                                               static_cast<int>(image.width * kChannels));
-    if (written == 0 || png.outOfMemory || png.data.size() <= kHeaderSize) {
-        return {.code = ExportErrorCode::EncodeFailed, .detail = "cannot encode the PNG"};
+    std::vector<std::uint8_t> png;
+    if (ExportError error = encode(PngSource{.width = image.width,
+                                             .height = image.height,
+                                             .components = kRgbaComponents,
+                                             .pixels = image.pixels,
+                                             .srgb = true},
+                                   png);
+        !error.ok()) {
+        return error;
     }
 
     std::filesystem::path temporary = path;
@@ -91,10 +113,7 @@ ExportError encodeAndWrite(const std::filesystem::path& path, const core::ImageR
     if (!file) {
         return {.code = ExportErrorCode::CreateFailed, .detail = "cannot create the file"};
     }
-    const std::span<const std::uint8_t> bytes(png.data);
-    writeBytes(file, bytes.first(kHeaderSize));
-    writeBytes(file, kSrgbChunk);
-    writeBytes(file, bytes.subspan(kHeaderSize));
+    writeBytes(file, png);
     file.close(); // 残りを書き出す。失敗は fail で分かる
     std::error_code error;
     std::error_code ignored;
@@ -112,6 +131,15 @@ ExportError encodeAndWrite(const std::filesystem::path& path, const core::ImageR
 }
 
 } // namespace
+
+ExportError encodePng(const PngSource& source, std::vector<std::uint8_t>& out) noexcept
+{
+    try {
+        return encode(source, out);
+    } catch (const std::exception&) {
+        return ExportError{.code = ExportErrorCode::EncodeFailed, .detail = {}};
+    }
+}
 
 ExportError writePng(const std::filesystem::path& path, const core::ImageRgba8& image) noexcept
 {

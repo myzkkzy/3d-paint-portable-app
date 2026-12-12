@@ -390,7 +390,8 @@ void PaintTextures::destroyLayerTexture(const LayerTexture& layer) noexcept
 
 void PaintTextures::destroyTextures() noexcept
 {
-    cancelCompositeRead(); // 合成のテクスチャを読んでいるので先に
+    cancelCompositeRead(); // 合成のテクスチャ・レイヤーのテクスチャを読んでいるので先に
+    cancelLayerRead();
     // 前のドキュメントのレイヤーへの頼みは受けない（下でレイヤーのテクスチャをすべて壊す）
     ++m_releaseRequests->generation;
     m_releaseRequests->layers.clear();
@@ -774,6 +775,9 @@ void PaintTextures::destroyLayer(core::LayerId layer_id)
         m_device->destroyBindGroup(group->second);
         m_strokeGroups.erase(group);
     }
+    if (m_layerRead.valid() && m_layerReadKey.first == layer_id) {
+        cancelLayerRead(); // 読んでいるテクスチャを壊すので先に
+    }
     std::size_t destroyed = 0;
     for (auto it = m_layers.begin(); it != m_layers.end();) {
         if (it->first.first == layer_id) {
@@ -902,6 +906,62 @@ void PaintTextures::cancelCompositeRead() noexcept
 {
     m_device->destroyReadback(m_compositeRead); // 無効なハンドルは Device が無視する
     m_compositeRead = rhi::ReadbackHandle{};
+}
+
+LayerRead PaintTextures::pollLayer(core::LayerId layer_id, core::Channel channel)
+{
+    const LayerKey key{layer_id, channel};
+    if (m_layerRead.valid() && m_layerReadKey != key) {
+        cancelLayerRead();
+    }
+    if (!m_layerRead.valid()) {
+        // 塗り終わったストロークは、次のフレームでレイヤーに写して合成し直す。それが済むまで待つ
+        const bool pending = isStroking()
+                             || std::ranges::any_of(m_composites, [](const Composite& entry) {
+                                    return entry.dirty && entry.texture.valid(); // 合成するもの
+                                });
+        if (pending) {
+            return LayerRead{};
+        }
+        const auto found = m_layers.find(key);
+        if (m_document == nullptr || found == m_layers.end() || !found->second.texture.valid()) {
+            log::error(kLogCategory,
+                       "Layer {} has no {} texture to read",
+                       static_cast<std::uint32_t>(layer_id),
+                       core::channelName(channel));
+            return LayerRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+        }
+        m_layerRead = m_device->beginReadback(found->second.texture);
+        m_layerReadKey = key;
+        return LayerRead{.status = m_layerRead.valid() ? rhi::ReadbackStatus::Pending
+                                                       : rhi::ReadbackStatus::Failed,
+                         .image = {}};
+    }
+
+    LayerRead read{.status = m_device->readbackStatus(m_layerRead), .image = {}};
+    if (read.status == rhi::ReadbackStatus::Pending) {
+        return read;
+    }
+    if (read.status == rhi::ReadbackStatus::Ready) {
+        const core::ChannelFormat format = core::channelFormat(channel);
+        const std::uint32_t size = core::textureSize(m_document->resolution());
+        read.image.format = format;
+        read.image.width = size;
+        read.image.height = size;
+        read.image.pixels.resize(std::size_t{size} * size * core::bytesPerTexel(format));
+        if (!m_device->copyReadback(m_layerRead,
+                                    std::as_writable_bytes(std::span(read.image.pixels)))) {
+            read = LayerRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+        }
+    }
+    cancelLayerRead(); // 読み終わった
+    return read;
+}
+
+void PaintTextures::cancelLayerRead() noexcept
+{
+    m_device->destroyReadback(m_layerRead);
+    m_layerRead = rhi::ReadbackHandle{};
 }
 
 rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set, core::LayerId layer) const

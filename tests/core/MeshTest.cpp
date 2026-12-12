@@ -4,12 +4,14 @@
 
 #include <gtest/gtest.h>
 
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace {
 
 using ppa3d::core::Bounds;
 using ppa3d::core::computeBounds;
+using ppa3d::core::computeUvBounds;
 using ppa3d::core::isValid;
 using ppa3d::core::Material;
 using ppa3d::core::Model;
@@ -75,4 +77,19 @@ TEST(MeshTest, BoundsEncloseAllVertices)
     const Bounds empty = computeBounds(ppa3d::core::Mesh{});
     EXPECT_EQ(empty.min, glm::vec3(0));
     EXPECT_EQ(empty.max, glm::vec3(0));
+}
+
+TEST(MeshTest, UvBoundsEncloseAllUvs)
+{
+    constexpr float kLeft = -0.5F;
+    constexpr float kRight = 1.5F;
+    constexpr float kMiddle = 0.5F;
+    Model model = twoTriangles();
+    model.mesh.uvs = {{kMiddle, kMiddle}, {kRight, 0.0F}, {0.0F, 1.0F}, {kLeft, kMiddle}};
+    const ppa3d::core::UvBounds bounds = computeUvBounds(model.mesh);
+    EXPECT_EQ(bounds.min, glm::vec2(kLeft, 0.0F));
+    EXPECT_EQ(bounds.max, glm::vec2(kRight, 1.0F));
+    const ppa3d::core::UvBounds empty = computeUvBounds(twoTriangles().mesh); // UV が無い
+    EXPECT_EQ(empty.min, glm::vec2(0.0F));
+    EXPECT_EQ(empty.max, glm::vec2(0.0F));
 }

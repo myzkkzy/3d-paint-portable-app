@@ -1,8 +1,11 @@
 # io: ファイルの読み書き（ADR-006）。Qt にも Vulkan にも依存しない
 #   assimp は PRIVATE でリンクし、ヘッダを io/ の外に出さない（aiScene は AssimpImporter.cpp の中だけ）
 #   stb_image_write も PRIVATE（PngWriter.cpp の中だけ。ADR-048）
+#   プロジェクトファイルの zip（kubazip）と JSON（nlohmann-json）も PRIVATE（ADR-057）
 find_package(assimp CONFIG REQUIRED)
 find_package(Stb REQUIRED)
+find_package(zip CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 # stb の実装は C の小さなライブラリでビルドする（StbImageWrite.c）。自前のコードではないので、
 # C++ のコンパイル設定（ppa3d_compile_options）を付けない。描画テストも同じものを使う
@@ -20,10 +23,17 @@ add_library(ppa3d_io STATIC
     IImporter.h
     PngWriter.h
     PngWriter.cpp
+    ProjectJson.h
+    ProjectJson.cpp
+    ProjectWriter.h
+    ProjectWriter.cpp
 )
 add_library(ppa3d::io ALIAS ppa3d_io)
 
 target_include_directories(ppa3d_io PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(ppa3d_io
     PUBLIC ppa3d::core
-    PRIVATE assimp::assimp ppa3d_stb_image_write ppa3d_compile_options)
+    PRIVATE assimp::assimp ppa3d_stb_image_write zip::zip nlohmann_json::nlohmann_json
+            ppa3d_compile_options)
+# 暗黙の型変換を使わない（型の誤りをコンパイルで見つける。ADR-057）
+target_compile_definitions(ppa3d_io PRIVATE JSON_USE_IMPLICIT_CONVERSIONS=0)

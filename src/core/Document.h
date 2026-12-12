@@ -159,6 +159,9 @@ public:
     [[nodiscard]] Layer* findLayer(LayerId layer_id) noexcept;
     [[nodiscard]] const Layer* findLayer(LayerId layer_id) const noexcept;
 
+    /// 次に出すレイヤーの ID（プロジェクトファイルに保存し、ID を使い回さないようにする。ADR-057）
+    [[nodiscard]] std::uint32_t nextLayerId() const noexcept { return m_nextLayerId; }
+
     /// 確保済みのチャンネルのテクスチャの大きさの合計（バイト。表示用の合成のテクスチャは含まない）
     [[nodiscard]] std::uint64_t allocatedTextureBytes() const noexcept;
 

@@ -16,6 +16,8 @@ qt_add_executable(ppa3d_app
     QtLogBridge.cpp
     TextureExporter.h
     TextureExporter.cpp
+    ProjectSaver.h
+    ProjectSaver.cpp
 )
 
 set_target_properties(ppa3d_app PROPERTIES
