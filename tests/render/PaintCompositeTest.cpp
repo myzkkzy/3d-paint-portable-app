@@ -15,6 +15,7 @@
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
 #include "render/Image.h"
+#include "render/LayerThumbnails.h"
 #include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
 #include "render/PaintTextures.h"
@@ -30,11 +31,14 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -402,5 +406,94 @@ TEST(PaintCompositeTest, ReleaserFromAnEarlierDocumentDoesNothing)
         static_cast<void>(scene.render());
     }
     EXPECT_TRUE(scene.mesh().paintTextures().layerTexture(layer, Channel::BaseColor).valid());
+    EXPECT_TRUE(scene.finish());
+}
+
+namespace {
+
+/// thumbnail の (column, row) の RGBA
+std::array<std::uint8_t, 4> thumbnailTexel(const ppa3d::render::LayerThumbnail& thumbnail,
+                                           std::uint32_t column,
+                                           std::uint32_t row)
+{
+    const std::size_t offset = ((static_cast<std::size_t>(row) * thumbnail.image.width) + column)
+                               * kBytesPerTexel;
+    return {thumbnail.image.pixels.at(offset),
+            thumbnail.image.pixels.at(offset + 1),
+            thumbnail.image.pixels.at(offset + 2),
+            thumbnail.image.pixels.at(offset + 3)};
+}
+
+} // namespace
+
+TEST(PaintCompositeTest, ThumbnailIsTheShrunkLayer)
+{
+    // 左半分が赤、右半分が透明で、右半分に 1 テクセル幅の縦線があるレイヤーを、64 × 64 に縮めて読み戻す（#91、ADR-055）
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    std::vector<std::byte> texels = solidTexels(kRed);
+    constexpr std::uint32_t kLineColumn = 193; // サムネイルの 48 列目（192〜195 テクセル）の中
+    for (std::uint32_t row = 0; row < kDocumentSize; ++row) {
+        for (std::uint32_t column = kDocumentSize / 2; column < kDocumentSize; ++column) {
+            if (column != kLineColumn) {
+                const std::size_t offset = ((static_cast<std::size_t>(row) * kDocumentSize) + column)
+                                           * kBytesPerTexel;
+                std::fill_n(texels.begin() + static_cast<std::ptrdiff_t>(offset),
+                            kBytesPerTexel,
+                            std::byte{0});
+            }
+        }
+    }
+    ASSERT_TRUE(scene.fillLayer(document, 0, texels));
+    auto& paint = scene.mesh().paintTextures();
+    const ppa3d::core::LayerId layer = document.textureSets().front().layers.front().id();
+    paint.markThumbnailDirty(layer);
+
+    // 描くのはフレームの中、読み戻しを始めるのはその後。終わるまでフレームと poll を繰り返す
+    std::optional<ppa3d::render::LayerThumbnail> thumbnail;
+    constexpr int kMaxTries = 200;
+    for (int i = 0; i < kMaxTries && !thumbnail; ++i) {
+        static_cast<void>(scene.render());
+        ppa3d::render::ThumbnailPoll poll = paint.pollThumbnails();
+        if (!poll.ready.empty()) {
+            thumbnail = std::move(poll.ready.front());
+        }
+    }
+    ASSERT_TRUE(thumbnail.has_value());
+    const ppa3d::render::LayerThumbnail& result = thumbnail.value_or(
+        ppa3d::render::LayerThumbnail{});
+    EXPECT_EQ(result.layer, layer);
+    ASSERT_EQ(result.image.width, ppa3d::render::kThumbnailSize);
+    ASSERT_EQ(result.image.height, ppa3d::render::kThumbnailSize);
+
+    constexpr std::uint32_t kRow = 32;
+    // 左半分は不透明な赤
+    EXPECT_EQ(thumbnailTexel(result, 8, kRow), (std::array<std::uint8_t, 4>{kFull, 0, 0, kFull}));
+    // 細い線は消えずに、薄い赤として残る（色は不透明度で重み付けするので、黒く濁らない）
+    const auto line = thumbnailTexel(result, 48, kRow);
+    EXPECT_GT(line[3], 0);
+    EXPECT_EQ(line[0], kFull);
+    // 線の無い所は透明
+    EXPECT_EQ(thumbnailTexel(result, 56, kRow)[3], 0);
+
+    // 描き終われば、待っているものは無い
+    EXPECT_FALSE(paint.pollThumbnails().pending);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, LayerWithoutTextureHasNoThumbnail)
+{
+    // まだ塗っていない（テクスチャの無い）レイヤーは描かない。app は空のサムネイルを出す
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    auto& paint = scene.mesh().paintTextures();
+    paint.markThumbnailDirty(document.textureSets().front().layers.front().id());
+    EXPECT_TRUE(paint.pollThumbnails().pending); // 次のフレームで描くまでは待っている
+    static_cast<void>(scene.render());
+    const ppa3d::render::ThumbnailPoll poll = paint.pollThumbnails();
+    EXPECT_TRUE(poll.ready.empty());
+    EXPECT_FALSE(poll.pending);
     EXPECT_TRUE(scene.finish());
 }

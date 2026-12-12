@@ -169,6 +169,7 @@ gtest_discover_tests(ppa3d_shader_tests PROPERTIES LABELS "shaders")
 add_executable(ppa3d_app_tests
     app/BrushPanelTest.cpp
     app/ExportNamesTest.cpp
+    app/LayerPanelTest.cpp
     app/TextureExporterTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
@@ -176,6 +177,8 @@ add_executable(ppa3d_app_tests
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ExportNames.h
     ${CMAKE_SOURCE_DIR}/src/app/ExportNames.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/LayerPanel.h
+    ${CMAKE_SOURCE_DIR}/src/app/LayerPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
 )

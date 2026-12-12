@@ -22,6 +22,7 @@
 #include "core/Mesh.h"
 #include "core/StrokeCommand.h"
 #include "render/GpuMesh.h"
+#include "render/LayerThumbnails.h"
 #include "render/SeamPadding.h"
 #include "rhi/Handle.h"
 #include "rhi/Types.h"
@@ -173,6 +174,13 @@ public:
     /// PaintTextures が先に無くなっても安全に何もしない
     [[nodiscard]] core::LayerReleaser layerReleaser() const;
 
+    // サムネイル（#91、ADR-055）
+
+    /// layer_id のサムネイルを次のフレームで描き直す（塗った・取り消したレイヤーには自動で付く）
+    void markThumbnailDirty(core::LayerId layer_id);
+    /// 描いたサムネイルの読み戻しを始め、読み終わったものを返す（フレームを送った後に呼ぶ。待たない）
+    [[nodiscard]] ThumbnailPoll pollThumbnails();
+
     // 書き出し（#86、ADR-048）
 
     /// texture_set の合成のテクスチャを CPU に読む。待たないので、Ready か Failed になるまで繰り返し呼ぶ。
@@ -275,6 +283,7 @@ private:
     rhi::TextureHandle m_emptyMask;
 
     std::unique_ptr<SeamPadding> m_padding;
+    std::unique_ptr<LayerThumbnails> m_thumbnails;
     /// Undo のタイル（ADR-053）。TilePixelChange が weak_ptr で指す
     std::shared_ptr<UndoTiles> m_undo;
     /// 外したレイヤーのテクスチャを手放す頼み（layerReleaser が weak_ptr で指す）

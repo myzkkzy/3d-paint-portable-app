@@ -1,0 +1,205 @@
+// レイヤーパネル（#91、ADR-055）。画面は出さない（QT_QPA_PLATFORM=offscreen。tests/CMakeLists.txt）
+
+#include "app/LayerPanel.h"
+#include "core/Document.h"
+#include "core/Image.h"
+
+#include <gtest/gtest.h>
+
+#include <QListWidget>
+#include <QListWidgetItem>
+#include <QObject>
+#include <QSlider>
+#include <QSpinBox>
+#include <QString>
+
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using ppa3d::app::LayerPanel;
+using ppa3d::app::LayerRow;
+using ppa3d::core::LayerId;
+
+constexpr LayerId kBottom{1};
+constexpr LayerId kTop{2};
+constexpr float kHalf = 0.5F;
+constexpr std::uint8_t kFull = 255;
+
+/// 下に不透明度 50% の「Bottom」、上に隠した「Top」
+std::vector<LayerRow> twoRows()
+{
+    return {LayerRow{.id = kBottom,
+                     .name = "Bottom",
+                     .visible = true,
+                     .opacity = kHalf,
+                     .painted = true},
+            LayerRow{.id = kTop, .name = "Top", .visible = false, .opacity = 1.0F, .painted = false}};
+}
+
+QListWidget& listOf(LayerPanel& panel)
+{
+    return *panel.findChild<QListWidget*>("layerList");
+}
+
+QSlider& sliderOf(LayerPanel& panel)
+{
+    return *panel.findChild<QSlider*>("layerOpacitySlider");
+}
+
+QSpinBox& spinOf(LayerPanel& panel)
+{
+    return *panel.findChild<QSpinBox*>("layerOpacity");
+}
+
+/// パネルのシグナルを順に記録する
+struct Signals
+{
+    std::vector<LayerId> selected;
+    std::vector<std::pair<LayerId, bool>> visibility;
+    std::vector<std::pair<LayerId, float>> previewed;
+    std::vector<std::pair<LayerId, float>> changed;
+
+    explicit Signals(LayerPanel& panel)
+    {
+        QObject::connect(&panel, &LayerPanel::layerSelected, [this](LayerId layer) {
+            selected.push_back(layer);
+        });
+        QObject::connect(&panel, &LayerPanel::visibilityChanged, [this](LayerId layer, bool shown) {
+            visibility.emplace_back(layer, shown);
+        });
+        QObject::connect(&panel,
+                         &LayerPanel::opacityPreviewed,
+                         [this](LayerId layer, float opacity) {
+                             previewed.emplace_back(layer, opacity);
+                         });
+        QObject::connect(&panel, &LayerPanel::opacityChanged, [this](LayerId layer, float opacity) {
+            changed.emplace_back(layer, opacity);
+        });
+    }
+
+    [[nodiscard]] bool empty() const
+    {
+        return selected.empty() && visibility.empty() && previewed.empty() && changed.empty();
+    }
+};
+
+} // namespace
+
+TEST(LayerPanelTest, ListsTheTopLayerFirstWithoutSignals)
+{
+    LayerPanel panel;
+    const Signals events(panel);
+    panel.setLayers(twoRows(), kBottom);
+
+    QListWidget& list = listOf(panel);
+    ASSERT_EQ(list.count(), 2);
+    EXPECT_EQ(list.item(0)->text(), "Top");
+    EXPECT_EQ(list.item(0)->checkState(), Qt::Unchecked);
+    EXPECT_EQ(list.item(1)->text(), "Bottom");
+    EXPECT_EQ(list.item(1)->checkState(), Qt::Checked);
+    // 塗る対象を選び、その不透明度を出す
+    EXPECT_EQ(panel.selectedLayer(), kBottom);
+    EXPECT_EQ(spinOf(panel).value(), 50);
+    EXPECT_EQ(sliderOf(panel).value(), 50);
+    EXPECT_TRUE(events.empty());
+}
+
+TEST(LayerPanelTest, SelectingARowSelectsTheLayer)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    Signals events(panel);
+    listOf(panel).setCurrentRow(0);
+    EXPECT_EQ(events.selected, std::vector<LayerId>{kTop});
+    EXPECT_EQ(spinOf(panel).value(), 100); // 選んだレイヤーの不透明度
+}
+
+TEST(LayerPanelTest, CheckingARowTogglesVisibility)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    Signals events(panel);
+    listOf(panel).item(0)->setCheckState(Qt::Checked);
+    ASSERT_EQ(events.visibility.size(), 1U);
+    EXPECT_EQ(events.visibility[0], std::make_pair(kTop, true));
+    // 名前やアイコンを変えただけでは出さない
+    listOf(panel).item(0)->setText("Renamed");
+    EXPECT_EQ(events.visibility.size(), 1U);
+}
+
+TEST(LayerPanelTest, DraggingTheSliderCommitsOnce)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    Signals events(panel);
+    QSlider& slider = sliderOf(panel);
+
+    slider.setSliderDown(true);
+    constexpr int kFirstPercent = 40;
+    constexpr int kLastPercent = 30;
+    slider.setSliderPosition(kFirstPercent);
+    slider.setSliderPosition(kLastPercent);
+    slider.setSliderDown(false); // 離す
+
+    ASSERT_EQ(events.previewed.size(), 2U);
+    EXPECT_EQ(events.previewed[0].first, kBottom);
+    EXPECT_FLOAT_EQ(events.previewed[1].second, 0.3F);
+    // 履歴に入れるのは離したときの 1 回だけ
+    ASSERT_EQ(events.changed.size(), 1U);
+    EXPECT_EQ(events.changed[0].first, kBottom);
+    EXPECT_FLOAT_EQ(events.changed[0].second, 0.3F);
+    EXPECT_EQ(spinOf(panel).value(), 30);
+}
+
+TEST(LayerPanelTest, KeyboardAndSpinBoxChangesCommitEachTime)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    Signals events(panel);
+    constexpr int kSliderPercent = 60;
+    constexpr int kSpinPercent = 25;
+    sliderOf(panel).setValue(kSliderPercent); // キーボードや溝のクリック
+    spinOf(panel).setValue(kSpinPercent);
+    EXPECT_TRUE(events.previewed.empty());
+    ASSERT_EQ(events.changed.size(), 2U);
+    EXPECT_FLOAT_EQ(events.changed[0].second, 0.6F);
+    EXPECT_FLOAT_EQ(events.changed[1].second, 0.25F);
+    EXPECT_EQ(sliderOf(panel).value(), 25);
+}
+
+TEST(LayerPanelTest, NoSelectionDisablesOpacity)
+{
+    LayerPanel panel;
+    panel.setLayers({}, LayerId{});
+    EXPECT_EQ(listOf(panel).count(), 0);
+    EXPECT_EQ(panel.selectedLayer(), LayerId{});
+    EXPECT_FALSE(sliderOf(panel).isEnabled());
+    EXPECT_FALSE(spinOf(panel).isEnabled());
+}
+
+TEST(LayerPanelTest, ThumbnailIsKeptAcrossUpdates)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    const QImage blank = listOf(panel).item(1)->icon().pixmap(48).toImage();
+
+    // 赤一色のサムネイルを出すと、アイコンが変わる。出し直しても覚えている
+    constexpr std::uint32_t kSize = 4;
+    ppa3d::core::ImageRgba8 red{.width = kSize, .height = kSize, .pixels = {}};
+    for (std::size_t i = 0; i < std::size_t{kSize} * kSize; ++i) {
+        red.pixels.insert(red.pixels.end(), {kFull, 0, 0, kFull});
+    }
+    panel.setThumbnail(kBottom, red);
+    const QImage painted = listOf(panel).item(1)->icon().pixmap(48).toImage();
+    EXPECT_NE(painted, blank);
+    panel.setLayers(twoRows(), kTop);
+    EXPECT_EQ(listOf(panel).item(1)->icon().pixmap(48).toImage(), painted);
+
+    // 捨てると空に戻る
+    panel.clearThumbnails();
+    EXPECT_EQ(listOf(panel).item(1)->icon().pixmap(48).toImage(), blank);
+}

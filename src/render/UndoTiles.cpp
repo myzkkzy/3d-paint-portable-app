@@ -173,7 +173,7 @@ void UndoTiles::recordRequests(rhi::CommandList& commands,
             commands.copyBufferToTexture(request.after ? set.after : set.before,
                                          texture,
                                          set.regions);
-            mark_dirty(set.textureSet);
+            mark_dirty(set.textureSet, set.layer);
         }
         touch(entry);
     }
