@@ -1,14 +1,18 @@
 // レイヤーパネル（#91、ADR-055）。画面は出さない（QT_QPA_PLATFORM=offscreen。tests/CMakeLists.txt）
 
 #include "app/LayerPanel.h"
+#include "app/BrushPanel.h"
 #include "core/Document.h"
 #include "core/Image.h"
 
 #include <gtest/gtest.h>
 
+#include <QApplication>
 #include <QComboBox>
+#include <QDockWidget>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QMainWindow>
 #include <QObject>
 #include <QSlider>
 #include <QSpinBox>
@@ -243,4 +247,42 @@ TEST(LayerPanelTest, BlendModeFollowsTheSelectionAndCommitsOnChange)
     panel.setLayers({}, LayerId{});
     EXPECT_FALSE(blend.isEnabled());
     EXPECT_EQ(events.modes.size(), 1U);
+}
+
+TEST(LayerPanelTest, LayersGetTheSpareHeightBelowTheBrushPanel)
+{
+    // #201：MainWindow と同じく、右のドックに Brush パネルと Layers パネルを縦に並べる。
+    // 既定のウィンドウの大きさ（1280 × 800）で、Brush パネルは中身の高さまでで、レイヤーが 3 行以上切れずに見える
+    constexpr int kWidth = 1280;
+    constexpr int kHeight = 800;
+    constexpr int kVisibleRows = 3;
+    constexpr int kLayerCount = 5;
+    QMainWindow window;
+    window.setCentralWidget(new QWidget(&window));
+    auto* brush = new ppa3d::app::BrushPanel(&window);
+    auto* brush_dock = new QDockWidget("Brush", &window);
+    brush_dock->setWidget(brush);
+    window.addDockWidget(Qt::RightDockWidgetArea, brush_dock);
+    auto* layers = new LayerPanel(&window);
+    auto* layer_dock = new QDockWidget("Layers", &window);
+    layer_dock->setWidget(layers);
+    window.addDockWidget(Qt::RightDockWidgetArea, layer_dock);
+
+    std::vector<LayerRow> rows;
+    for (int i = 1; i <= kLayerCount; ++i) {
+        rows.push_back(LayerRow{.id = LayerId{static_cast<std::uint32_t>(i)},
+                                .name = QString("Layer %1").arg(i),
+                                .painted = false});
+    }
+    layers->setLayers(rows, LayerId{1});
+    window.resize(kWidth, kHeight);
+    window.show();
+    QApplication::processEvents();
+
+    EXPECT_LE(brush->height(), brush->sizeHint().height());
+    const QListWidget& list = listOf(*layers);
+    const int row_height = list.sizeHintForRow(0);
+    ASSERT_GT(row_height, 0);
+    EXPECT_GE(list.viewport()->height(), row_height * kVisibleRows)
+        << "list " << list.viewport()->height() << " px, row " << row_height << " px";
 }
