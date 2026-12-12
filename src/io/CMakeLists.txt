@@ -1,6 +1,6 @@
 # io: ファイルの読み書き（ADR-006）。Qt にも Vulkan にも依存しない
 #   assimp は PRIVATE でリンクし、ヘッダを io/ の外に出さない（aiScene は AssimpImporter.cpp の中だけ）
-#   stb_image_write も PRIVATE（PngWriter.cpp の中だけ。ADR-048）
+#   stb_image_write も PRIVATE（PngWriter.cpp の中だけ。ADR-048）。stb_image も PRIVATE（ProjectReader.cpp の中だけ。ADR-058）
 #   プロジェクトファイルの zip（kubazip）と JSON（nlohmann-json）も PRIVATE（ADR-057）
 find_package(assimp CONFIG REQUIRED)
 find_package(Stb REQUIRED)
@@ -17,6 +17,14 @@ if(MSVC)
     target_compile_options(ppa3d_stb_image_write PRIVATE /utf-8)  # コメントが日本語なので
 endif()
 
+# 読む側（StbImage.c。PNG だけ）。プロジェクトを開くのと、テストで PNG を読むのに使う
+add_library(ppa3d_stb_image STATIC StbImage.c)
+set_target_properties(ppa3d_stb_image PROPERTIES AUTOMOC OFF)
+target_include_directories(ppa3d_stb_image SYSTEM PUBLIC ${Stb_INCLUDE_DIR})
+if(MSVC)
+    target_compile_options(ppa3d_stb_image PRIVATE /utf-8)
+endif()
+
 add_library(ppa3d_io STATIC
     AssimpImporter.h
     AssimpImporter.cpp
@@ -25,6 +33,8 @@ add_library(ppa3d_io STATIC
     PngWriter.cpp
     ProjectJson.h
     ProjectJson.cpp
+    ProjectReader.h
+    ProjectReader.cpp
     ProjectWriter.h
     ProjectWriter.cpp
 )
@@ -33,7 +43,8 @@ add_library(ppa3d::io ALIAS ppa3d_io)
 target_include_directories(ppa3d_io PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(ppa3d_io
     PUBLIC ppa3d::core
-    PRIVATE assimp::assimp ppa3d_stb_image_write zip::zip nlohmann_json::nlohmann_json
+    PRIVATE assimp::assimp ppa3d_stb_image_write ppa3d_stb_image zip::zip
+            nlohmann_json::nlohmann_json
             ppa3d_compile_options)
 # 暗黙の型変換を使わない（型の誤りをコンパイルで見つける。ADR-057）
 target_compile_definitions(ppa3d_io PRIVATE JSON_USE_IMPLICIT_CONVERSIONS=0)

@@ -38,6 +38,7 @@ add_executable(ppa3d_io_tests
     io/AssimpImporterTest.cpp
     io/PngWriterTest.cpp
     io/ProjectJsonTest.cpp
+    io/ProjectReaderTest.cpp
     io/ProjectWriterTest.cpp
 )
 target_compile_definitions(ppa3d_io_tests PRIVATE
@@ -48,7 +49,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(ppa3d_io_tests PRIVATE
     ppa3d::io
     ppa3d_render_test_support
-    ppa3d_stb
+    ppa3d_stb_image
     zip::zip
     nlohmann_json::nlohmann_json
     GTest::gtest_main
@@ -95,16 +96,7 @@ gtest_discover_tests(ppa3d_rhi_vulkan_gpu_tests PROPERTIES LABELS "gpu")
 
 # render：描画テストの道具（#28、ADR-021）
 #   Image：PNG の読み書きと比較（GPU 不要）。OffscreenRenderer：オフスクリーンに描いて読み戻す（テスト専用）
-#   stb_image（読む側。テストだけで使う）の実装は C の小さなライブラリでビルドする（StbImage.c）。自前のコードではないので、
-#   C++ のコンパイル設定（ppa3d_compile_options）を付けず、clang-tidy の対象（.cpp）からも外れる
-find_package(Stb REQUIRED)
-add_library(ppa3d_stb STATIC render/StbImage.c)
-set_target_properties(ppa3d_stb PROPERTIES AUTOMOC OFF)  # Qt を使わない C のライブラリ
-# stb のヘッダは外部のヘッダとして扱い、警告を出さない（vcpkg のほかのヘッダと同じ）
-target_include_directories(ppa3d_stb SYSTEM PUBLIC ${Stb_INCLUDE_DIR})
-if(MSVC)
-    target_compile_options(ppa3d_stb PRIVATE /utf-8)  # コメントが日本語なので
-endif()
+#   PNG の読み書きは、本体と同じ stb の実装（src/io の ppa3d_stb_image・ppa3d_stb_image_write）を使う
 
 add_library(ppa3d_render_test_support STATIC
     render/Image.h
@@ -115,7 +107,7 @@ add_library(ppa3d_render_test_support STATIC
 target_include_directories(ppa3d_render_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ppa3d_render_test_support
     PUBLIC ppa3d::rhi_vulkan
-    PRIVATE ppa3d_stb ppa3d_stb_image_write ppa3d_compile_options)
+    PRIVATE ppa3d_stb_image ppa3d_stb_image_write ppa3d_compile_options)
 
 # render：画像の比較の規則（GPU 不要）。CI でも実行する
 add_executable(ppa3d_render_tests
@@ -180,6 +172,7 @@ add_executable(ppa3d_app_tests
     app/LayerPanelTest.cpp
     app/TextureExporterTest.cpp
     app/ProjectSaverTest.cpp
+    app/ProjectLoaderTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.h
@@ -190,6 +183,8 @@ add_executable(ppa3d_app_tests
     ${CMAKE_SOURCE_DIR}/src/app/LayerPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ProjectLoader.h
+    ${CMAKE_SOURCE_DIR}/src/app/ProjectLoader.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ProjectSaver.h
     ${CMAKE_SOURCE_DIR}/src/app/ProjectSaver.cpp
 )
