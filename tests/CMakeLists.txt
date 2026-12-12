@@ -37,12 +37,20 @@ gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 add_executable(ppa3d_io_tests
     io/AssimpImporterTest.cpp
     io/PngWriterTest.cpp
+    io/ProjectJsonTest.cpp
+    io/ProjectWriterTest.cpp
 )
 target_compile_definitions(ppa3d_io_tests PRIVATE
     PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test")
+# 書いたプロジェクトファイルを読み直して確かめるため、zip・JSON・PNG を読むライブラリを直接使う
+find_package(zip CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(ppa3d_io_tests PRIVATE
     ppa3d::io
     ppa3d_render_test_support
+    ppa3d_stb
+    zip::zip
+    nlohmann_json::nlohmann_json
     GTest::gtest_main
     ppa3d_compile_options)
 gtest_discover_tests(ppa3d_io_tests PROPERTIES LABELS "io")

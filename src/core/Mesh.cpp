@@ -1,6 +1,7 @@
 #include "core/Mesh.h"
 
 #include <glm/common.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <cstddef>
@@ -17,6 +18,19 @@ Bounds computeBounds(const Mesh& mesh) noexcept
     for (const glm::vec3& position : mesh.positions) {
         bounds.min = glm::min(bounds.min, position);
         bounds.max = glm::max(bounds.max, position);
+    }
+    return bounds;
+}
+
+UvBounds computeUvBounds(const Mesh& mesh) noexcept
+{
+    if (mesh.uvs.empty()) {
+        return UvBounds{};
+    }
+    UvBounds bounds{.min = mesh.uvs.front(), .max = mesh.uvs.front()};
+    for (const glm::vec2& coordinate : mesh.uvs) {
+        bounds.min = glm::min(bounds.min, coordinate);
+        bounds.max = glm::max(bounds.max, coordinate);
     }
     return bounds;
 }
