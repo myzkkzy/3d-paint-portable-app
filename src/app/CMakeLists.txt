@@ -16,6 +16,8 @@ qt_add_executable(ppa3d_app
     QtLogBridge.cpp
     TextureExporter.h
     TextureExporter.cpp
+    ProjectLoader.h
+    ProjectLoader.cpp
     ProjectSaver.h
     ProjectSaver.cpp
 )

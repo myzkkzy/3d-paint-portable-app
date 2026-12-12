@@ -308,6 +308,12 @@ int run(int argc, char** argv)
                            return vulkan.mesh->paintTextures().pollLayer(layer, channel);
                        },
                    .cancel = [&vulkan] { vulkan.mesh->paintTextures().cancelLayerRead(); }},
+                .uploadLayer =
+                    [&vulkan](ppa3d::core::LayerId layer,
+                              ppa3d::core::Channel channel,
+                              const ppa3d::core::TextureImage& image) {
+                        return vulkan.mesh->paintTextures().uploadLayer(layer, channel, image);
+                    },
                 .maxTextureSize = vulkan.device->maxTextureDimension()};
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()),
                                           surface_factory,
