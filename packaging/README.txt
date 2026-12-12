@@ -21,6 +21,7 @@
   2. 左ドラッグ                モデルに塗る（色や大きさは右の Brush パネル）
   3. File > Export Textures... PNG に書き出す
   4. File > Save               作業の途中をプロジェクトファイル（.3dppa）に保存する
+                               （続きは File > Open... でプロジェクトファイルを開く）
   （レイヤーの一覧・表示・不透明度・ブレンドモードは右の Layers パネル）
 
   中ドラッグ、Alt + 左ドラッグ     視点を回す
@@ -33,7 +34,7 @@
   Ctrl + Shift + N                 新しいレイヤー（消すのは Layer > Delete Layer）
 
 ■ 今の版の制限
-  - 保存したプロジェクトファイルを開く機能はまだありません。
+  - 元に戻す履歴は、プロジェクトファイルに保存しません。
   - 終了するときや別のモデルを開くときに、確認は出ません。
     先に保存するか、PNG に書き出してください。
   - モデルに付いているテクスチャは読み込みません。
@@ -67,6 +68,7 @@ How to use
   2. Left drag                 Paint (set color and size in the Brush panel)
   3. File > Export Textures... Export PNG files
   4. File > Save               Save your work to a project file (.3dppa)
+                               (open it again with File > Open...)
 
   Middle drag, Alt + left drag     Orbit
   Right drag, Shift + middle drag  Pan
@@ -78,7 +80,7 @@ How to use
   Ctrl + Shift + N                 New layer (Layer > Delete Layer deletes it)
 
 Limitations of this version
-  - Saved project files cannot be opened yet.
+  - The undo history is not saved in project files.
   - There is no confirmation when you exit or open another model.
     Save or export your textures first.
   - Textures that come with the model are not loaded.

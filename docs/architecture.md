@@ -166,7 +166,7 @@ viewport が `FrameDesc::timingId` に番号を付けて描き、`rhi::Surface::
 
 名前は保存ダイアログで 1 つ選び、マテリアルが複数なら「名前_マテリアル名.png」にする（`app/ExportNames`）。最後に書き出したフォルダは `settings.ini` の `paths/lastExportFolder`。書き出しの間は進み具合のダイアログで操作を止める（取り消せる）。
 
-### 5.4 プロジェクトファイル（ADR-014、ADR-057）
+### 5.4 プロジェクトファイル（ADR-014、ADR-057、ADR-058）
 
 拡張子 `.3dppa` の zip（すべて無圧縮で格納）。`project.json`（形式バージョン・モデルの相対パスと絶対パス・テクスチャセットとレイヤーの設定）、`layers/<ID>/<チャンネル>.png`（確保済みのチャンネルの画素をテクスチャの形式のまま）、`thumbnail.png` を入れる。
 zip は kubazip、JSON は nlohmann-json で、どちらも `io/` の中だけで使う。画素は書き出し（5.3）と同じく待たずに読み戻し、一時ファイルに書いてから置き換える。
@@ -179,6 +179,15 @@ zip は kubazip、JSON は nlohmann-json で、どちらも `io/` の中だけ�
 
 保存の間は進み具合のダイアログで操作を止める（取り消せる）。最後に保存したフォルダは `settings.ini` の `paths/lastProjectFolder`。
 PNG にする時間は stb_image_write で、塗ったレイヤー 1 枚が 4K で約 0.9 秒、2K で約 0.25 秒（Release 相当の最適化、#96 で測定）。4K のレイヤーが多いと保存に数十秒かかるので、自動保存（#99）の前に見直す（ADR-057 の対策）。
+
+「ファイル > 開く」で `.3dppa` を選ぶと、プロジェクトを開く（#97、ADR-058）。前の作業は、開けると分かるまで捨てない。
+
+1. `io::ProjectReader::open` で `project.json` を読み（`io::parseProjectJson`。ADR-057 の読み込みの決まり）、確保済みのチャンネルの PNG がすべてあり、見出しの大きさが合うかまで確かめる
+2. モデルを探す（`io::locateModel`：相対パス → 絶対パス）。無ければ場所を尋ねる。読み込んだモデルが塗れない・マテリアルが合わない・解像度が GPU の上限を超えるなら開かない。頂点数か UV の範囲が保存したときと違えば、開くかを尋ねる
+3. モデルを表示して前のドキュメントを捨て、`core::Document::restore` で保存した構造のドキュメントを作る
+4. `app::ProjectLoader` が、画像を 1 枚ずつ別のスレッドで画素に戻し（`ProjectReader::readImage`。stb_image）、UI のスレッドで `PaintTextures::uploadLayer` で GPU に送る（完了を待つ）。終わったら合成とサムネイルを作り直す
+
+4 で失敗・取り消しをしたら、モデルだけを開いたときと同じ新しいドキュメントにする。PNG を読む stb_image の実装は `io/StbImage.c` に 1 つだけ置き、PNG だけ・大きさ 8192 までに絞る（テストも同じものを使う）。
 
 ## 6. ログ（ADR-016）
 
@@ -227,7 +236,7 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 
 描画（`render::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4、タンジェントは M6 の法線マップで使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
 
-「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。読み込んだら、そのモデルで新しいドキュメントを作る（5.1、ADR-038）。
+「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び（拡張子が `.3dppa` ならプロジェクトを開く。5.4、ADR-058）、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。読み込んだら、そのモデルで新しいドキュメントを作る（5.1、ADR-038）。
 
 ## 8. 依存ライブラリ
 
