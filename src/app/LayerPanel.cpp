@@ -19,6 +19,7 @@
 #include <QRgb>
 #include <QSignalBlocker>
 #include <QSize>
+#include <QSizePolicy>
 #include <QSlider>
 #include <QSpinBox>
 #include <QToolButton>
@@ -75,6 +76,8 @@ LayerPanel::LayerPanel(QWidget* parent)
     , m_deleteButton(new QToolButton(this))
 {
     auto* layout = new QVBoxLayout(this);
+    // 余った高さは一覧に回す（右のドックで Brush パネルと並ぶとき。#201）
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
 
     m_list->setObjectName("layerList");
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);

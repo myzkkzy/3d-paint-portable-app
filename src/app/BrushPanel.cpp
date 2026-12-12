@@ -11,6 +11,7 @@
 #include <QPalette>
 #include <QRegularExpression>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -141,7 +142,8 @@ BrushPanel::BrushPanel(QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(m_colorPicker);
     layout->addLayout(form);
-    layout->addStretch(1);
+    // 縦は中身の高さより広げない。同じドックの領域の余った高さは、下の Layers パネルに回す（#201）
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
     setBrush(m_brush);
 
