@@ -63,7 +63,7 @@ src/render    レンダラー       → rhi, core（Qt・Vulkan ヘッダ禁止�
 src/rhi       RHI 抽象         → core（Qt・Vulkan ヘッダ禁止）
 src/rhi/vulkan Vulkan 実装     → rhi, volk, VMA（Qt 禁止）
 src/core      ドメイン         → 標準ライブラリ, glm のみ（例外：ログの窓口 Log.cpp だけが spdlog、タンジェントの計算 Tangents.cpp だけが mikktspace を使う。ADR-016、ADR-034）
-src/io        読み書き         → core, assimp, stb（Qt・Vulkan 禁止）
+src/io        読み書き         → core, assimp, stb, kubazip, nlohmann-json（Qt・Vulkan 禁止）
 shaders/      GLSL（glslc で SPIR-V に変換）
 tests/        GoogleTest
 third_party/  vcpkg にない依存（原則使わない。追加時は ADR を書く）
