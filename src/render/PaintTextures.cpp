@@ -908,6 +908,38 @@ void PaintTextures::cancelCompositeRead() noexcept
     m_compositeRead = rhi::ReadbackHandle{};
 }
 
+bool PaintTextures::uploadLayer(core::LayerId layer_id,
+                                core::Channel channel,
+                                const core::TextureImage& image)
+{
+    const std::optional<std::size_t> texture_set = m_document != nullptr
+                                                       ? m_document->textureSetOf(layer_id)
+                                                       : std::nullopt;
+    const std::uint32_t size = documentTextureSize();
+    const core::ChannelFormat format = core::channelFormat(channel);
+    const std::size_t bytes = std::size_t{size} * size * core::bytesPerTexel(format);
+    if (!texture_set || image.format != format || image.width != size || image.height != size
+        || image.pixels.size() != bytes) {
+        log::error(kLogCategory,
+                   "Cannot upload layer {} {}: the layer or the image does not match the document",
+                   static_cast<std::uint32_t>(layer_id),
+                   core::channelName(channel));
+        return false;
+    }
+    const rhi::TextureHandle texture = ensureLayerTexture(layer_id, channel);
+    if (!texture.valid()
+        || !m_device->uploadTexture(texture, std::as_bytes(std::span(image.pixels)))) {
+        log::error(kLogCategory,
+                   "Cannot upload layer {} {}",
+                   static_cast<std::uint32_t>(layer_id),
+                   core::channelName(channel));
+        return false;
+    }
+    markDirty(*texture_set);
+    markThumbnailDirty(layer_id);
+    return true;
+}
+
 LayerRead PaintTextures::pollLayer(core::LayerId layer_id, core::Channel channel)
 {
     const LayerKey key{layer_id, channel};

@@ -944,6 +944,61 @@ TEST(PaintStrokeTest, SavingReadsTheLayerTextureAsItIs)
     EXPECT_TRUE(scene.finish()); // 読んでいる途中で壊しても、Validation Layer の問題は出ない
 }
 
+TEST(PaintStrokeTest, OpeningUploadsTheLayerTextureAsItIs)
+{
+    // プロジェクトを開く（#97、ADR-058）：保存した画素をレイヤーのテクスチャに送り、そのまま読めて合成にも出る
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    const ppa3d::core::LayerId layer = scene.document().textureSets().at(0).activeLayer;
+    scene.document().findLayer(layer)->allocate(Channel::BaseColor);
+    scene.document().findLayer(layer)->allocate(Channel::Roughness);
+    const std::uint32_t size = scene.paintTextures().documentTextureSize();
+    const auto make_image = [size](Channel channel, std::uint8_t red) {
+        ppa3d::core::TextureImage image{.format = ppa3d::core::channelFormat(channel),
+                                        .width = size,
+                                        .height = size,
+                                        .pixels = {}};
+        const std::uint32_t texel = ppa3d::core::bytesPerTexel(image.format);
+        image.pixels.resize(std::size_t{size} * size * texel);
+        for (std::size_t i = 0; i < image.pixels.size(); i += texel) {
+            image.pixels[i] = red;
+            if (texel == kBytesPerTexel) {
+                constexpr std::uint8_t kOpaqueAlpha = 255;
+                image.pixels[i + 3] = kOpaqueAlpha;
+            }
+        }
+        return image;
+    };
+    constexpr std::uint8_t kSrgbHalf = 188;
+    constexpr std::uint8_t kRoughness = 77;
+    const ppa3d::core::TextureImage base_color = make_image(Channel::BaseColor, kSrgbHalf);
+    const ppa3d::core::TextureImage roughness = make_image(Channel::Roughness, kRoughness);
+    ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, Channel::BaseColor, base_color));
+    ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, Channel::Roughness, roughness));
+    // 形式・大きさが違う画像、ドキュメントに無いレイヤーは送らない
+    EXPECT_FALSE(scene.paintTextures().uploadLayer(layer, Channel::BaseColor, roughness));
+    ppa3d::core::TextureImage small = base_color;
+    small.width = size / 2;
+    EXPECT_FALSE(scene.paintTextures().uploadLayer(layer, Channel::BaseColor, small));
+    EXPECT_FALSE(
+        scene.paintTextures().uploadLayer(ppa3d::core::LayerId{99}, Channel::BaseColor, base_color));
+
+    static_cast<void>(scene.render(Camera{}));
+    const ppa3d::render::LayerRead read_color = scene.readLayer(layer, Channel::BaseColor);
+    ASSERT_EQ(read_color.status, ReadbackStatus::Ready);
+    EXPECT_EQ(read_color.image.pixels, base_color.pixels);
+    const ppa3d::render::LayerRead read_roughness = scene.readLayer(layer, Channel::Roughness);
+    ASSERT_EQ(read_roughness.status, ReadbackStatus::Ready);
+    EXPECT_EQ(read_roughness.image.pixels, roughness.pixels);
+
+    // 合成のテクスチャ（ベースカラー）にも、送った色が出る
+    const CompositeRead composite = scene.readComposite(0);
+    ASSERT_EQ(composite.status, ReadbackStatus::Ready);
+    constexpr std::size_t kInside = (std::size_t{128} * 256) + 64; // 左のアイランドの中
+    EXPECT_NEAR(composite.image.pixels.at(kInside * kBytesPerTexel), kSrgbHalf, 1);
+    EXPECT_TRUE(scene.finish());
+}
+
 TEST(PaintStrokeTest, UndoAndRedoRestoreTheLayerExactly)
 {
     // タイルの Undo（#89、ADR-053）：取り消し・やり直しで、合成の結果が 1 段も違わずに戻る
