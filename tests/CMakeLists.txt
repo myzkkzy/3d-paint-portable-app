@@ -179,6 +179,7 @@ add_executable(ppa3d_app_tests
     app/ExportNamesTest.cpp
     app/LayerPanelTest.cpp
     app/TextureExporterTest.cpp
+    app/ProjectSaverTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.h
@@ -189,12 +190,15 @@ add_executable(ppa3d_app_tests
     ${CMAKE_SOURCE_DIR}/src/app/LayerPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ProjectSaver.h
+    ${CMAKE_SOURCE_DIR}/src/app/ProjectSaver.cpp
 )
 target_link_libraries(ppa3d_app_tests PRIVATE
     ppa3d::core
     ppa3d::io
     ppa3d::render
     Qt6::Widgets
+    zip::zip  # 保存したプロジェクトファイルの中身を確かめる
     GTest::gtest
     ppa3d_compile_options)
 add_test(NAME AppWidgetTests COMMAND ppa3d_app_tests)

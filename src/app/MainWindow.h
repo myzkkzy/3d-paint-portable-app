@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/ProjectSaver.h"
 #include "app/TextureExporter.h"
 #include "core/Command.h"
 #include "core/Document.h"
@@ -66,6 +67,8 @@ struct RenderLink
     std::function<render::ThumbnailPoll()> pollThumbnails;
     /// 書き出すテクスチャを GPU から読む（#86）
     TextureReader textureReader;
+    /// 保存するレイヤーのテクスチャを GPU から読む（#96）
+    LayerReader layerReader;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
     std::uint32_t maxTextureSize = 0;
 };
@@ -144,8 +147,18 @@ private:
     [[nodiscard]] bool confirmOverwrite(const QStringList& paths);
     /// 書き出しの結果を知らせ、後片付けをする
     void finishExport(TextureExporter::Outcome outcome);
-    /// 書き出せるとき（ドキュメントがあり、書き出しの途中でない）だけメニューを有効にする
-    void updateExportAction();
+    /// 「ファイル > 保存」（#96、F-12）。まだ保存していなければ「名前を付けて保存」と同じ
+    void saveProject();
+    /// 「ファイル > 名前を付けて保存」：保存先を選んで保存する
+    void saveProjectAs();
+    /// path にプロジェクトを保存し始める（進み具合のダイアログで操作を止める。ADR-057）
+    void startSave(const QString& path);
+    /// 保存の結果を知らせ、後片付けをする
+    void finishSave(ProjectSaver::Outcome outcome);
+    /// 書き出し・保存ができるとき（ドキュメントがあり、書き出しも保存もしていない）だけメニューを有効にする
+    void updateFileActions();
+    /// ウィンドウのタイトルを、保存したプロジェクト（無ければモデル）のファイル名にする
+    void updateWindowTitle();
     /// 読み込んだモデルの UV の検査の結果をログに書き、問題があれば警告する（#73、F-21）
     void reportUvProblems(const QString& file_name, const core::UvReport& report);
     /// settings.ini の既定のテクスチャ解像度（無い・読めなければ 2K。ADR-038）
@@ -178,6 +191,16 @@ private:
     QAction* m_deleteLayerAction = nullptr;
     /// 開いているモデルのファイル名（拡張子なし）。書き出すファイルの名前の初期値
     QString m_modelName;
+    /// 開いているモデルの絶対パスと、保存したときに比べる頂点数・UV の範囲（ADR-057）
+    QString m_modelPath;
+    std::size_t m_modelVertexCount = 0;
+    core::UvBounds m_modelUvBounds;
+    /// 最後に保存したプロジェクトファイル（まだ保存していなければ空）
+    QString m_projectPath;
+    QAction* m_saveAction = nullptr;
+    QAction* m_saveAsAction = nullptr;
+    /// 保存の途中なら、その進行（親子関係で所有する）
+    ProjectSaver* m_saver = nullptr;
     QAction* m_exportAction = nullptr;
     /// 書き出しの途中だけある（親子関係で所有する）
     TextureExporter* m_exporter = nullptr;

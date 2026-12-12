@@ -4,6 +4,7 @@
 #include "app/ExportNames.h"
 #include "app/LayerPanel.h"
 #include "app/PortableSettings.h"
+#include "app/ProjectSaver.h"
 #include "app/TextureExporter.h"
 #include "core/Bounds.h"
 #include "core/Brush.h"
@@ -17,9 +18,12 @@
 #include "core/NewDocument.h"
 #include "core/StrokeCommand.h"
 #include "core/UvCheck.h"
+#include "core/Version.h"
 #include "io/AssimpImporter.h"
 #include "io/IImporter.h"
 #include "io/PngWriter.h"
+#include "io/ProjectJson.h"
+#include "io/ProjectWriter.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -42,6 +46,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -60,6 +65,8 @@ constexpr int kDefaultHeight = 800;
 constexpr const char* kLastOpenFolderKey = "paths/lastOpenFolder";
 /// settings.ini のキー：最後にテクスチャを書き出したフォルダ
 constexpr const char* kLastExportFolderKey = "paths/lastExportFolder";
+/// settings.ini のキー：最後にプロジェクトを保存したフォルダ（#96）
+constexpr const char* kLastProjectFolderKey = "paths/lastProjectFolder";
 /// settings.ini のキー：新規作成のテクスチャの既定の解像度（"256"〜"8K"。ADR-038）
 constexpr const char* kDefaultTextureResolutionKey = "document/defaultTextureResolution";
 
@@ -119,6 +126,31 @@ QString exportErrorText(io::ExportErrorCode code)
         break;
     }
     return MainWindow::tr("The texture could not be exported. See the log file for details.");
+}
+
+/// プロジェクトの保存に失敗した理由を、利用者向けの文言にする（#96、ADR-011）
+QString projectErrorText(io::ProjectErrorCode code)
+{
+    switch (code) {
+    case io::ProjectErrorCode::CreateFailed:
+        return MainWindow::tr("The file could not be created. Check that the folder exists and "
+                              "that you are allowed to save files in it.");
+    case io::ProjectErrorCode::WriteFailed:
+        return MainWindow::tr("The file could not be written. The disk may be full.");
+    case io::ProjectErrorCode::ReplaceFailed:
+        return MainWindow::tr("The existing file could not be replaced. It may be read-only or "
+                              "open in another application.");
+    case io::ProjectErrorCode::EncodeFailed:
+        return MainWindow::tr("A layer could not be converted to PNG. There may not be enough "
+                              "memory.");
+    case io::ProjectErrorCode::UnsupportedFormat:
+        return MainWindow::tr("A layer has a channel that cannot be saved yet (16-bit height).");
+    case io::ProjectErrorCode::InvalidImage:
+    case io::ProjectErrorCode::NotOpen:
+    case io::ProjectErrorCode::None:
+        break;
+    }
+    return MainWindow::tr("The project could not be saved. See the log file for details.");
 }
 
 /// UV の問題を、利用者向けの文言にする（F-21、ADR-035）。問題が無ければ空
@@ -350,10 +382,19 @@ void MainWindow::createMenus()
     QAction* open_action = file_menu->addAction(tr("&Open..."));
     open_action->setShortcut(QKeySequence::Open);
     connect(open_action, &QAction::triggered, this, &MainWindow::openModel);
+    file_menu->addSeparator();
+    m_saveAction = file_menu->addAction(tr("&Save"));
+    m_saveAction->setShortcut(QKeySequence::Save);
+    connect(m_saveAction, &QAction::triggered, this, &MainWindow::saveProject);
+    m_saveAsAction = file_menu->addAction(tr("Save &As..."));
+    // Windows では QKeySequence::SaveAs に既定のキーが無いので、ほかのアプリの慣習どおりに決める
+    m_saveAsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+    connect(m_saveAsAction, &QAction::triggered, this, &MainWindow::saveProjectAs);
+    file_menu->addSeparator();
     m_exportAction = file_menu->addAction(tr("&Export Textures..."));
     m_exportAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     connect(m_exportAction, &QAction::triggered, this, &MainWindow::exportTextures);
-    updateExportAction();
+    updateFileActions();
     file_menu->addSeparator();
     QAction* quit_action = file_menu->addAction(tr("E&xit"));
     quit_action->setShortcut(QKeySequence::Quit);
@@ -645,7 +686,12 @@ void MainWindow::loadModel(const QString& path)
     m_viewport->setSceneBounds(core::computeBounds(model.mesh)); // 次に描くときにフレーミングする
     // ブラシカーソルの当たり判定（#79、#80）。10 万ポリゴンで Release なら数十 ms（ADR-041）
     m_viewport->setPickingBvh(core::MeshBvh(model.mesh));
-    setWindowTitle(tr("%1 - %2").arg(file_name, QApplication::applicationName()));
+    // 新しいドキュメントは、まだどのプロジェクトファイルにも保存していない
+    m_modelPath = QFileInfo(path).absoluteFilePath();
+    m_modelVertexCount = model.mesh.vertexCount();
+    m_modelUvBounds = core::computeUvBounds(model.mesh);
+    m_projectPath.clear();
+    updateWindowTitle();
 
     // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
     // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
@@ -672,7 +718,7 @@ void MainWindow::loadModel(const QString& path)
     }
     m_viewport->setPaintEnabled(m_document.has_value());
     m_modelName = QFileInfo(path).completeBaseName();
-    updateExportAction();
+    updateFileActions();
     updateUndoActions();
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
@@ -704,7 +750,7 @@ void MainWindow::loadModel(const QString& path)
 
 void MainWindow::exportTextures()
 {
-    if (!m_document || m_exporter != nullptr) {
+    if (!m_document || m_exporter != nullptr || m_saver != nullptr) {
         return;
     }
     QStringList material_names;
@@ -724,7 +770,7 @@ void MainWindow::exportTextures()
     m_settings->sync();
 
     m_exporter = new TextureExporter(m_renderLink.textureReader, paths, this);
-    updateExportAction();
+    updateFileActions();
     // 書き出しの間に塗る・別のモデルを開くと中身がそろわないので、終わるまで操作を止める（取り消せる）
     const auto count = static_cast<int>(paths.size());
     auto* progress = new QProgressDialog(tr("Exporting textures..."),
@@ -799,7 +845,7 @@ void MainWindow::finishExport(TextureExporter::Outcome outcome)
     const io::ExportErrorCode error = m_exporter->writeError().code;
     m_exporter->deleteLater();
     m_exporter = nullptr;
-    updateExportAction();
+    updateFileActions();
 
     switch (outcome) {
     case TextureExporter::Outcome::Saved:
@@ -822,9 +868,179 @@ void MainWindow::finishExport(TextureExporter::Outcome outcome)
                          tr("Failed to export \"%1\".\n\n%2").arg(file_name, reason));
 }
 
-void MainWindow::updateExportAction()
+void MainWindow::saveProject()
 {
-    m_exportAction->setEnabled(m_document.has_value() && m_exporter == nullptr);
+    if (m_projectPath.isEmpty()) {
+        saveProjectAs();
+    } else {
+        startSave(m_projectPath);
+    }
+}
+
+void MainWindow::saveProjectAs()
+{
+    if (!m_document || m_exporter != nullptr || m_saver != nullptr) {
+        return;
+    }
+    m_viewport->flushStroke(); // ドラッグの途中でショートカットを押したときも、そこまでを保存する
+    const QString extension = QString::fromUtf8(io::kProjectExtension);
+    QString suggested = m_projectPath;
+    if (suggested.isEmpty()) {
+        const QString folder = m_settings
+                                   ->value(kLastProjectFolderKey,
+                                           m_settings->value(kLastOpenFolderKey))
+                                   .toString();
+        suggested = QDir(folder).filePath(m_modelName + extension);
+    }
+    // OS の標準のダイアログを使う（ADR-029）。今あるファイルを選べば、ダイアログが上書きを確かめる
+    QString path = QFileDialog::getSaveFileName(this,
+                                                tr("Save Project As"),
+                                                suggested,
+                                                tr("3DPPA projects (*%1)").arg(extension));
+    if (path.isEmpty()) {
+        return; // 取り消した
+    }
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+        path += extension;
+        // 拡張子を足した名前はダイアログが確かめていない
+        if (QFileInfo::exists(path)
+            && QMessageBox::warning(this,
+                                    tr("Save Project As"),
+                                    tr("\"%1\" already exists. Do you want to replace it?")
+                                        .arg(QFileInfo(path).fileName()),
+                                    QMessageBox::Yes | QMessageBox::No,
+                                    QMessageBox::No)
+                   != QMessageBox::Yes) {
+            return;
+        }
+    }
+    startSave(path);
+}
+
+void MainWindow::startSave(const QString& path)
+{
+    if (!m_document || m_exporter != nullptr || m_saver != nullptr) {
+        return;
+    }
+    m_viewport->flushStroke();
+    std::string json;
+    std::vector<LayerImageRef> images;
+    try {
+        json = io::makeProjectJson(
+            io::ProjectDescription{.document = &*m_document,
+                                   .model = io::ModelReference{.path = toPath(m_modelPath),
+                                                               .vertexCount = m_modelVertexCount,
+                                                               .uvBounds = m_modelUvBounds},
+                                   .projectPath = toPath(path),
+                                   .appVersion = core::versionString()});
+        // 確保済みのチャンネルの画像を、テクスチャセット・レイヤー（下から）・チャンネルの順に書く
+        for (const core::TextureSet& texture_set : m_document->textureSets()) {
+            for (const core::Layer& layer : texture_set.layers) {
+                for (const core::Channel channel : core::kChannels) {
+                    if (layer.isAllocated(channel)) {
+                        images.push_back(LayerImageRef{.layer = layer.id(), .channel = channel});
+                    }
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        core::log::error("app", "Cannot prepare the project: {}", e.what());
+        QMessageBox::warning(this,
+                             tr("Save Project"),
+                             tr("The project could not be saved. There may not be enough "
+                                "memory."));
+        return;
+    }
+    core::log::info("app",
+                    "Saving the project {} ({} layer images)",
+                    QDir::toNativeSeparators(path).toStdString(),
+                    images.size());
+
+    const auto count = static_cast<int>(images.size());
+    m_saver = new ProjectSaver(m_renderLink.layerReader,
+                               path,
+                               std::move(json),
+                               std::move(images),
+                               this);
+    updateFileActions();
+    // 保存の間に塗る・設定を変えると中身がそろわないので、終わるまで操作を止める（取り消せる。ADR-057）
+    auto* progress = new QProgressDialog(tr("Saving project..."),
+                                         tr("Cancel"),
+                                         0,
+                                         count > 1 ? count : 0, // 1 枚以下なら割合を出せない
+                                         this);
+    progress->setWindowTitle(tr("Save Project"));
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(progress, &QProgressDialog::canceled, m_saver, &ProjectSaver::cancel);
+    if (count > 1) {
+        connect(m_saver, &ProjectSaver::progressed, progress, [progress](std::size_t saved) {
+            progress->setValue(static_cast<int>(saved));
+        });
+    }
+    connect(m_saver, &ProjectSaver::finished, this, [this, progress](auto outcome) {
+        progress->hide();
+        progress->deleteLater();
+        finishSave(outcome);
+    });
+    progress->show();
+    m_viewport->update(); // 塗り終わったストロークの写しと合成が残っていれば、ここで行う
+    m_saver->start();
+}
+
+void MainWindow::finishSave(ProjectSaver::Outcome outcome)
+{
+    const QString path = m_saver->path();
+    const io::ProjectErrorCode error = m_saver->writeError().code;
+    m_saver->deleteLater();
+    m_saver = nullptr;
+    updateFileActions();
+    const QString file_name = QFileInfo(path).fileName();
+
+    switch (outcome) {
+    case ProjectSaver::Outcome::Saved:
+        m_projectPath = path;
+        m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
+        m_settings->sync();
+        updateWindowTitle();
+        statusBar()->showMessage(tr("Saved %1").arg(file_name));
+        return;
+    case ProjectSaver::Outcome::Cancelled:
+        statusBar()->showMessage(tr("Save canceled"));
+        return;
+    case ProjectSaver::Outcome::ReadFailed:
+    case ProjectSaver::Outcome::WriteFailed:
+        break;
+    }
+    const QString reason = outcome == ProjectSaver::Outcome::WriteFailed
+                               ? projectErrorText(error)
+                               : tr("The paint layers could not be read from the GPU. There may "
+                                    "not be enough memory. See the log file for details.");
+    statusBar()->showMessage(tr("Failed to save %1").arg(file_name));
+    QMessageBox::warning(this,
+                         tr("Save Project"),
+                         tr("Failed to save \"%1\". If the file already existed, it was not "
+                            "changed.\n\n%2")
+                             .arg(file_name, reason));
+}
+
+void MainWindow::updateFileActions()
+{
+    const bool idle = m_document.has_value() && m_exporter == nullptr && m_saver == nullptr;
+    m_exportAction->setEnabled(idle);
+    m_saveAction->setEnabled(idle);
+    m_saveAsAction->setEnabled(idle);
+}
+
+void MainWindow::updateWindowTitle()
+{
+    const QString& file = m_projectPath.isEmpty() ? m_modelPath : m_projectPath;
+    if (file.isEmpty()) {
+        setWindowTitle(QApplication::applicationName());
+        return;
+    }
+    setWindowTitle(tr("%1 - %2").arg(QFileInfo(file).fileName(), QApplication::applicationName()));
 }
 
 core::TextureResolution MainWindow::fittedTextureResolution() const
