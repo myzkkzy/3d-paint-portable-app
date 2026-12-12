@@ -34,7 +34,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | モジュール | 依存してよいもの | 依存してはいけないもの |
 |---|---|---|
 | core | 標準ライブラリ、glm（ログの窓口の実装 `Log.cpp` だけ spdlog、タンジェントの計算 `Tangents.cpp` だけ mikktspace） | Qt、Vulkan、その他すべて |
-| io | core、assimp、stb_image(_write) | Qt、Vulkan |
+| io | core、assimp、stb_image(_write)、kubazip、nlohmann-json（プロジェクトファイル。ADR-057） | Qt、Vulkan |
 | rhi | core（数学型のみ） | Qt、Vulkan のヘッダ |
 | rhi/vulkan | rhi、volk、VMA、Vulkan ヘッダ | Qt |
 | render | rhi、core | Vulkan のヘッダ、Qt |
@@ -166,6 +166,11 @@ viewport が `FrameDesc::timingId` に番号を付けて描き、`rhi::Surface::
 
 名前は保存ダイアログで 1 つ選び、マテリアルが複数なら「名前_マテリアル名.png」にする（`app/ExportNames`）。最後に書き出したフォルダは `settings.ini` の `paths/lastExportFolder`。書き出しの間は進み具合のダイアログで操作を止める（取り消せる）。
 
+### 5.4 プロジェクトファイル（ADR-014、ADR-057）
+
+拡張子 `.3dppa` の zip（すべて無圧縮で格納）。`project.json`（形式バージョン・モデルの相対パスと絶対パス・テクスチャセットとレイヤーの設定）、`layers/<ID>/<チャンネル>.png`（確保済みのチャンネルの画素をテクスチャの形式のまま）、`thumbnail.png` を入れる。
+zip は kubazip、JSON は nlohmann-json で、どちらも `io/` の中だけで使う。画素は書き出し（5.3）と同じく待たずに読み戻し、一時ファイルに書いてから置き換える。
+
 ## 6. ログ（ADR-016）
 
 - すべてのモジュールは `core/Log.h` の窓口（`core::log::info("vulkan", "...{}", x)` など）からログを出す。実装は spdlog だが、`core/Log.cpp` の外には見せない
@@ -226,6 +231,8 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 | glm | 数学 | MIT | vcpkg |
 | assimp 6.x | glTF / OBJ / FBX 読込 | BSD-3（依存含め BSD / MIT / ISC） | vcpkg |
 | stb (image / image_write) | 画像入出力 | MIT / Public Domain | vcpkg |
+| kubazip | プロジェクトファイルの zip（`io/` の中だけ。ADR-057）。assimp の依存でもある | MIT | vcpkg |
+| nlohmann-json | プロジェクトファイルの JSON（`io/` の中だけ。ADR-057） | MIT | vcpkg |
 | spdlog | ログ（`core/Log.cpp` の中だけ。ADR-016） | MIT | vcpkg |
 | mikktspace | タンジェントの計算（`core/Tangents.cpp` の中だけ。ADR-034） | zlib 形式 | vcpkg |
 | GoogleTest | 単体テスト | BSD-3 | vcpkg |
@@ -233,5 +240,4 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 vcpkg の依存は triplet `x64-windows-static-md` で**静的リンク**する（CRT は動的）。
 配布物に追加 DLL が増えず、ポータブル配布が簡単になる。Qt だけは LGPL のため動的リンクを維持する。
 
-今後追加を検討しているもの（追加時にこの表と ADR を更新する）：16bit PNG の書き出し（libpng / libspng など）、
-プロジェクトファイルの zip と JSON（miniz、nlohmann-json など）。
+今後追加を検討しているもの（追加時にこの表と ADR を更新する）：16bit PNG の書き出し（libpng / libspng など）。

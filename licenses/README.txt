@@ -40,7 +40,7 @@ header-only). Their license texts are in third-party/<name>.txt.
   assimp                   BSD-3-Clause
     and its dependencies:
     clipper                BSL-1.0       (third-party/polyclipping.txt)
-    kubazip                MIT
+    kubazip                MIT           (also used directly for project files)
     minizip                Zlib
     poly2tri               BSD-3-Clause  (third-party/jhasse-poly2tri.txt)
     pugixml                MIT
@@ -49,6 +49,7 @@ header-only). Their license texts are in third-party/<name>.txt.
     zlib                   Zlib
   glm                      MIT (or Happy Bunny License)
   mikktspace               Zlib-style    (license text in the header)
+  nlohmann-json            MIT
   spdlog                   MIT
   stb                      MIT / Public Domain
   volk                     MIT

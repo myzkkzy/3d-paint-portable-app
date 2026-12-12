@@ -8,7 +8,9 @@
         "assimp",
         "glm",
         "gtest",
+        "kubazip",
         "mikktspace",
+        "nlohmann-json",
         {
             "name": "spdlog",
             "default-features": false
