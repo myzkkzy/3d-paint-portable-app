@@ -12,12 +12,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -344,4 +346,103 @@ TEST(DocumentTest, LayerSettings)
     EXPECT_EQ(layer.name(), "Renamed");
     EXPECT_FALSE(layer.isVisible());
     EXPECT_TRUE(layer.isLocked());
+}
+
+namespace {
+
+/// restore に渡すテクスチャセット（ID のレイヤーを下から並べ、一番上を塗る対象にする）
+ppa3d::core::TextureSet restoredSet(std::uint32_t material, std::initializer_list<std::uint32_t> ids)
+{
+    ppa3d::core::TextureSet set{.materialIndex = material,
+                                .name = "Set " + std::to_string(material),
+                                .baseValues = defaultChannelValues(),
+                                .layers = {},
+                                .activeLayer = {}};
+    for (const std::uint32_t layer_id : ids) {
+        set.layers.emplace_back(LayerId{layer_id}, "Layer " + std::to_string(layer_id));
+        set.activeLayer = LayerId{layer_id};
+    }
+    return set;
+}
+
+/// sets と next_layer_id で作り直せるか
+bool canRestore(std::vector<ppa3d::core::TextureSet> sets, std::uint32_t next_layer_id)
+{
+    return Document::restore(TextureResolution::Size256, std::move(sets), next_layer_id).has_value();
+}
+
+/// 保存されていた次のレイヤーの ID
+constexpr std::uint32_t kSavedNextId = 7;
+
+/// マテリアル 0（レイヤー 1・4。1 を塗る対象にし、設定を変える）と 2（レイヤー無し）を作り直す
+std::optional<Document> restoreTwoSets()
+{
+    std::vector<ppa3d::core::TextureSet> sets{restoredSet(0, {1, 4}), restoredSet(2, {})};
+    sets[0].layers[0].allocate(Channel::BaseColor);
+    sets[0].layers[0].setEnabled(Channel::BaseColor, false);
+    sets[0].layers[1].setBlendMode(BlendMode::Screen);
+    sets[0].activeLayer = LayerId{1};
+    return Document::restore(TextureResolution::Size1K, std::move(sets), kSavedNextId);
+}
+
+} // namespace
+
+TEST(DocumentTest, RestoreKeepsTheSavedStructure)
+{
+    const std::optional<Document> restored = restoreTwoSets();
+    if (!restored) {
+        FAIL() << "restored is empty";
+    }
+    EXPECT_EQ(restored->resolution(), TextureResolution::Size1K);
+    EXPECT_EQ(restored->nextLayerId(), kSavedNextId);
+    ASSERT_EQ(restored->textureSets().size(), 2U);
+    EXPECT_EQ(restored->textureSets()[1].materialIndex, 2U);
+    EXPECT_TRUE(restored->textureSets()[1].layers.empty());
+    EXPECT_EQ(restored->textureSets()[0].activeLayer, LayerId{1});
+}
+
+TEST(DocumentTest, RestoreKeepsTheLayerSettings)
+{
+    const std::optional<Document> restored = restoreTwoSets();
+    if (!restored) {
+        FAIL() << "restored is empty";
+    }
+    const Layer* bottom = restored->findLayer(LayerId{1});
+    const Layer* top = restored->findLayer(LayerId{4});
+    ASSERT_NE(bottom, nullptr);
+    ASSERT_NE(top, nullptr);
+    EXPECT_TRUE(bottom->isAllocated(Channel::BaseColor));
+    EXPECT_FALSE(bottom->isEnabled(Channel::BaseColor));
+    EXPECT_EQ(top->blendMode(), BlendMode::Screen);
+}
+
+TEST(DocumentTest, RestoredDocumentDoesNotReuseIds)
+{
+    std::optional<Document> restored = Document::restore(TextureResolution::Size256,
+                                                         {restoredSet(0, {3})},
+                                                         kSavedNextId);
+    if (!restored) {
+        FAIL() << "restored is empty";
+    }
+    EXPECT_EQ(restored.value().addLayer(0, "New", 1), LayerId{kSavedNextId});
+}
+
+TEST(DocumentTest, RestoreRejectsBrokenLayers)
+{
+    EXPECT_TRUE(canRestore({restoredSet(0, {1, 2})}, 3));
+    EXPECT_FALSE(canRestore({}, 1)); // テクスチャセットが無い
+    EXPECT_FALSE(canRestore({restoredSet(0, {1}), restoredSet(0, {2})}, 3)); // マテリアルが重なる
+    EXPECT_FALSE(canRestore({restoredSet(0, {1}), restoredSet(1, {1})}, 3)); // ID が重なる
+    EXPECT_FALSE(canRestore({restoredSet(0, {0})}, 3));                      // ID が 0
+    EXPECT_FALSE(canRestore({restoredSet(0, {1, 2})}, 2));                   // 次の ID が小さい
+}
+
+TEST(DocumentTest, RestoreChecksTheActiveLayer)
+{
+    std::vector<ppa3d::core::TextureSet> missing_active{restoredSet(0, {1}), restoredSet(1, {2})};
+    missing_active[0].activeLayer = LayerId{2}; // 別のテクスチャセットのレイヤー
+    EXPECT_FALSE(canRestore(std::move(missing_active), 3));
+    std::vector<ppa3d::core::TextureSet> no_active{restoredSet(0, {1})};
+    no_active[0].activeLayer = LayerId{}; // 「無し」は受け付ける
+    EXPECT_TRUE(canRestore(std::move(no_active), 2));
 }

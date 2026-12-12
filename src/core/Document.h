@@ -129,6 +129,14 @@ public:
     [[nodiscard]] static Document create(const NewDocumentPlan& plan,
                                          std::string_view first_layer_name);
 
+    /// 保存した構造からドキュメントを作り直す（プロジェクトを開く。#97、ADR-057）。
+    /// 次のときは nullopt：テクスチャセットが無い・マテリアルの番号が重なっている・
+    /// レイヤーの ID が 0 か重なっている（テクスチャセットをまたいでも）・next_layer_id が ID 以下・
+    /// 塗る対象（activeLayer）がそのテクスチャセットに無い（0 は「無し」として受け付ける）
+    [[nodiscard]] static std::optional<Document> restore(TextureResolution resolution,
+                                                         std::vector<TextureSet> texture_sets,
+                                                         std::uint32_t next_layer_id);
+
     /// すべてのテクスチャに共通の解像度
     [[nodiscard]] TextureResolution resolution() const noexcept { return m_resolution; }
 
