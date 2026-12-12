@@ -171,6 +171,15 @@ viewport が `FrameDesc::timingId` に番号を付けて描き、`rhi::Surface::
 拡張子 `.3dppa` の zip（すべて無圧縮で格納）。`project.json`（形式バージョン・モデルの相対パスと絶対パス・テクスチャセットとレイヤーの設定）、`layers/<ID>/<チャンネル>.png`（確保済みのチャンネルの画素をテクスチャの形式のまま）、`thumbnail.png` を入れる。
 zip は kubazip、JSON は nlohmann-json で、どちらも `io/` の中だけで使う。画素は書き出し（5.3）と同じく待たずに読み戻し、一時ファイルに書いてから置き換える。
 
+「ファイル > 保存 / 名前を付けて保存」（#96）は `app/ProjectSaver` が進める。
+
+1. `io::makeProjectJson` で `project.json` を作り（UI のスレッド）、別のスレッドで `io::ProjectWriter` が一時ファイル（`<名前>.3dppa.tmp`）を開いて書く
+2. 確保済みのチャンネルごとに、`PaintTextures::pollLayer` で読み戻す（塗り終わったストロークを写し終えるまで待つ）。読めた画像（`core::TextureImage`）を別のスレッドで PNG にして zip に足す。一度に持つ画像は 1 枚だけ
+3. `ProjectWriter::commit` で閉じて置き換える。途中で失敗・取り消しをしたら一時ファイルを消し、元のファイルは残す
+
+保存の間は進み具合のダイアログで操作を止める（取り消せる）。最後に保存したフォルダは `settings.ini` の `paths/lastProjectFolder`。
+PNG にする時間は stb_image_write で、塗ったレイヤー 1 枚が 4K で約 0.9 秒、2K で約 0.25 秒（Release 相当の最適化、#96 で測定）。4K のレイヤーが多いと保存に数十秒かかるので、自動保存（#99）の前に見直す（ADR-057 の対策）。
+
 ## 6. ログ（ADR-016）
 
 - すべてのモジュールは `core/Log.h` の窓口（`core::log::info("vulkan", "...{}", x)` など）からログを出す。実装は spdlog だが、`core/Log.cpp` の外には見せない

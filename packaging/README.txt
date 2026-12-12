@@ -20,6 +20,7 @@
   1. File > Open...            UV のあるモデル（glTF / OBJ / FBX）を開く
   2. 左ドラッグ                モデルに塗る（色や大きさは右の Brush パネル）
   3. File > Export Textures... PNG に書き出す
+  4. File > Save               作業の途中をプロジェクトファイル（.3dppa）に保存する
   （レイヤーの一覧・表示・不透明度・ブレンドモードは右の Layers パネル）
 
   中ドラッグ、Alt + 左ドラッグ     視点を回す
@@ -28,12 +29,13 @@
   F                                全体を表示
   [ と ]                           ブラシを小さく・大きく
   Ctrl + Z、Ctrl + Y               元に戻す・やり直す
+  Ctrl + S、Ctrl + Shift + S       保存する・名前を付けて保存する
   Ctrl + Shift + N                 新しいレイヤー（消すのは Layer > Delete Layer）
 
 ■ 今の版の制限
-  - 作業の途中を保存する機能はまだありません。
+  - 保存したプロジェクトファイルを開く機能はまだありません。
   - 終了するときや別のモデルを開くときに、確認は出ません。
-    先に PNG に書き出してください。
+    先に保存するか、PNG に書き出してください。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
   - レイヤーの名前の変更と並べ替えはまだできません。マテリアルが複数ある
@@ -64,6 +66,7 @@ How to use
   1. File > Open...            Open a model with UVs (glTF / OBJ / FBX)
   2. Left drag                 Paint (set color and size in the Brush panel)
   3. File > Export Textures... Export PNG files
+  4. File > Save               Save your work to a project file (.3dppa)
 
   Middle drag, Alt + left drag     Orbit
   Right drag, Shift + middle drag  Pan
@@ -71,16 +74,17 @@ How to use
   F                                Frame all
   [ and ]                          Smaller / larger brush
   Ctrl + Z, Ctrl + Y               Undo / redo
+  Ctrl + S, Ctrl + Shift + S       Save / save as
   Ctrl + Shift + N                 New layer (Layer > Delete Layer deletes it)
 
 Limitations of this version
-  - Work in progress cannot be saved.
+  - Saved project files cannot be opened yet.
   - There is no confirmation when you exit or open another model.
-    Export your textures first.
+    Save or export your textures first.
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
-  - There is no layer panel yet. In a model with several materials, layers
-    are added and deleted only in the first material.
+  - Layers cannot be renamed or reordered yet. In a model with several
+    materials, only the layers of the first material can be edited.
 
 Terms of use
   Free to use. There are no restrictions on the images you create.
