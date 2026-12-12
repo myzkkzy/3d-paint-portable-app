@@ -70,6 +70,14 @@ struct CompositeRead
     core::ImageRgba8 image;
 };
 
+/// レイヤーのテクスチャの読み戻しの途中経過（#96）
+struct LayerRead
+{
+    rhi::ReadbackStatus status = rhi::ReadbackStatus::Pending;
+    /// レイヤーの画素（テクスチャの形式のまま）。status が Ready のときだけ入る
+    core::TextureImage image;
+};
+
 /// レイヤーのテクスチャ・合成のテクスチャを持ち、合成を記録する。Device より先に破棄すること
 class PaintTextures
 {
@@ -189,6 +197,16 @@ public:
     [[nodiscard]] CompositeRead pollComposite(std::size_t texture_set);
     /// 途中の読み戻しをやめる（無ければ何もしない）
     void cancelCompositeRead() noexcept;
+
+    // プロジェクトの保存（#96、ADR-057）
+
+    /// layer_id の channel のテクスチャを CPU に読む。待たないので、Ready か Failed になるまで繰り返し呼ぶ。
+    /// 最初の呼び出しで読み戻しを始める。塗っている途中・合成し直す印が付いていれば（塗り終わったストロークを
+    /// まだテクスチャに写していないかもしれない）、次のフレームが終わるまで始めない。
+    /// 一度に読めるのは 1 つだけ（別のものを渡すと、前の読み戻しはやめる）。テクスチャが無ければ Failed
+    [[nodiscard]] LayerRead pollLayer(core::LayerId layer_id, core::Channel channel);
+    /// 途中の読み戻しをやめる（無ければ何もしない）
+    void cancelLayerRead() noexcept;
 
 private:
     /// マテリアル 1 つ分の合成のテクスチャ
@@ -320,6 +338,9 @@ private:
     /// 途中の読み戻しと、そのテクスチャセットの番号
     rhi::ReadbackHandle m_compositeRead;
     std::size_t m_compositeReadSet = 0;
+    /// 途中のレイヤーの読み戻しと、読んでいるレイヤーとチャンネル
+    rhi::ReadbackHandle m_layerRead;
+    LayerKey m_layerReadKey;
 };
 
 } // namespace ppa3d::render
