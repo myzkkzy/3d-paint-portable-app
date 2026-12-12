@@ -20,6 +20,7 @@ ppa3d_add_shaders(ppa3d_shaders
         mesh.frag
         composite.vert
         composite.frag
+        composite_overlay.frag
         depth.vert
         depth.frag
         paint.vert
@@ -30,7 +31,7 @@ ppa3d_add_shaders(ppa3d_shaders
         thumbnail.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
-target_sources(ppa3d_shaders PRIVATE include/color.glsl include/seam.glsl)
+target_sources(ppa3d_shaders PRIVATE include/color.glsl include/composite_layer.glsl include/seam.glsl)
 
 get_target_property(_ppa3d_shader_outputs ppa3d_shaders PPA3D_SHADER_OUTPUTS)
 install(FILES ${_ppa3d_shader_outputs} DESTINATION shaders)
