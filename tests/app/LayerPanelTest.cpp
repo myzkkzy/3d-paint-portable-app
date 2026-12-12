@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QComboBox>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QObject>
@@ -50,6 +51,11 @@ QSlider& sliderOf(LayerPanel& panel)
     return *panel.findChild<QSlider*>("layerOpacitySlider");
 }
 
+QComboBox& blendOf(LayerPanel& panel)
+{
+    return *panel.findChild<QComboBox*>("layerBlendMode");
+}
+
 QSpinBox& spinOf(LayerPanel& panel)
 {
     return *panel.findChild<QSpinBox*>("layerOpacity");
@@ -62,6 +68,7 @@ struct Signals
     std::vector<std::pair<LayerId, bool>> visibility;
     std::vector<std::pair<LayerId, float>> previewed;
     std::vector<std::pair<LayerId, float>> changed;
+    std::vector<std::pair<LayerId, ppa3d::core::BlendMode>> modes;
 
     explicit Signals(LayerPanel& panel)
     {
@@ -79,11 +86,17 @@ struct Signals
         QObject::connect(&panel, &LayerPanel::opacityChanged, [this](LayerId layer, float opacity) {
             changed.emplace_back(layer, opacity);
         });
+        QObject::connect(&panel,
+                         &LayerPanel::blendModeChanged,
+                         [this](LayerId layer, ppa3d::core::BlendMode mode) {
+                             modes.emplace_back(layer, mode);
+                         });
     }
 
     [[nodiscard]] bool empty() const
     {
-        return selected.empty() && visibility.empty() && previewed.empty() && changed.empty();
+        return selected.empty() && visibility.empty() && previewed.empty() && changed.empty()
+               && modes.empty();
     }
 };
 
@@ -202,4 +215,32 @@ TEST(LayerPanelTest, ThumbnailIsKeptAcrossUpdates)
     // 捨てると空に戻る
     panel.clearThumbnails();
     EXPECT_EQ(listOf(panel).item(1)->icon().pixmap(48).toImage(), blank);
+}
+
+TEST(LayerPanelTest, BlendModeFollowsTheSelectionAndCommitsOnChange)
+{
+    // #92、ADR-056。並びは core::BlendMode の順
+    using ppa3d::core::BlendMode;
+    std::vector<LayerRow> rows = twoRows();
+    rows[1].blendMode = BlendMode::Screen;
+    LayerPanel panel;
+    Signals events(panel);
+    panel.setLayers(rows, kBottom);
+    QComboBox& blend = blendOf(panel);
+    ASSERT_EQ(blend.count(), static_cast<int>(ppa3d::core::kBlendModeCount));
+    EXPECT_EQ(blend.currentIndex(), static_cast<int>(BlendMode::Normal));
+    EXPECT_TRUE(blend.isEnabled());
+
+    // 選ぶと、そのレイヤーのモードを出す（シグナルは選択だけ）
+    listOf(panel).setCurrentRow(0);
+    EXPECT_EQ(blend.currentIndex(), static_cast<int>(BlendMode::Screen));
+    EXPECT_TRUE(events.modes.empty());
+
+    blend.setCurrentIndex(static_cast<int>(BlendMode::Overlay));
+    ASSERT_EQ(events.modes.size(), 1U);
+    EXPECT_EQ(events.modes[0], std::make_pair(kTop, BlendMode::Overlay));
+
+    panel.setLayers({}, LayerId{});
+    EXPECT_FALSE(blend.isEnabled());
+    EXPECT_EQ(events.modes.size(), 1U);
 }

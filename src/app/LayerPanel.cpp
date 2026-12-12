@@ -6,6 +6,7 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QColor>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
@@ -29,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 namespace ppa3d::app {
@@ -66,6 +68,7 @@ core::LayerId layerOf(const QListWidgetItem* item)
 LayerPanel::LayerPanel(QWidget* parent)
     : QWidget(parent)
     , m_list(new QListWidget(this))
+    , m_blendMode(new QComboBox(this))
     , m_opacitySlider(new QSlider(Qt::Horizontal, this))
     , m_opacitySpin(new QSpinBox(this))
     , m_addButton(new QToolButton(this))
@@ -77,6 +80,16 @@ LayerPanel::LayerPanel(QWidget* parent)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setIconSize(QSize(kThumbnailDisplaySize, kThumbnailDisplaySize));
     layout->addWidget(m_list, 1);
+
+    // 並びは core::BlendMode の順（項目の番号がそのまま値）
+    auto* blend_row = new QHBoxLayout;
+    auto* blend_label = new QLabel(tr("Blend"), this);
+    m_blendMode->setObjectName("layerBlendMode");
+    m_blendMode->addItems({tr("Normal"), tr("Multiply"), tr("Screen"), tr("Overlay"), tr("Add")});
+    blend_label->setBuddy(m_blendMode);
+    blend_row->addWidget(blend_label);
+    blend_row->addWidget(m_blendMode, 1);
+    layout->addLayout(blend_row);
 
     auto* opacity_row = new QHBoxLayout;
     auto* opacity_label = new QLabel(tr("Opacity"), this);
@@ -108,6 +121,10 @@ LayerPanel::LayerPanel(QWidget* parent)
             qOverload<int>(&QSpinBox::valueChanged),
             this,
             &LayerPanel::handleSpinValueChanged);
+    connect(m_blendMode,
+            qOverload<int>(&QComboBox::currentIndexChanged),
+            this,
+            &LayerPanel::handleBlendModeChanged);
 
     setLayers({}, core::LayerId{});
 }
@@ -132,9 +149,10 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
     }
     const auto found = std::ranges::find(m_rows, active, &LayerRow::id);
     const bool has_selection = found != m_rows.end();
+    m_blendMode->setEnabled(has_selection);
     m_opacitySlider->setEnabled(has_selection);
     m_opacitySpin->setEnabled(has_selection);
-    showOpacity(has_selection ? toPercent(found->opacity) : kPercentMax);
+    showSettings(has_selection ? &*found : nullptr);
 }
 
 void LayerPanel::setThumbnail(core::LayerId layer, const core::ImageRgba8& image)
@@ -188,7 +206,7 @@ void LayerPanel::handleCurrentItemChanged(QListWidgetItem* current)
     if (found == m_rows.end()) {
         return;
     }
-    showOpacity(toPercent(found->opacity));
+    showSettings(&*found);
     emit layerSelected(layer);
 }
 
@@ -246,12 +264,26 @@ void LayerPanel::handleSpinValueChanged(int value)
     }
 }
 
-void LayerPanel::showOpacity(int percent)
+void LayerPanel::handleBlendModeChanged(int index)
 {
+    if (index < 0 || std::cmp_greater_equal(index, core::kBlendModeCount)) {
+        return;
+    }
+    if (const core::LayerId layer = selectedLayer(); layer != core::LayerId{}) {
+        emit blendModeChanged(layer, static_cast<core::BlendMode>(index));
+    }
+}
+
+void LayerPanel::showSettings(const LayerRow* row)
+{
+    const int percent = row != nullptr ? toPercent(row->opacity) : kPercentMax;
+    const auto mode = row != nullptr ? row->blendMode : core::BlendMode::Normal;
     const QSignalBlocker slider_blocker(m_opacitySlider);
     const QSignalBlocker spin_blocker(m_opacitySpin);
+    const QSignalBlocker blend_blocker(m_blendMode);
     m_opacitySlider->setValue(percent);
     m_opacitySpin->setValue(percent);
+    m_blendMode->setCurrentIndex(static_cast<int>(mode));
 }
 
 QPixmap LayerPanel::thumbnailFor(const LayerRow& row) const
