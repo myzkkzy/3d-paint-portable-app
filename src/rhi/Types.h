@@ -158,6 +158,13 @@ enum class BlendState : std::uint8_t {
     AlphaBlend,
     /// 成分ごとに大きいほうを残す（max(src, dst)。ストロークのマスク。#82）
     Max,
+    // 以下はレイヤーのブレンドモード（#92、ADR-056）。不透明度はどれも AlphaBlend と同じ（a + dst × (1 − a)）
+    /// 色を掛ける（色：src × dst）。シェーダーは mix(1, 色, a) を出す
+    Multiply,
+    /// スクリーン（色：src × (1 − dst) + dst）。シェーダーは 色 × a を出す
+    Screen,
+    /// 足す（色：src + dst）。シェーダーは 色 × a を出す
+    Additive,
 };
 
 struct Extent2D

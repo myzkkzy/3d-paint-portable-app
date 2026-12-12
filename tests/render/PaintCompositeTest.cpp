@@ -19,6 +19,7 @@
 #include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
 #include "render/PaintTextures.h"
+#include "render/ReferenceImage.h"
 #include "rhi/Handle.h"
 #include "rhi/Types.h"
 #include "rhi/VulkanTestSupport.h"
@@ -36,11 +37,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -231,6 +234,26 @@ public:
     [[nodiscard]] Image render(const Camera& camera = Camera{})
     {
         return m_offscreen->render(*m_mesh, kBackground, camera);
+    }
+
+    [[nodiscard]] std::string gpuName() const { return m_device->gpu().name; }
+
+    /// 1 フレーム描いて合成し、書き出しと同じく合成のテクスチャ（テクスチャセット 0）を読み戻す
+    [[nodiscard]] std::optional<Image> readComposite()
+    {
+        static_cast<void>(render());
+        auto& paint = m_mesh->paintTextures();
+        ppa3d::render::CompositeRead read = paint.pollComposite(0);
+        while (read.status == ppa3d::rhi::ReadbackStatus::Pending) {
+            std::this_thread::yield();
+            read = paint.pollComposite(0);
+        }
+        if (read.status != ppa3d::rhi::ReadbackStatus::Ready) {
+            return std::nullopt;
+        }
+        return Image{.width = read.image.width,
+                     .height = read.image.height,
+                     .rgba = std::move(read.image.pixels)};
     }
 
     /// テクスチャセット 0 の layer_index 番目のレイヤーのベースカラーを確保し、texels を入れる
@@ -495,5 +518,148 @@ TEST(PaintCompositeTest, LayerWithoutTextureHasNoThumbnail)
     const ppa3d::render::ThumbnailPoll poll = paint.pollThumbnails();
     EXPECT_TRUE(poll.ready.empty());
     EXPECT_FALSE(poll.pending);
+    EXPECT_TRUE(scene.finish());
+}
+
+namespace {
+
+/// ブレンドモードのテストの、上のレイヤーの色（sRGB）と不透明度
+constexpr Texel kBlendColor{.red = 230, .green = 128, .blue = 40};
+constexpr float kBlendOpacity = 0.75F;
+/// 帯の高さ（5 本で 255 行。最後の 1 行は帯の外）
+constexpr std::uint32_t kBandHeight = kDocumentSize / ppa3d::core::kBlendModeCount;
+
+/// 列ごとに明るさが 0〜255 に変わる灰色（kDocumentSize 四方）
+std::vector<std::byte> grayRampTexels()
+{
+    std::vector<std::byte> texels = solidTexels(kRed);
+    for (std::uint32_t row = 0; row < kDocumentSize; ++row) {
+        for (std::uint32_t column = 0; column < kDocumentSize; ++column) {
+            const auto value = static_cast<std::uint8_t>(column);
+            setTexel(texels,
+                     (static_cast<std::size_t>(row) * kDocumentSize) + column,
+                     Texel{.red = value, .green = value, .blue = value});
+        }
+    }
+    return texels;
+}
+
+/// band 番目の帯（行）だけが kBlendColor で、ほかは透明
+std::vector<std::byte> bandTexels(std::size_t band)
+{
+    std::vector<std::byte> texels(static_cast<std::size_t>(kDocumentSize) * kDocumentSize
+                                  * kBytesPerTexel);
+    const std::size_t first = band * kBandHeight;
+    for (std::size_t row = first; row < first + kBandHeight; ++row) {
+        for (std::uint32_t column = 0; column < kDocumentSize; ++column) {
+            setTexel(texels, (row * kDocumentSize) + column, kBlendColor);
+        }
+    }
+    return texels;
+}
+
+/// 1 成分の重ねた結果（リニア。ADR-056 の式）。source・destination もリニア
+float blendChannel(ppa3d::core::BlendMode mode, float source, float destination)
+{
+    using ppa3d::core::BlendMode;
+    const float alpha = kBlendOpacity;
+    switch (mode) {
+    case BlendMode::Normal:
+        return (source * alpha) + (destination * (1.0F - alpha));
+    case BlendMode::Multiply:
+        return destination * (1.0F - alpha + (alpha * source));
+    case BlendMode::Screen:
+        return destination + (alpha * source * (1.0F - destination));
+    case BlendMode::Overlay: {
+        const float blended = destination < 0.5F
+                                  ? 2.0F * source * destination
+                                  : 1.0F - (2.0F * (1.0F - source) * (1.0F - destination));
+        return destination + (alpha * (blended - destination));
+    }
+    case BlendMode::Add:
+        return std::min(destination + (alpha * source), 1.0F);
+    }
+    return destination;
+}
+
+} // namespace
+
+TEST(PaintCompositeTest, BlendModesMatchTheFormulasAndTheReference)
+{
+    // 下のレイヤーは横に明るさが変わる灰色。上に 5 枚のレイヤーを重ね、それぞれ 1 本の帯だけを
+    // オレンジで塗って、帯ごとに違うブレンドモード（不透明度 0.75）にする（#92、ADR-056）
+    using ppa3d::core::BlendMode;
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(scene.fillLayer(document, 0, grayRampTexels()));
+    for (std::size_t band = 0; band < ppa3d::core::kBlendModeCount; ++band) {
+        const std::size_t index = band + 1;
+        document.addLayer(0, "Band", index);
+        ASSERT_TRUE(scene.fillLayer(document, index, bandTexels(band)));
+        ppa3d::core::Layer& layer = document.textureSets().front().layers.at(index);
+        layer.setBlendMode(static_cast<BlendMode>(band));
+        layer.setOpacity(kBlendOpacity);
+    }
+    const std::optional<Image> composite = scene.readComposite();
+    ASSERT_TRUE(composite.has_value());
+    const Image& actual = composite.value_or(Image{});
+    ASSERT_EQ(actual.width, kDocumentSize);
+
+    // 帯の真ん中の行で、暗い所・オーバーレイの境目（リニア 0.5 は sRGB 188）の前後・明るい所を調べる
+    const glm::vec3 source{linearFromSrgb8(kBlendColor.red),
+                           linearFromSrgb8(kBlendColor.green),
+                           linearFromSrgb8(kBlendColor.blue)};
+    constexpr std::array<std::uint32_t, 4> kColumns{40, 150, 220, 250};
+    for (std::size_t band = 0; band < ppa3d::core::kBlendModeCount; ++band) {
+        const auto mode = static_cast<BlendMode>(band);
+        const auto row = static_cast<std::uint32_t>((band * kBandHeight) + (kBandHeight / 2));
+        for (const std::uint32_t column : kColumns) {
+            const float destination = linearFromSrgb8(static_cast<std::uint8_t>(column));
+            const glm::vec3 expected{blendChannel(mode, source.r, destination),
+                                     blendChannel(mode, source.g, destination),
+                                     blendChannel(mode, source.b, destination)};
+            EXPECT_TRUE(isNear(linearAt(actual, Pixel{.column = column, .row = row}), expected))
+                << "mode " << band << ", column " << column;
+        }
+    }
+    // 帯の外は下のレイヤーのまま
+    EXPECT_TRUE(isNear(linearAt(actual, Pixel{.column = 100, .row = kDocumentSize - 1}),
+                       glm::vec3(linearFromSrgb8(100))));
+
+    const std::string gpu_name = scene.gpuName();
+    EXPECT_TRUE(scene.finish());
+    if (ppa3d::test::updateReferenceImagesRequested()) {
+        const std::filesystem::path reference = ppa3d::test::referenceImagePath(
+            "paint-blend-modes");
+        ASSERT_TRUE(ppa3d::test::savePng(reference, actual))
+            << "cannot write " << reference.string();
+        GTEST_SKIP() << "Updated the reference image with " << gpu_name << ": "
+                     << reference.string();
+    }
+    EXPECT_TRUE(ppa3d::test::matchesReference("paint-blend-modes", actual, gpu_name));
+}
+
+TEST(PaintCompositeTest, OverlayOnlyAllocatesTheBlendSourceWhenUsed)
+{
+    // オーバーレイのレイヤーを隠すと、写さずに描く（写す先が無くても合成できる）。
+    // 見せると写す先を作り、オーバーレイの結果になる
+    using ppa3d::core::BlendMode;
+    PaintScene scene;
+    const glm::vec3 white = centerOf(scene.render());
+    constexpr float kDark = 0.25F;
+    Document document = makeDocument(glm::vec4(kDark, kDark, kDark, 1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(scene.fillLayer(document, 0, solidTexels(kRed)));
+    ppa3d::core::Layer& layer = document.textureSets().front().layers.front();
+    layer.setBlendMode(BlendMode::Overlay);
+    layer.setVisible(false);
+    scene.mesh().paintTextures().markDirty(0);
+    EXPECT_TRUE(isNear(centerOf(scene.render()), glm::vec3(kDark) * white.r));
+
+    // 下が暗い（0.25 < 0.5）ので 2sd：赤は 2 × 1 × 0.25 = 0.5、緑と青は 0
+    layer.setVisible(true);
+    scene.mesh().paintTextures().markDirty(0);
+    EXPECT_TRUE(isNear(centerOf(scene.render()), glm::vec3(0.5F, 0.0F, 0.0F) * white.r));
     EXPECT_TRUE(scene.finish());
 }

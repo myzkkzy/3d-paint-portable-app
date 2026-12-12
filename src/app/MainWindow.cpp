@@ -235,6 +235,12 @@ void MainWindow::createLayerDock()
             Qt::QueuedConnection);
     connect(m_layerPanel, &LayerPanel::opacityPreviewed, this, &MainWindow::previewLayerOpacity);
     connect(m_layerPanel, &LayerPanel::opacityChanged, this, &MainWindow::setLayerOpacity);
+    // 選んだ項目のシグナルの中で、出し直し（setLayers）がコンボボックスの値を変えないよう、終わってから受け取る
+    connect(m_layerPanel,
+            &LayerPanel::blendModeChanged,
+            this,
+            &MainWindow::setLayerBlendMode,
+            Qt::QueuedConnection);
 
     constexpr int kThumbnailPollMilliseconds = 50;
     m_thumbnailTimer = new QTimer(this);
@@ -257,6 +263,7 @@ void MainWindow::refreshLayerPanel()
                                     .name = QString::fromStdString(layer.name()),
                                     .visible = layer.isVisible(),
                                     .opacity = layer.opacity(),
+                                    .blendMode = layer.blendMode(),
                                     .painted = layer.isAllocated(core::Channel::BaseColor)});
         }
         active = texture_set.activeLayer;
@@ -308,6 +315,11 @@ void MainWindow::setLayerOpacity(core::LayerId layer, float opacity)
         notifyDocumentChanged(); // 実行できなかった（値が同じ）ときも、戻した値で合成し直す
     }
     executeCommand(std::make_unique<core::SetLayerOpacityCommand>(layer, opacity));
+}
+
+void MainWindow::setLayerBlendMode(core::LayerId layer, core::BlendMode mode)
+{
+    executeCommand(std::make_unique<core::SetLayerBlendModeCommand>(layer, mode));
 }
 
 void MainWindow::startThumbnailPolling()
@@ -509,7 +521,8 @@ void MainWindow::updateUndoActions()
 bool MainWindow::executeCommand(std::unique_ptr<core::Command> command)
 {
     if (!m_document || m_strokeInProgress) {
-        return false; // 塗っている最中は、ストロークが履歴に入るまで待つ
+        updateUndoActions(); // パネルで変えた表示を、ドキュメントの値に戻す
+        return false;        // 塗っている最中は、ストロークが履歴に入るまで待つ
     }
     const bool executed = m_history.execute(std::move(command), *m_document);
     if (executed) {
@@ -565,6 +578,8 @@ QString MainWindow::commandName(core::CommandType type)
         return tr("Layer Opacity");
     case core::CommandType::LayerVisibility:
         return tr("Layer Visibility");
+    case core::CommandType::LayerBlendMode:
+        return tr("Blend Mode");
     }
     return {};
 }

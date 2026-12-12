@@ -51,7 +51,7 @@ constexpr core::Channel kPaintChannel = core::Channel::BaseColor;
 /// composite.frag の push constant（レイヤーごと）
 struct LayerConstants
 {
-    /// x：不透明度、y：UV アイランドの外側を埋めるなら 1
+    /// x：不透明度、y：UV アイランドの外側を埋めるなら 1、z：重ね方（blendCode）
     glm::vec4 opacity{1.0F};
     /// rgb：ストロークの色（リニア）、a：ストロークの不透明度（塗っていなければ 0）
     glm::vec4 stroke{0.0F};
@@ -80,6 +80,58 @@ constexpr std::array kLayerLayoutEntries{
                               .type = rhi::BindingType::SampledTexture,
                               .stages = rhi::ShaderStage::Fragment},
 };
+
+/// オーバーレイの set 1：binding 0 に直前までの合成結果（#92）
+constexpr std::array kBlendSourceLayoutEntries{
+    rhi::BindGroupLayoutEntry{.binding = 0,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+};
+
+/// 重ね方ごとのパイプラインの混ぜ方（ADR-056）。オーバーレイは上書き（シェーダーで混ぜる）
+constexpr rhi::BlendState blendStateFor(core::BlendMode mode) noexcept
+{
+    switch (mode) {
+    case core::BlendMode::Normal:
+        return rhi::BlendState::AlphaBlend;
+    case core::BlendMode::Multiply:
+        return rhi::BlendState::Multiply;
+    case core::BlendMode::Screen:
+        return rhi::BlendState::Screen;
+    case core::BlendMode::Overlay:
+        return rhi::BlendState::None;
+    case core::BlendMode::Add:
+        return rhi::BlendState::Additive;
+    }
+    return rhi::BlendState::AlphaBlend;
+}
+
+/// composite.frag に渡す重ね方の番号（shaders/include/composite_layer.glsl の kBlendNormal など）
+constexpr float blendCode(core::BlendMode mode) noexcept
+{
+    constexpr float kMultiply = 1.0F;
+    constexpr float kScreen = 2.0F;
+    constexpr float kAdd = 3.0F;
+    switch (mode) {
+    case core::BlendMode::Multiply:
+        return kMultiply;
+    case core::BlendMode::Screen:
+        return kScreen;
+    case core::BlendMode::Add:
+        return kAdd;
+    case core::BlendMode::Normal:
+    case core::BlendMode::Overlay:
+        break;
+    }
+    return 0.0F; // 通常（オーバーレイは別のシェーダーなので使わない）
+}
+
+/// レイヤーを合成に重ねるか（見えていて、塗るチャンネルが有効で、不透明度がある）
+bool drawsLayer(const core::Layer& layer, core::Channel channel) noexcept
+{
+    return layer.isVisible() && layer.isAllocated(channel) && layer.isEnabled(channel)
+           && layer.opacity() > 0.0F;
+}
 
 [[noreturn]] void throwResourceError(std::string_view what)
 {
@@ -197,12 +249,16 @@ PaintTextures::~PaintTextures()
     m_padding.reset();
     m_device->destroyTexture(m_emptyMask);
     m_device->destroyPipeline(m_commitPipeline);
-    m_device->destroyPipeline(m_pipeline);
+    for (const rhi::PipelineHandle pipeline : m_blendPipelines) {
+        m_device->destroyPipeline(pipeline);
+    }
+    m_device->destroyBindGroupLayout(m_blendSourceLayout);
     m_device->destroyBindGroupLayout(m_layerLayout);
     m_device->destroyBindGroupLayout(m_materialLayout);
     m_device->destroySampler(m_layerSampler);
     m_device->destroySampler(m_clampSampler);
     m_device->destroySampler(m_repeatSampler);
+    m_device->destroyShader(m_overlayShader);
     m_device->destroyShader(m_fragmentShader);
     m_device->destroyShader(m_vertexShader);
 }
@@ -213,6 +269,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     m_undo->setSelf(m_undo);
     m_vertexShader = loadShaderOrThrow(*m_device, shader_dir / "composite.vert.spv");
     m_fragmentShader = loadShaderOrThrow(*m_device, shader_dir / "composite.frag.spv");
+    m_overlayShader = loadShaderOrThrow(*m_device, shader_dir / "composite_overlay.frag.spv");
 
     m_padding = SeamPadding::create(*m_device, shader_dir);
     m_thumbnails = LayerThumbnails::create(*m_device, shader_dir);
@@ -239,7 +296,9 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
                                                        "Paint material bind group layout");
     m_layerLayout = m_device->createBindGroupLayout(kLayerLayoutEntries,
                                                     "Paint layer bind group layout");
-    if (!m_materialLayout.valid() || !m_layerLayout.valid()) {
+    m_blendSourceLayout = m_device->createBindGroupLayout(kBlendSourceLayoutEntries,
+                                                          "Paint blend source bind group layout");
+    if (!m_materialLayout.valid() || !m_layerLayout.valid() || !m_blendSourceLayout.valid()) {
         throwResourceError("bind group layouts");
     }
     // 作った直後は透明な黒（0）なので、塗っていないレイヤーのマスクにそのまま使える
@@ -255,14 +314,33 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     desc.targets = rhi::RenderTargetFormats{.color = kCompositeFormat};
     desc.bindGroupLayouts = layouts;
     desc.pushConstantRanges = kPushConstantRanges;
-    desc.blend = rhi::BlendState::AlphaBlend;
-    desc.name = "Paint composite pipeline";
-    m_pipeline = m_device->createGraphicsPipeline(desc);
+    // 重ね方ごとの合成（ADR-056）。オーバーレイだけは、直前までの合成結果を set 1 で読むシェーダー
+    const std::array overlay_layouts{m_layerLayout, m_blendSourceLayout};
+    constexpr std::array<std::string_view, core::kBlendModeCount>
+        kPipelineNames{"Paint composite pipeline (normal)",
+                       "Paint composite pipeline (multiply)",
+                       "Paint composite pipeline (screen)",
+                       "Paint composite pipeline (overlay)",
+                       "Paint composite pipeline (add)"};
+    for (std::size_t i = 0; i < core::kBlendModeCount; ++i) {
+        const auto mode = static_cast<core::BlendMode>(i);
+        const bool overlay = mode == core::BlendMode::Overlay;
+        desc.fragmentShader = overlay ? m_overlayShader : m_fragmentShader;
+        desc.bindGroupLayouts = overlay
+                                    ? std::span<const rhi::BindGroupLayoutHandle>(overlay_layouts)
+                                    : std::span<const rhi::BindGroupLayoutHandle>(layouts);
+        desc.blend = blendStateFor(mode);
+        desc.name = kPipelineNames.at(i);
+        m_blendPipelines.at(i) = m_device->createGraphicsPipeline(desc);
+    }
     // 塗り終わったときの書き込みは、レイヤーとストロークを重ねた結果で上書きする
+    desc.fragmentShader = m_fragmentShader;
+    desc.bindGroupLayouts = layouts;
     desc.blend = rhi::BlendState::None;
     desc.name = "Paint stroke commit pipeline";
     m_commitPipeline = m_device->createGraphicsPipeline(desc);
-    if (!m_pipeline.valid() || !m_commitPipeline.valid()) {
+    if (!std::ranges::all_of(m_blendPipelines, &rhi::PipelineHandle::valid)
+        || !m_commitPipeline.valid()) {
         throwResourceError("the composite pipelines");
     }
 }
@@ -338,6 +416,10 @@ void PaintTextures::destroyTextures() noexcept
         destroyComposite(composite);
     }
     m_composites.clear();
+    m_device->destroyBindGroup(m_blendSourceGroup); // 写す先のテクスチャを指しているので先に
+    m_blendSourceGroup = rhi::BindGroupHandle{};
+    m_device->destroyTexture(m_blendSource);
+    m_blendSource = rhi::TextureHandle{};
     for (const auto& [key, layer] : m_layers) {
         destroyLayerTexture(layer);
     }
@@ -739,6 +821,10 @@ void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& m
         if (!composite.dirty || !composite.texture.valid()) {
             continue;
         }
+        const bool has_layers = composite.textureSet && m_document != nullptr;
+        if (has_layers) {
+            static_cast<void>(ensureBlendSource(*composite.textureSet)); // 作れなければ飛ばす
+        }
         // ベースの値で塗りつぶしてから、レイヤーを下から重ねる（ADR-039）
         if (!commands.beginRendering(
                 rhi::TextureRenderDesc{.target = composite.texture,
@@ -747,10 +833,9 @@ void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& m
                                        .clearDepth = std::nullopt})) {
             continue; // 理由はログに出ている
         }
-        if (composite.textureSet && m_document != nullptr) {
-            drawLayers(commands, *composite.textureSet);
+        if (!has_layers || drawLayers(commands, *composite.textureSet, composite.texture)) {
+            commands.endRendering();
         }
-        commands.endRendering();
         commands.generateMipmaps(composite.texture);
         composite.dirty = false;
     }
@@ -831,25 +916,79 @@ rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set, core::La
     return found != m_layers.end() ? found->second.group : rhi::BindGroupHandle{};
 }
 
-void PaintTextures::drawLayers(rhi::CommandList& commands, std::size_t texture_set) const
+bool PaintTextures::ensureBlendSource(std::size_t texture_set)
 {
-    bool pipeline_bound = false;
+    const auto& layers = m_document->textureSets().at(texture_set).layers;
+    const bool needed = std::ranges::any_of(layers, [](const core::Layer& layer) {
+        return layer.blendMode() == core::BlendMode::Overlay && drawsLayer(layer, kPaintChannel);
+    });
+    if (!needed || m_blendSourceGroup.valid()) {
+        return true;
+    }
+    // テクスチャセットの間で 1 枚を使い回す（どれもドキュメントの大きさ）
+    m_blendSource = createPaintTexture(*m_device,
+                                       kCompositeFormat,
+                                       documentTextureSize(),
+                                       "Paint blend source"); // 写す先には自動でなる
+    if (m_blendSource.valid()) {
+        const std::array entries{
+            rhi::BindGroupEntry{.binding = 0, .texture = m_blendSource, .sampler = m_layerSampler},
+        };
+        m_blendSourceGroup = m_device->createBindGroup(m_blendSourceLayout,
+                                                       entries,
+                                                       "Paint blend source bind group");
+    }
+    if (!m_blendSourceGroup.valid()) {
+        log::error(kLogCategory, "Cannot create the blend source texture for overlay layers");
+        m_device->destroyTexture(m_blendSource);
+        m_blendSource = rhi::TextureHandle{};
+        return false;
+    }
+    return true;
+}
+
+bool PaintTextures::drawLayers(rhi::CommandList& commands,
+                               std::size_t texture_set,
+                               rhi::TextureHandle composite) const
+{
+    std::optional<core::BlendMode> bound_mode;
     for (const core::Layer& layer : m_document->textureSets().at(texture_set).layers) {
-        if (!layer.isVisible() || !layer.isAllocated(kPaintChannel)
-            || !layer.isEnabled(kPaintChannel) || layer.opacity() <= 0.0F) {
+        if (!drawsLayer(layer, kPaintChannel)) {
             continue;
         }
         const rhi::BindGroupHandle group = layerGroup(texture_set, layer.id());
         if (!group.valid()) {
             continue; // 確保済みでも、まだテクスチャを作っていない（塗っていない）
         }
-        if (!pipeline_bound) {
-            commands.bindPipeline(m_pipeline);
-            pipeline_bound = true;
+        const core::BlendMode mode = layer.blendMode();
+        if (mode == core::BlendMode::Overlay) {
+            if (!m_blendSourceGroup.valid()) {
+                continue; // 写す先を作れなかった（ログに出ている）
+            }
+            // 描画を区切って直前までの合成結果を写し、それを読みながら上書きで描く（ADR-056）
+            commands.endRendering();
+            commands.copyTexture(
+                rhi::TextureCopy{.source = composite, .destination = m_blendSource, .regions = {}});
+            if (!commands.beginRendering(rhi::TextureRenderDesc{.target = composite,
+                                                                .clearColor = std::nullopt,
+                                                                .depthTarget = rhi::TextureHandle{},
+                                                                .clearDepth = std::nullopt})) {
+                return false; // 理由はログに出ている
+            }
+            bound_mode.reset();
         }
-        // 塗っている最中のレイヤーなら、マスクでストロークの色を重ねる（それ以外はマスクが 0）。
-        // 重ね方は通常だけ（ほかの重ね方は #92）
-        const LayerConstants constants{.opacity = glm::vec4(layer.opacity(), 1.0F, 0.0F, 0.0F),
+        if (bound_mode != mode) {
+            commands.bindPipeline(m_blendPipelines.at(static_cast<std::size_t>(mode)));
+            bound_mode = mode;
+            if (mode == core::BlendMode::Overlay) {
+                commands.bindBindGroup(1, m_blendSourceGroup);
+            }
+        }
+        // 塗っている最中のレイヤーなら、マスクでストロークの色を重ねる（それ以外はマスクが 0）
+        const LayerConstants constants{.opacity = glm::vec4(layer.opacity(),
+                                                            1.0F,
+                                                            blendCode(mode),
+                                                            0.0F),
                                        .stroke = m_stroke};
         commands.bindBindGroup(0, group);
         commands.pushConstants(rhi::ShaderStage::Fragment,
@@ -857,6 +996,7 @@ void PaintTextures::drawLayers(rhi::CommandList& commands, std::size_t texture_s
                                std::as_bytes(std::span(&constants, 1)));
         commands.draw(3, 0);
     }
+    return true;
 }
 
 } // namespace ppa3d::render

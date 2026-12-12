@@ -26,10 +26,17 @@ namespace ppa3d::core {
 /// プロジェクトファイルのレイヤーのフォルダ名（layers/<ID>/。ADR-014）にも使う
 enum class LayerId : std::uint32_t {};
 
-/// レイヤーの重ね方（#92 で増やす）
+/// レイヤーの重ね方（#92、F-39、ADR-056）。計算はリニアの値で行う。s は上のレイヤー、d は下の合成結果
 enum class BlendMode : std::uint8_t {
-    Normal,
+    Normal,   ///< 通常（s で覆う）
+    Multiply, ///< 乗算（s × d。暗くなる）
+    Screen,   ///< スクリーン（1 − (1 − s)(1 − d)。明るくなる）
+    Overlay,  ///< オーバーレイ（d < 0.5 なら 2sd、それ以外は 1 − 2(1 − s)(1 − d)）
+    Add,      ///< 加算（s + d。1 を超えた分は切り捨てる）
 };
+
+/// BlendMode の種類の数（UI の一覧と、範囲の確かめに使う）
+inline constexpr std::size_t kBlendModeCount = 5;
 
 /// 1 枚のレイヤー。チャンネルごとに「確保済み」（GPU にテクスチャがある）と「有効」を持つ（ADR-008）
 class Layer

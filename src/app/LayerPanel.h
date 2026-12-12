@@ -1,6 +1,6 @@
 #pragma once
 
-// レイヤーパネル（#91、F-11、ADR-055）：一覧・サムネイル・選択・表示切替・不透明度
+// レイヤーパネル（#91、F-11、ADR-055）：一覧・サムネイル・選択・表示切替・不透明度・ブレンドモード（#92、F-39）
 //   一覧は上が一番上のレイヤー（合成で上に重なる順）。各行はチェック（表示）・サムネイル・名前。
 //   ドキュメントは持たず、MainWindow が setLayers で表示する内容を渡し、操作はシグナルで返す。
 //   不透明度のスライダーは、ドラッグの間は opacityPreviewed を出し、離したときに opacityChanged を 1 回出す
@@ -18,6 +18,7 @@
 #include <vector>
 
 class QAction;
+class QComboBox;
 class QListWidget;
 class QListWidgetItem;
 class QSlider;
@@ -34,6 +35,7 @@ struct LayerRow
     bool visible = true;
     /// 0〜1
     float opacity = 1.0F;
+    core::BlendMode blendMode = core::BlendMode::Normal;
     /// 塗ったことがあるか（ベースカラーを確保済み）。無ければ空のサムネイルを出す
     bool painted = false;
 };
@@ -66,6 +68,8 @@ signals:
     void opacityPreviewed(core::LayerId layer, float opacity);
     /// 不透明度を確定した（Undo の履歴に入れる）
     void opacityChanged(core::LayerId layer, float opacity);
+    /// 利用者がブレンドモードを選んだ（Undo の履歴に入れる）
+    void blendModeChanged(core::LayerId layer, core::BlendMode mode);
 
 private:
     void handleCurrentItemChanged(QListWidgetItem* current);
@@ -74,8 +78,9 @@ private:
     void handleSliderReleased();
     void handleSliderValueChanged(int value);
     void handleSpinValueChanged(int value);
-    /// 選んでいる行の不透明度を、シグナルを出さずに出す
-    void showOpacity(int percent);
+    void handleBlendModeChanged(int index);
+    /// 選んでいる行の不透明度とブレンドモードを、シグナルを出さずに出す（行が無ければ既定の値）
+    void showSettings(const LayerRow* row);
     /// row のサムネイル（覚えていれば、それを市松模様の上に。無ければ市松模様だけ）
     [[nodiscard]] QPixmap thumbnailFor(const LayerRow& row) const;
 
@@ -84,6 +89,7 @@ private:
     std::map<core::LayerId, QImage> m_thumbnails;
     // 部品は親子関係で所有する
     QListWidget* m_list = nullptr;
+    QComboBox* m_blendMode = nullptr;
     QSlider* m_opacitySlider = nullptr;
     QSpinBox* m_opacitySpin = nullptr;
     QToolButton* m_addButton = nullptr;

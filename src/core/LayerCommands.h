@@ -1,7 +1,7 @@
 #pragma once
 
 // レイヤーの操作のコマンド（#90、F-11、ADR-040、ADR-054）
-//   レイヤーの追加・削除・不透明度・表示切替を、Undo の履歴に入れる操作にする。
+//   レイヤーの追加・削除・不透明度・表示切替・ブレンドモード（#92）を、Undo の履歴に入れる操作にする。
 //   コマンドはレイヤーを ID で指す。外したレイヤーは、設定ごとコマンドが持ち、Undo で同じ ID のまま戻す。
 //   塗った画素（GPU のテクスチャ）は、外している間も render が持っておく（ADR-054）。
 //   外したまま履歴から捨てられたら、LayerReleaser で render にテクスチャを手放すよう頼む
@@ -125,6 +125,25 @@ public:
 private:
     LayerId m_layer;
     bool m_visible;
+};
+
+/// レイヤーのブレンドモードを変える（#92、ADR-056）
+class SetLayerBlendModeCommand final : public Command
+{
+public:
+    SetLayerBlendModeCommand(LayerId layer, BlendMode mode);
+
+    [[nodiscard]] CommandType type() const noexcept override { return CommandType::LayerBlendMode; }
+
+    /// レイヤーが無い・値が変わらなければ false
+    [[nodiscard]] bool execute(Document& document) override;
+    void undo(Document& document) override;
+    void redo(Document& document) override;
+
+private:
+    LayerId m_layer;
+    BlendMode m_mode;
+    BlendMode m_previous = BlendMode::Normal;
 };
 
 } // namespace ppa3d::core

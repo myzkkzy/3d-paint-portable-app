@@ -261,12 +261,21 @@ private:
     /// レイヤーを重ねる BindGroup：塗っている最中のレイヤーならマスクとの組、それ以外は空のマスクとの組
     [[nodiscard]] rhi::BindGroupHandle layerGroup(std::size_t texture_set,
                                                   core::LayerId layer) const;
-    /// composite に、テクスチャセットの見えているレイヤーを下から重ねる（ベースカラーだけ）
-    void drawLayers(rhi::CommandList& commands, std::size_t texture_set) const;
+    /// texture_set にオーバーレイで重ねる見えているレイヤーがあれば、直前までの合成結果を写すテクスチャを作る
+    /// （#92、ADR-056）。作れなければ false
+    [[nodiscard]] bool ensureBlendSource(std::size_t texture_set);
+    /// composite に、テクスチャセットの見えているレイヤーを下から重ねる（ベースカラーだけ）。
+    /// composite の描画を始めた状態で呼ぶ。オーバーレイのレイヤーの前では描画を区切り、合成結果を写す。
+    /// 描画を始め直せなかったら false（描画は終わっている）
+    [[nodiscard]] bool drawLayers(rhi::CommandList& commands,
+                                  std::size_t texture_set,
+                                  rhi::TextureHandle composite) const;
 
     rhi::Device* m_device;
     rhi::ShaderHandle m_vertexShader;
     rhi::ShaderHandle m_fragmentShader;
+    /// オーバーレイで重ねるシェーダー（#92）
+    rhi::ShaderHandle m_overlayShader;
     /// メッシュが合成のテクスチャを読む（線形補間・ミップマップ）。UV が 0〜1 に収まるマテリアルは、
     /// テクスチャの端で反対側の色が混ざらないよう繰り返さない（#85）
     rhi::SamplerHandle m_repeatSampler;
@@ -276,9 +285,14 @@ private:
     rhi::BindGroupLayoutHandle m_materialLayout;
     /// binding 0 にレイヤー、binding 1 にストロークのマスク、binding 2 に継ぎ目対策の表
     rhi::BindGroupLayoutHandle m_layerLayout;
-    /// 合成（不透明度で重ねる）と、塗り終わったときの書き込み（上書き）
-    rhi::PipelineHandle m_pipeline;
+    /// オーバーレイの set 1：binding 0 に直前までの合成結果（#92）
+    rhi::BindGroupLayoutHandle m_blendSourceLayout;
+    /// 合成（core::BlendMode の順。ADR-056）と、塗り終わったときの書き込み（上書き）
+    std::array<rhi::PipelineHandle, core::kBlendModeCount> m_blendPipelines{};
     rhi::PipelineHandle m_commitPipeline;
+    /// オーバーレイで重ねる前に、直前までの合成結果を写す（ドキュメントの大きさ。使うときだけ作る）
+    rhi::TextureHandle m_blendSource;
+    rhi::BindGroupHandle m_blendSourceGroup;
     /// 塗っていないレイヤーに組にする、0 の 1×1 のマスク（継ぎ目対策の表が無いときの代わりにも使う）
     rhi::TextureHandle m_emptyMask;
 

@@ -106,6 +106,8 @@ private:
     void previewLayerOpacity(core::LayerId layer, float opacity);
     /// 確定した不透明度を 1 回の操作として履歴に入れる
     void setLayerOpacity(core::LayerId layer, float opacity);
+    /// ブレンドモードを 1 回の操作として履歴に入れる（#92）
+    void setLayerBlendMode(core::LayerId layer, core::BlendMode mode);
     /// サムネイルの受け取りを始める（描き直すものがある間、タイマーで繰り返す）
     void startThumbnailPolling();
     void pollThumbnails();
