@@ -9,9 +9,11 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace ppa3d::core {
 
@@ -85,6 +87,35 @@ Document Document::create(const NewDocumentPlan& plan, std::string_view first_la
         document.m_textureSets.push_back(std::move(set));
         document.addLayer(document.m_textureSets.size() - 1, std::string(first_layer_name), 0);
     }
+    return document;
+}
+
+std::optional<Document> Document::restore(TextureResolution resolution,
+                                          std::vector<TextureSet> texture_sets,
+                                          std::uint32_t next_layer_id)
+{
+    if (texture_sets.empty()) {
+        return std::nullopt;
+    }
+    std::set<std::uint32_t> materials;
+    std::set<std::uint32_t> ids;
+    for (const TextureSet& set : texture_sets) {
+        if (!materials.insert(set.materialIndex).second) {
+            return std::nullopt;
+        }
+        for (const Layer& layer : set.layers) {
+            const auto id_value = static_cast<std::uint32_t>(layer.id());
+            if (id_value == 0 || id_value >= next_layer_id || !ids.insert(id_value).second) {
+                return std::nullopt;
+            }
+        }
+        if (set.activeLayer != LayerId{} && set.indexOf(set.activeLayer) >= set.layers.size()) {
+            return std::nullopt;
+        }
+    }
+    Document document(resolution);
+    document.m_textureSets = std::move(texture_sets);
+    document.m_nextLayerId = next_layer_id;
     return document;
 }
 

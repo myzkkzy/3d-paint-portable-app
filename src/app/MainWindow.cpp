@@ -4,6 +4,7 @@
 #include "app/ExportNames.h"
 #include "app/LayerPanel.h"
 #include "app/PortableSettings.h"
+#include "app/ProjectLoader.h"
 #include "app/ProjectSaver.h"
 #include "app/TextureExporter.h"
 #include "core/Bounds.h"
@@ -23,6 +24,7 @@
 #include "io/IImporter.h"
 #include "io/PngWriter.h"
 #include "io/ProjectJson.h"
+#include "io/ProjectReader.h"
 #include "io/ProjectWriter.h"
 
 #include <QApplication>
@@ -44,11 +46,14 @@
 #include <QVariant>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -151,6 +156,65 @@ QString projectErrorText(io::ProjectErrorCode code)
         break;
     }
     return MainWindow::tr("The project could not be saved. See the log file for details.");
+}
+
+/// プロジェクトを開けなかった理由を、利用者向けの文言にする（#97、ADR-011）
+QString projectReadErrorText(io::ProjectReadErrorCode code)
+{
+    switch (code) {
+    case io::ProjectReadErrorCode::OpenFailed:
+        return MainWindow::tr("The file was not found or could not be opened.");
+    case io::ProjectReadErrorCode::NotAProject:
+        return MainWindow::tr("This file is not a 3DPPA project.");
+    case io::ProjectReadErrorCode::BrokenJson:
+    case io::ProjectReadErrorCode::InvalidContent:
+        return MainWindow::tr("The project file is damaged.");
+    case io::ProjectReadErrorCode::TooNew:
+        return MainWindow::tr("This project was saved by a newer version of %1. Use a newer "
+                              "version to open it.")
+            .arg(QApplication::applicationName());
+    case io::ProjectReadErrorCode::MissingImage:
+        return MainWindow::tr("The project file is damaged: a paint layer is missing.");
+    case io::ProjectReadErrorCode::InvalidImage:
+        return MainWindow::tr("The project file is damaged: a paint layer could not be read.");
+    case io::ProjectReadErrorCode::None:
+        break;
+    }
+    return MainWindow::tr("The project could not be opened. See the log file for details.");
+}
+
+/// 開いたモデルが、プロジェクトを保存したときのモデルと違うか（頂点数か UV の範囲。ADR-014）
+bool modelDiffers(const io::SavedModelReference& saved,
+                  std::size_t vertex_count,
+                  const core::UvBounds& uv_bounds)
+{
+    // JSON の数は float と同じ値に戻るが、別のツールで書き出し直したモデルの小さな誤差は許す
+    constexpr float kUvTolerance = 1.0e-4F;
+    const auto near = [](float lhs, float rhs) { return std::abs(lhs - rhs) <= kUvTolerance; };
+    if (saved.vertexCount != 0 && saved.vertexCount != vertex_count) {
+        return true;
+    }
+    return saved.uvBounds.has_value()
+           && !(near(saved.uvBounds->min.x, uv_bounds.min.x)
+                && near(saved.uvBounds->min.y, uv_bounds.min.y)
+                && near(saved.uvBounds->max.x, uv_bounds.max.x)
+                && near(saved.uvBounds->max.y, uv_bounds.max.y));
+}
+
+/// 確保済みのチャンネルの画像（テクスチャセット・レイヤー（下から）・チャンネルの順）
+std::vector<LayerImageRef> allocatedImages(const core::Document& document)
+{
+    std::vector<LayerImageRef> images;
+    for (const core::TextureSet& texture_set : document.textureSets()) {
+        for (const core::Layer& layer : texture_set.layers) {
+            for (const core::Channel channel : core::kChannels) {
+                if (layer.isAllocated(channel)) {
+                    images.push_back(LayerImageRef{.layer = layer.id(), .channel = channel});
+                }
+            }
+        }
+    }
+    return images;
 }
 
 /// UV の問題を、利用者向けの文言にする（F-21、ADR-035）。問題が無ければ空
@@ -381,7 +445,7 @@ void MainWindow::createMenus()
     QMenu* file_menu = menuBar()->addMenu(tr("&File"));
     QAction* open_action = file_menu->addAction(tr("&Open..."));
     open_action->setShortcut(QKeySequence::Open);
-    connect(open_action, &QAction::triggered, this, &MainWindow::openModel);
+    connect(open_action, &QAction::triggered, this, &MainWindow::openFile);
     file_menu->addSeparator();
     m_saveAction = file_menu->addAction(tr("&Save"));
     m_saveAction->setShortcut(QKeySequence::Save);
@@ -625,26 +689,34 @@ QString MainWindow::commandName(core::CommandType type)
     return {};
 }
 
-void MainWindow::openModel()
+void MainWindow::openFile()
 {
     // OS の標準のダイアログを使う。ダイアログの履歴は Qt と Windows がレジストリに書く（N-01 の例外。ADR-029）。
     // アプリの設定（最後に開いたフォルダ）は settings.ini に持つ
     const QString folder = m_settings->value(kLastOpenFolderKey).toString();
     const QString path = QFileDialog::getOpenFileName(
         this,
-        tr("Open Model"),
+        tr("Open"),
         folder,
-        tr("3D models (*.gltf *.glb *.obj *.fbx);;glTF files (*.gltf *.glb);;"
+        tr("Supported files (*.3dppa *.gltf *.glb *.obj *.fbx);;3DPPA projects (*.3dppa);;"
+           "3D models (*.gltf *.glb *.obj *.fbx);;glTF files (*.gltf *.glb);;"
            "OBJ files (*.obj);;FBX files (*.fbx);;All files (*)"));
     if (path.isEmpty()) {
         return; // 取り消した
     }
     m_settings->setValue(kLastOpenFolderKey, QFileInfo(path).absolutePath());
     m_settings->sync();
-    loadModel(path);
+    // 拡張子で決める（中身で見分けると、壊れたプロジェクトをモデルとして読もうとしてしまう）
+    if (path.endsWith(QString::fromUtf8(io::kProjectExtension), Qt::CaseInsensitive)) {
+        openProject(path);
+    } else {
+        loadModel(path);
+    }
 }
 
-void MainWindow::loadModel(const QString& path)
+// パスとダイアログのタイトルはどちらも文字列だが、役割がはっきり違う
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+std::optional<core::Model> MainWindow::importModel(const QString& path, const QString& title)
 {
     const QString file_name = QFileInfo(path).fileName();
     core::log::info("app", "Opening {}", QDir::toNativeSeparators(path).toStdString());
@@ -653,13 +725,8 @@ void MainWindow::loadModel(const QString& path)
     // 読み込みは UI のスレッドで行う（M2 の大きさのモデルなら短い）。その間は待ちのカーソルにする
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
     io::AssimpImporter importer;
-    const io::ImportResult result = importer.importModel(toPath(path));
-    const bool uploaded = result.model.has_value() && m_renderLink.uploadModel
-                          && m_renderLink.uploadModel(*result.model);
-    const core::UvReport uv_report = uploaded ? core::checkUvs(result.model->mesh)
-                                              : core::UvReport{};
+    io::ImportResult result = importer.importModel(toPath(path));
     QGuiApplication::restoreOverrideCursor();
-
     if (!result.model) {
         core::log::warning("app",
                            "Failed to load {}: {}",
@@ -667,34 +734,43 @@ void MainWindow::loadModel(const QString& path)
                            result.error.detail);
         statusBar()->showMessage(tr("Failed to load %1").arg(file_name));
         QMessageBox::warning(this,
-                             tr("Open Model"),
+                             title,
                              tr("Failed to load \"%1\".\n\n%2")
                                  .arg(file_name, importErrorText(result.error.code)));
-        return;
+        return std::nullopt;
     }
+    return std::move(result.model);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool MainWindow::showModel(const core::Model& model, const QString& path, const QString& title)
+{
+    const QString file_name = QFileInfo(path).fileName();
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool uploaded = m_renderLink.uploadModel && m_renderLink.uploadModel(model);
+    QGuiApplication::restoreOverrideCursor();
     if (!uploaded) {
         statusBar()->showMessage(tr("Failed to load %1").arg(file_name));
         QMessageBox::warning(this,
-                             tr("Open Model"),
+                             title,
                              tr("Failed to prepare \"%1\" for display. The GPU may not have "
                                 "enough memory. See the log file for details.")
                                  .arg(file_name));
-        return;
+        return false;
     }
 
-    const core::Model& model = *result.model;
     m_viewport->setSceneBounds(core::computeBounds(model.mesh)); // 次に描くときにフレーミングする
     // ブラシカーソルの当たり判定（#79、#80）。10 万ポリゴンで Release なら数十 ms（ADR-041）
     m_viewport->setPickingBvh(core::MeshBvh(model.mesh));
     // 新しいドキュメントは、まだどのプロジェクトファイルにも保存していない
     m_modelPath = QFileInfo(path).absoluteFilePath();
+    m_modelName = QFileInfo(path).completeBaseName();
     m_modelVertexCount = model.mesh.vertexCount();
     m_modelUvBounds = core::computeUvBounds(model.mesh);
     m_projectPath.clear();
     updateWindowTitle();
 
-    // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
-    // 前のドキュメントは置き換える（未保存の確認は #98）。塗れないモデルは表示だけにする
+    // 前のドキュメントは置き換える（未保存の確認は #98）。
     // モデルを替えた時点で描画からは外れている（MeshRenderer::setModel）
     m_viewport->setPaintEnabled(false);
     // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
@@ -705,21 +781,45 @@ void MainWindow::loadModel(const QString& path)
     m_strokeLayers.clear();
     m_strokeInProgress = false;
     m_document.reset();
-    const auto plan = core::planNewDocument(model, uv_report, fittedTextureResolution());
+    return true;
+}
+
+bool MainWindow::bindDocument()
+{
+    if (m_document && m_renderLink.bindDocument && !m_renderLink.bindDocument(&*m_document)) {
+        // GPU のテクスチャを作れない。塗れないので、表示だけにする
+        core::log::warning("app", "Cannot create the paint textures; the model cannot be painted");
+        static_cast<void>(m_renderLink.bindDocument(nullptr));
+        m_document.reset();
+        return false;
+    }
+    return m_document.has_value();
+}
+
+void MainWindow::startNewDocument(const std::optional<core::NewDocumentPlan>& plan)
+{
+    // 開いたモデルで新しいドキュメントを作る（ダイアログは出さず、既定の解像度で。ADR-038）。
+    // 塗れないモデルは表示だけにする
     if (plan) {
         m_document = core::Document::create(*plan, tr("Layer 1").toStdString());
-        if (m_renderLink.bindDocument && !m_renderLink.bindDocument(&*m_document)) {
-            // GPU のテクスチャを作れない。塗れないので、表示だけにする
-            core::log::warning("app",
-                               "Cannot create the paint textures; the model cannot be painted");
-            static_cast<void>(m_renderLink.bindDocument(nullptr));
-            m_document.reset();
-        }
+        static_cast<void>(bindDocument());
     }
     m_viewport->setPaintEnabled(m_document.has_value());
-    m_modelName = QFileInfo(path).completeBaseName();
     updateFileActions();
     updateUndoActions();
+}
+
+void MainWindow::loadModel(const QString& path)
+{
+    const QString title = tr("Open Model");
+    const std::optional<core::Model> loaded = importModel(path, title);
+    if (!loaded || !showModel(*loaded, path, title)) {
+        return; // 前のモデルを残す
+    }
+    const core::Model& model = *loaded;
+    const QString file_name = QFileInfo(path).fileName();
+    const core::UvReport uv_report = core::checkUvs(model.mesh);
+    startNewDocument(core::planNewDocument(model, uv_report, fittedTextureResolution()));
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
     const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));
@@ -746,6 +846,230 @@ void MainWindow::loadModel(const QString& path)
             tr("Loaded %1 (%2 triangles, %3 materials)").arg(file_name, triangles, materials));
     }
     reportUvProblems(file_name, uv_report);
+}
+
+QString MainWindow::locateProjectModel(const QString& project_path,
+                                       const io::SavedModelReference& model)
+{
+    if (const std::optional<std::filesystem::path> found = io::locateModel(toPath(project_path),
+                                                                           model)) {
+        return QString::fromStdWString(found->wstring());
+    }
+    // 見つからない。保存したときの名前を出して、場所を尋ねる（F-12）
+    const std::filesystem::path& saved = !model.absolutePath.empty() ? model.absolutePath
+                                                                     : model.relativePath;
+    const QString saved_name = QString::fromStdWString(saved.filename().wstring());
+    core::log::warning("app",
+                       "The model of the project was not found: {}",
+                       QString::fromStdWString(saved.wstring()).toStdString());
+    const QString question = saved_name.isEmpty()
+                                 ? tr("The project does not say which model it uses.")
+                                 : tr("The model \"%1\" used by this project was not found. It "
+                                      "may have been moved or renamed.")
+                                       .arg(saved_name);
+    if (QMessageBox::question(this,
+                              tr("Open Project"),
+                              question + QStringLiteral("\n\n") + tr("Do you want to locate it?"),
+                              QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::Yes)
+        != QMessageBox::Yes) {
+        return {};
+    }
+    return QFileDialog::getOpenFileName(this,
+                                        tr("Locate Model"),
+                                        QFileInfo(project_path).absolutePath(),
+                                        tr("3D models (*.gltf *.glb *.obj *.fbx);;All files (*)"));
+}
+
+void MainWindow::openProject(const QString& path)
+{
+    if (m_exporter != nullptr || m_saver != nullptr || m_loader != nullptr) {
+        return;
+    }
+    const QString title = tr("Open Project");
+    const QString file_name = QFileInfo(path).fileName();
+    core::log::info("app", "Opening the project {}", QDir::toNativeSeparators(path).toStdString());
+
+    // project.json と、レイヤーの画像がそろっているかを先に確かめる（今の作業はまだ捨てない）
+    auto reader = std::make_unique<io::ProjectReader>();
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    const io::ProjectReadError error = reader->open(toPath(path));
+    QGuiApplication::restoreOverrideCursor();
+    std::optional<io::ProjectContents> contents = error.ok() ? reader->takeContents()
+                                                             : std::nullopt;
+    if (!contents) {
+        core::log::warning("app",
+                           "Failed to open the project {}: {}",
+                           file_name.toStdString(),
+                           error.detail);
+        statusBar()->showMessage(tr("Failed to open %1").arg(file_name));
+        QMessageBox::warning(this,
+                             title,
+                             tr("Failed to open \"%1\".\n\n%2")
+                                 .arg(file_name, projectReadErrorText(error.code)));
+        return;
+    }
+
+    const QString model_path = locateProjectModel(path, contents->model);
+    if (model_path.isEmpty()) {
+        statusBar()->showMessage(tr("Opening %1 was canceled").arg(file_name));
+        return;
+    }
+    const std::optional<core::Model> model = importModel(model_path, title);
+    if (!model) {
+        return;
+    }
+
+    // このモデルで開けるか：塗れる・プロジェクトのマテリアルがある・解像度を GPU が作れる
+    const core::UvReport uv_report = core::checkUvs(model->mesh);
+    std::optional<core::NewDocumentPlan> plan = core::planNewDocument(*model,
+                                                                      uv_report,
+                                                                      fittedTextureResolution());
+    std::set<std::uint32_t> materials;
+    if (plan) {
+        for (const core::TextureSetPlan& set : plan->textureSets) {
+            materials.insert(set.materialIndex);
+        }
+    }
+    const core::Document& document = contents->document;
+    const bool materials_match = std::ranges::all_of(document.textureSets(), [&](const auto& set) {
+        return materials.contains(set.materialIndex);
+    });
+    const std::uint32_t size = core::textureSize(document.resolution());
+    const bool fits = m_renderLink.maxTextureSize == 0 || size <= m_renderLink.maxTextureSize;
+    if (!plan || !materials_match || !fits) {
+        core::log::warning("app",
+                           "The project cannot be opened with this model (paintable {}, materials "
+                           "match {}, texture size {} fits {})",
+                           plan.has_value(),
+                           materials_match,
+                           size,
+                           fits);
+        statusBar()->showMessage(tr("Failed to open %1").arg(file_name));
+        QMessageBox::warning(
+            this,
+            title,
+            tr("Failed to open \"%1\".\n\n%2")
+                .arg(file_name,
+                     !fits ? tr("The textures of this project (%1 x %1) are larger than this GPU "
+                                "can create.")
+                                 .arg(size)
+                           : tr("The model \"%1\" does not match the project: it cannot be "
+                                "painted or its materials are different.")
+                                 .arg(QFileInfo(model_path).fileName())));
+        return;
+    }
+    if (modelDiffers(contents->model, model->mesh.vertexCount(), core::computeUvBounds(model->mesh))
+        && QMessageBox::warning(this,
+                                title,
+                                tr("The model \"%1\" is different from the one the project was "
+                                   "saved with (the number of vertices or the UVs changed). The "
+                                   "paint may not line up with the model.\n\nDo you want to open "
+                                   "the project anyway?")
+                                    .arg(QFileInfo(model_path).fileName()),
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No)
+               != QMessageBox::Yes) {
+        statusBar()->showMessage(tr("Opening %1 was canceled").arg(file_name));
+        return;
+    }
+    if (!showModel(*model, model_path, title)) {
+        return; // 前のモデルとドキュメントを残す
+    }
+
+    // ここからは前の作業を捨てている。開けなければ、モデルだけを開いた状態にする
+    m_openFallback = std::move(plan);
+    m_document = std::move(contents->document);
+    if (!bindDocument()) {
+        startNewDocument(m_openFallback);
+        m_openFallback.reset();
+        QMessageBox::warning(this,
+                             title,
+                             tr("Failed to open \"%1\": the paint layers could not be created. "
+                                "The GPU may not have enough memory.")
+                                 .arg(file_name));
+        return;
+    }
+    std::vector<LayerImageRef> images = allocatedImages(*m_document);
+    core::log::info("app", "Loading {} layer images", images.size());
+    const auto count = static_cast<int>(images.size());
+    m_openingPath = path;
+    m_loader = new ProjectLoader(std::move(reader),
+                                 m_renderLink.uploadLayer,
+                                 std::move(images),
+                                 this);
+    updateFileActions();
+    updateUndoActions();
+    // 読み込みの間は塗る・設定を変えると中身がそろわないので、操作を止める（取り消せる）
+    auto* progress = new QProgressDialog(tr("Opening project..."),
+                                         tr("Cancel"),
+                                         0,
+                                         count > 1 ? count : 0, // 1 枚以下なら割合を出せない
+                                         this);
+    progress->setWindowTitle(title);
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(progress, &QProgressDialog::canceled, m_loader, &ProjectLoader::cancel);
+    if (count > 1) {
+        connect(m_loader, &ProjectLoader::progressed, progress, [progress](std::size_t loaded) {
+            progress->setValue(static_cast<int>(loaded));
+        });
+    }
+    connect(m_loader, &ProjectLoader::finished, this, [this, progress](auto outcome) {
+        progress->hide();
+        progress->deleteLater();
+        finishOpen(outcome);
+    });
+    progress->show();
+    m_loader->start();
+}
+
+void MainWindow::finishOpen(ProjectLoader::Outcome outcome)
+{
+    const io::ProjectReadErrorCode error = m_loader->readError().code;
+    m_loader->deleteLater();
+    m_loader = nullptr;
+    const QString path = std::exchange(m_openingPath, QString());
+    const std::optional<core::NewDocumentPlan> fallback = std::exchange(m_openFallback,
+                                                                        std::nullopt);
+    const QString file_name = QFileInfo(path).fileName();
+
+    if (outcome == ProjectLoader::Outcome::Loaded) {
+        // 履歴は保存していないので空から始める（ADR-057）。そのまま上書き保存できる
+        m_projectPath = path;
+        m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
+        m_settings->sync();
+        updateWindowTitle();
+        m_viewport->setPaintEnabled(true);
+        updateFileActions();
+        updateUndoActions();
+        notifyDocumentChanged(); // 合成とサムネイルを作り直す
+        statusBar()->showMessage(tr("Opened %1").arg(file_name));
+        return;
+    }
+
+    // 送りかけたレイヤーを捨て、モデルだけを開いたときと同じ新しいドキュメントにする
+    static_cast<void>(m_renderLink.bindDocument(nullptr));
+    m_layerPanel->clearThumbnails();
+    m_document.reset();
+    startNewDocument(fallback);
+    if (outcome == ProjectLoader::Outcome::Cancelled) {
+        statusBar()->showMessage(
+            tr("Opening %1 was canceled. The model was opened without the project's layers.")
+                .arg(file_name));
+        return;
+    }
+    const QString reason = outcome == ProjectLoader::Outcome::ReadFailed
+                               ? projectReadErrorText(error)
+                               : tr("The paint layers could not be sent to the GPU. The GPU may "
+                                    "not have enough memory. See the log file for details.");
+    statusBar()->showMessage(tr("Failed to open %1").arg(file_name));
+    QMessageBox::warning(this,
+                         tr("Open Project"),
+                         tr("Failed to open \"%1\". The model was opened without the project's "
+                            "layers.\n\n%2")
+                             .arg(file_name, reason));
 }
 
 void MainWindow::exportTextures()
@@ -933,16 +1257,7 @@ void MainWindow::startSave(const QString& path)
                                                                .uvBounds = m_modelUvBounds},
                                    .projectPath = toPath(path),
                                    .appVersion = core::versionString()});
-        // 確保済みのチャンネルの画像を、テクスチャセット・レイヤー（下から）・チャンネルの順に書く
-        for (const core::TextureSet& texture_set : m_document->textureSets()) {
-            for (const core::Layer& layer : texture_set.layers) {
-                for (const core::Channel channel : core::kChannels) {
-                    if (layer.isAllocated(channel)) {
-                        images.push_back(LayerImageRef{.layer = layer.id(), .channel = channel});
-                    }
-                }
-            }
-        }
+        images = allocatedImages(*m_document);
     } catch (const std::exception& e) {
         core::log::error("app", "Cannot prepare the project: {}", e.what());
         QMessageBox::warning(this,
@@ -1027,7 +1342,8 @@ void MainWindow::finishSave(ProjectSaver::Outcome outcome)
 
 void MainWindow::updateFileActions()
 {
-    const bool idle = m_document.has_value() && m_exporter == nullptr && m_saver == nullptr;
+    const bool idle = m_document.has_value() && m_exporter == nullptr && m_saver == nullptr
+                      && m_loader == nullptr;
     m_exportAction->setEnabled(idle);
     m_saveAction->setEnabled(idle);
     m_saveAsAction->setEnabled(idle);

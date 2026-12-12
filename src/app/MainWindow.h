@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/ProjectLoader.h"
 #include "app/ProjectSaver.h"
 #include "app/TextureExporter.h"
 #include "core/Command.h"
@@ -9,6 +10,7 @@
 #include "core/NewDocument.h"
 #include "core/StrokeCommand.h"
 #include "core/UvCheck.h"
+#include "io/ProjectJson.h"
 #include "render/LayerThumbnails.h"
 #include "viewport/ViewportWidget.h"
 
@@ -69,6 +71,8 @@ struct RenderLink
     TextureReader textureReader;
     /// 保存するレイヤーのテクスチャを GPU から読む（#96）
     LayerReader layerReader;
+    /// 開いたプロジェクトのレイヤーの画素を GPU に送る（#97）
+    LayerUploader uploadLayer;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
     std::uint32_t maxTextureSize = 0;
 };
@@ -135,10 +139,29 @@ private:
     void deleteLayer();
     /// 履歴の操作の表示名（ADR-011。core は種類だけを返す）
     [[nodiscard]] static QString commandName(core::CommandType type);
-    /// 「ファイル > 開く」：ファイルを選んで読み込み、表示する（#35）
-    void openModel();
-    /// path のモデルを読み込んで表示する。失敗したら理由を表示し、前のモデルを残す
+    /// 「ファイル > 開く」：モデルかプロジェクト（.3dppa）を選んで開く（#35、#97）
+    void openFile();
+    /// path のモデルを読み込んで表示し、新しいドキュメントを作る。失敗したら理由を表示し、前のモデルを残す
     void loadModel(const QString& path);
+    /// path のモデルを読む（まだ表示しない）。読めなければ理由を title のダイアログで表示し、空を返す
+    [[nodiscard]] std::optional<core::Model> importModel(const QString& path, const QString& title);
+    /// model を描画に渡して表示し、前のドキュメントと履歴を捨てる（ドキュメントはまだ作らない）。
+    /// 渡せなければ理由を表示し、前のモデルとドキュメントを残して false
+    [[nodiscard]] bool showModel(const core::Model& model,
+                                 const QString& path,
+                                 const QString& title);
+    /// plan で新しいドキュメントを作って描画に渡す（plan が空なら、表示だけにする）
+    void startNewDocument(const std::optional<core::NewDocumentPlan>& plan);
+    /// m_document を描画に渡す。GPU のテクスチャを作れなければ、ドキュメントを捨てて false
+    [[nodiscard]] bool bindDocument();
+    /// path のプロジェクトを開く（#97、ADR-058）。モデルが見つからなければ場所を尋ねる。
+    /// 開けなければ理由を表示し、前のモデルとドキュメントを残す
+    void openProject(const QString& path);
+    /// プロジェクトのモデルの場所を探す。無ければ利用者に選んでもらう（取り消したら空）
+    [[nodiscard]] QString locateProjectModel(const QString& project_path,
+                                             const io::SavedModelReference& model);
+    /// プロジェクトを開いた結果を知らせ、後片付けをする。開けなければ、モデルだけを開いた状態にする
+    void finishOpen(ProjectLoader::Outcome outcome);
     /// 「ファイル > 書き出し」：保存先を選び、テクスチャセットごとに PNG で書き出す（#86、ADR-048）
     void exportTextures();
     /// 保存先を選ぶ。取り消したら空
@@ -201,6 +224,11 @@ private:
     QAction* m_saveAsAction = nullptr;
     /// 保存の途中なら、その進行（親子関係で所有する）
     ProjectSaver* m_saver = nullptr;
+    /// プロジェクトを開く途中なら、その進行（親子関係で所有する）と、開いているプロジェクトのパス
+    ProjectLoader* m_loader = nullptr;
+    QString m_openingPath;
+    /// プロジェクトを開けなかったときに、代わりに作るドキュメント（モデルだけを開いたときと同じ）
+    std::optional<core::NewDocumentPlan> m_openFallback;
     QAction* m_exportAction = nullptr;
     /// 書き出しの途中だけある（親子関係で所有する）
     TextureExporter* m_exporter = nullptr;

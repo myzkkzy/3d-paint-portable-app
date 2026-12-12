@@ -65,6 +65,7 @@
 | [055](055-layer-panel-and-gpu-thumbnails.md) | レイヤーパネルは選択を履歴に入れず、サムネイルは GPU で縮めて非同期に読み戻す | 承認 |
 | [056](056-layer-blend-modes.md) | ブレンドモードはリニアで計算し、オーバーレイだけ直前までの合成結果を写して読む | 承認 |
 | [057](057-project-file-details.md) | プロジェクトファイルは拡張子 .3dppa とし、zip は kubazip、JSON は nlohmann-json で扱う | 承認 |
+| [058](058-open-project.md) | プロジェクトを開くときは、確かめてから作業を捨て、PNG は stb_image で 1 枚ずつ読んで GPU に送る | 承認 |
 
 ## テンプレート
 

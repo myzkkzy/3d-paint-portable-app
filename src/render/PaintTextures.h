@@ -208,6 +208,15 @@ public:
     /// 途中の読み戻しをやめる（無ければ何もしない）
     void cancelLayerRead() noexcept;
 
+    // プロジェクトを開く（#97、ADR-058）
+
+    /// layer_id のレイヤーの channel のテクスチャを作り（あれば使う）、image の画素を送る（GPU の完了を待つ）。
+    /// 合成とサムネイルを作り直す印も付ける。image の形式・大きさがテクスチャと違う・ドキュメントに無いレイヤー・
+    /// 作れない・送れなければ false（理由はログに出す）
+    [[nodiscard]] bool uploadLayer(core::LayerId layer_id,
+                                   core::Channel channel,
+                                   const core::TextureImage& image);
+
 private:
     /// マテリアル 1 つ分の合成のテクスチャ
     struct Composite
