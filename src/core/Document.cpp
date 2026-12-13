@@ -167,6 +167,32 @@ bool Document::insertLayer(std::size_t texture_set, Layer layer, std::size_t pos
     return true;
 }
 
+bool Document::moveLayer(LayerId layer_id, std::size_t position)
+{
+    const std::optional<std::size_t> set_index = textureSetOf(layer_id);
+    if (!set_index) {
+        return false;
+    }
+    std::vector<Layer>& layers = m_textureSets.at(*set_index).layers;
+    const std::size_t from = m_textureSets.at(*set_index).indexOf(layer_id);
+    const std::size_t target = std::min(position, layers.size() - 1);
+    if (from == target) {
+        return false;
+    }
+    // from と target の間を 1 つずつずらす（ほかのレイヤーの順は変えない）
+    const auto first = layers.begin();
+    if (from < target) {
+        std::rotate(std::next(first, static_cast<std::ptrdiff_t>(from)),
+                    std::next(first, static_cast<std::ptrdiff_t>(from + 1)),
+                    std::next(first, static_cast<std::ptrdiff_t>(target + 1)));
+    } else {
+        std::rotate(std::next(first, static_cast<std::ptrdiff_t>(target)),
+                    std::next(first, static_cast<std::ptrdiff_t>(from)),
+                    std::next(first, static_cast<std::ptrdiff_t>(from + 1)));
+    }
+    return true;
+}
+
 std::optional<std::size_t> Document::textureSetOf(LayerId layer_id) const noexcept
 {
     for (std::size_t i = 0; i < m_textureSets.size(); ++i) {

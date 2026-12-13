@@ -1,4 +1,4 @@
-// レイヤーの操作のコマンド（#90、F-11、ADR-054）
+// レイヤーの操作のコマンド（#90、F-11、ADR-054。名前・ロック・並べ替えは #93、ADR-063）
 
 #include "core/LayerCommands.h"
 
@@ -26,8 +26,11 @@ using ppa3d::core::DeleteLayerCommand;
 using ppa3d::core::Document;
 using ppa3d::core::LayerId;
 using ppa3d::core::LayerReleaser;
+using ppa3d::core::MoveLayerCommand;
 using ppa3d::core::NewDocumentPlan;
+using ppa3d::core::RenameLayerCommand;
 using ppa3d::core::SetLayerBlendModeCommand;
+using ppa3d::core::SetLayerLockedCommand;
 using ppa3d::core::SetLayerOpacityCommand;
 using ppa3d::core::SetLayerVisibleCommand;
 using ppa3d::core::textureBytes;
@@ -51,6 +54,16 @@ Document makeDocument()
 const TextureSet& firstSet(const Document& document)
 {
     return document.textureSets().front();
+}
+
+/// 最初のテクスチャセットのレイヤーの並び（先頭が一番下）
+std::vector<LayerId> layerOrder(const Document& document)
+{
+    std::vector<LayerId> ids;
+    for (const auto& layer : firstSet(document).layers) {
+        ids.push_back(layer.id());
+    }
+    return ids;
 }
 
 /// 手放すよう頼まれたレイヤーを覚える
@@ -294,4 +307,100 @@ TEST(LayerCommandsTest, UndoingInOrderRestoresAddDeleteAndSettings)
     EXPECT_EQ(firstSet(document).layers.front().id(), added);
     EXPECT_FLOAT_EQ(firstSet(document).layers.front().opacity(), kHalf);
     EXPECT_EQ(firstSet(document).activeLayer, added);
+}
+
+TEST(LayerCommandsTest, RenameCanBeUndone)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId layer = firstSet(document).activeLayer;
+
+    ASSERT_TRUE(history.execute(std::make_unique<RenameLayerCommand>(layer, "Skin"), document));
+    EXPECT_EQ(document.findLayer(layer)->name(), "Skin");
+    EXPECT_EQ(history.nextUndo()->type(), CommandType::RenameLayer);
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_EQ(document.findLayer(layer)->name(), "Layer 1");
+    ASSERT_TRUE(history.redo(document));
+    EXPECT_EQ(document.findLayer(layer)->name(), "Skin");
+}
+
+TEST(LayerCommandsTest, RenameIgnoresEmptyAndUnchangedNames)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId layer = firstSet(document).activeLayer;
+
+    EXPECT_FALSE(history.execute(std::make_unique<RenameLayerCommand>(layer, ""), document));
+    EXPECT_FALSE(history.execute(std::make_unique<RenameLayerCommand>(layer, "Layer 1"), document));
+    EXPECT_FALSE(
+        history.execute(std::make_unique<RenameLayerCommand>(LayerId{99}, "Skin"), document));
+    EXPECT_FALSE(history.canUndo());
+    EXPECT_EQ(document.findLayer(layer)->name(), "Layer 1");
+}
+
+TEST(LayerCommandsTest, LockCanBeUndoneAndAnUnchangedValueIsIgnored)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId layer = firstSet(document).activeLayer;
+
+    EXPECT_FALSE(history.execute(std::make_unique<SetLayerLockedCommand>(layer, false), document));
+    ASSERT_TRUE(history.execute(std::make_unique<SetLayerLockedCommand>(layer, true), document));
+    EXPECT_TRUE(document.findLayer(layer)->isLocked());
+    EXPECT_EQ(history.nextUndo()->type(), CommandType::LayerLock);
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_FALSE(document.findLayer(layer)->isLocked());
+    ASSERT_TRUE(history.redo(document));
+    EXPECT_TRUE(document.findLayer(layer)->isLocked());
+}
+
+TEST(LayerCommandsTest, MoveKeepsTheOtherLayersInOrder)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId first = firstSet(document).activeLayer;
+    const LayerId second = document.addLayer(0, "Layer 2", 1);
+    const LayerId third = document.addLayer(0, "Layer 3", 2);
+
+    // 一番下を一番上へ（大きすぎる位置は一番上）。塗る対象は変えない
+    ASSERT_TRUE(history.execute(std::make_unique<MoveLayerCommand>(first, kMissingSet), document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{second, third, first}));
+    EXPECT_EQ(firstSet(document).activeLayer, third);
+    EXPECT_EQ(history.nextUndo()->type(), CommandType::MoveLayer);
+    // 一番上を真ん中へ
+    ASSERT_TRUE(history.execute(std::make_unique<MoveLayerCommand>(first, 1), document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{second, first, third}));
+}
+
+TEST(LayerCommandsTest, MoveCanBeUndoneAndRedone)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId first = firstSet(document).activeLayer;
+    const LayerId second = document.addLayer(0, "Layer 2", 1);
+    const LayerId third = document.addLayer(0, "Layer 3", 2);
+    ASSERT_TRUE(history.execute(std::make_unique<MoveLayerCommand>(first, kMissingSet), document));
+    ASSERT_TRUE(history.execute(std::make_unique<MoveLayerCommand>(first, 1), document));
+
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{second, third, first}));
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{first, second, third}));
+    ASSERT_TRUE(history.redo(document));
+    ASSERT_TRUE(history.redo(document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{second, first, third}));
+}
+
+TEST(LayerCommandsTest, MoveToTheSamePlaceIsIgnored)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId first = firstSet(document).activeLayer;
+    const LayerId second = document.addLayer(0, "Layer 2", 1);
+
+    EXPECT_FALSE(history.execute(std::make_unique<MoveLayerCommand>(first, 0), document));
+    // 一番上で、さらに上へ
+    EXPECT_FALSE(history.execute(std::make_unique<MoveLayerCommand>(second, kMissingSet), document));
+    EXPECT_FALSE(history.execute(std::make_unique<MoveLayerCommand>(LayerId{99}, 0), document));
+    EXPECT_FALSE(history.canUndo());
 }

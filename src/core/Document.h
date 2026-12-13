@@ -160,6 +160,10 @@ public:
     /// このドキュメントが出した ID でない・同じ ID のレイヤーがある・テクスチャセットが無ければ false で何もしない
     bool insertLayer(std::size_t texture_set, Layer layer, std::size_t position);
 
+    /// layer_id のレイヤーを、同じテクスチャセットの position 番目（先頭が一番下）に動かす。
+    /// position が大きすぎれば一番上にする。塗る対象は変えない。レイヤーが無い・位置が変わらなければ false
+    bool moveLayer(LayerId layer_id, std::size_t position);
+
     /// layer_id のレイヤーがあるテクスチャセットの番号。無ければ空
     [[nodiscard]] std::optional<std::size_t> textureSetOf(LayerId layer_id) const noexcept;
 
