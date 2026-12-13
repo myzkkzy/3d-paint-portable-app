@@ -107,6 +107,9 @@ constexpr double kPercent = 100.0;
 
 /// ステータスバーに一時的なメッセージを出す時間（ミリ秒）
 constexpr int kTransientMessageMs = 2000;
+/// ロックしたレイヤーに塗ろうとしたときの知らせを出す時間（ミリ秒）。
+/// 押したときに出すので、ドラッグし終えてからも読めるよう長めにする（#93）
+constexpr int kLockedMessageMs = 5000;
 /// 半径から直径にする倍率
 constexpr float kDiameterPerRadius = 2.0F;
 
@@ -381,6 +384,22 @@ void MainWindow::createLayerDock()
             this,
             &MainWindow::setLayerBlendMode,
             Qt::QueuedConnection);
+    // 名前の書き換え・行のドラッグの処理の中で一覧を作り直さないよう、終わってから受け取る（#93）
+    connect(m_layerPanel,
+            &LayerPanel::layerRenamed,
+            this,
+            &MainWindow::renameLayer,
+            Qt::QueuedConnection);
+    connect(m_layerPanel,
+            &LayerPanel::layerMoved,
+            this,
+            &MainWindow::moveLayer,
+            Qt::QueuedConnection);
+    connect(m_layerPanel,
+            &LayerPanel::lockChanged,
+            this,
+            &MainWindow::setLayerLocked,
+            Qt::QueuedConnection);
 
     constexpr int kThumbnailPollMilliseconds = 50;
     m_thumbnailTimer = new QTimer(this);
@@ -404,6 +423,7 @@ void MainWindow::refreshLayerPanel()
                                     .visible = layer.isVisible(),
                                     .opacity = layer.opacity(),
                                     .blendMode = layer.blendMode(),
+                                    .locked = layer.isLocked(),
                                     .painted = layer.isAllocated(core::Channel::BaseColor)});
         }
         active = texture_set.activeLayer;
@@ -460,6 +480,53 @@ void MainWindow::setLayerOpacity(core::LayerId layer, float opacity)
 void MainWindow::setLayerBlendMode(core::LayerId layer, core::BlendMode mode)
 {
     executeCommand(std::make_unique<core::SetLayerBlendModeCommand>(layer, mode));
+}
+
+void MainWindow::renameLayer(core::LayerId layer, const QString& name)
+{
+    executeCommand(std::make_unique<core::RenameLayerCommand>(layer, name.trimmed().toStdString()));
+}
+
+void MainWindow::setLayerLocked(core::LayerId layer, bool locked)
+{
+    executeCommand(std::make_unique<core::SetLayerLockedCommand>(layer, locked));
+}
+
+void MainWindow::moveLayer(core::LayerId layer, std::size_t position)
+{
+    executeCommand(std::make_unique<core::MoveLayerCommand>(layer, position));
+}
+
+void MainWindow::moveActiveLayer(int steps)
+{
+    const core::TextureSet* texture_set = currentTextureSet();
+    const core::Layer* layer = activeLayer();
+    if (texture_set == nullptr || layer == nullptr) {
+        return;
+    }
+    const std::size_t position = texture_set->indexOf(layer->id());
+    if (steps < 0 && position == 0) {
+        return; // 一番下
+    }
+    moveLayer(layer->id(), steps > 0 ? position + 1 : position - 1);
+}
+
+const core::TextureSet* MainWindow::currentTextureSet() const
+{
+    if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
+        return nullptr;
+    }
+    return &m_document->textureSets()[m_currentTextureSet];
+}
+
+const core::Layer* MainWindow::activeLayer() const
+{
+    const core::TextureSet* texture_set = currentTextureSet();
+    if (texture_set == nullptr) {
+        return nullptr;
+    }
+    const std::size_t index = texture_set->indexOf(texture_set->activeLayer);
+    return index < texture_set->layers.size() ? &texture_set->layers[index] : nullptr;
 }
 
 void MainWindow::startThumbnailPolling()
@@ -529,6 +596,28 @@ void MainWindow::createMenus()
     connect(m_addLayerAction, &QAction::triggered, this, &MainWindow::addLayer);
     m_deleteLayerAction = layer_menu->addAction(tr("&Delete Layer"));
     connect(m_deleteLayerAction, &QAction::triggered, this, &MainWindow::deleteLayer);
+    layer_menu->addSeparator();
+    // 名前の変更・ロック・並べ替え（#93、F-40）。パネルでもできる（ダブルクリック・Lock・ドラッグ）
+    m_renameLayerAction = layer_menu->addAction(tr("&Rename Layer..."));
+    m_renameLayerAction->setShortcut(QKeySequence(Qt::Key_F2));
+    connect(m_renameLayerAction, &QAction::triggered, this, [this] {
+        m_layerDock->show();
+        m_layerDock->raise();
+        m_layerPanel->editSelectedName();
+    });
+    m_lockLayerAction = layer_menu->addAction(tr("&Lock Layer"));
+    m_lockLayerAction->setCheckable(true);
+    connect(m_lockLayerAction, &QAction::triggered, this, [this](bool locked) {
+        if (const core::Layer* layer = activeLayer()) {
+            setLayerLocked(layer->id(), locked);
+        }
+    });
+    m_moveLayerUpAction = layer_menu->addAction(tr("Move Layer &Up"));
+    m_moveLayerUpAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_BracketRight));
+    connect(m_moveLayerUpAction, &QAction::triggered, this, [this] { moveActiveLayer(1); });
+    m_moveLayerDownAction = layer_menu->addAction(tr("Move Layer Do&wn"));
+    m_moveLayerDownAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_BracketLeft));
+    connect(m_moveLayerDownAction, &QAction::triggered, this, [this] { moveActiveLayer(-1); });
     m_layerPanel->setLayerActions(m_addLayerAction, m_deleteLayerAction);
     updateUndoActions();
 
@@ -586,6 +675,12 @@ void MainWindow::prepareStroke()
             }
             m_strokeLayers.push_back(std::move(stroke_layer));
         }
+    }
+    // 表示しているテクスチャセットの塗る対象がロックしてあって塗れない（ADR-063）。塗れない理由を知らせる
+    if (const core::Layer* layer = activeLayer(); layer != nullptr && layer->isLocked()) {
+        statusBar()->showMessage(tr("\"%1\" is locked and cannot be painted")
+                                     .arg(QString::fromStdString(layer->name())),
+                                 kLockedMessageMs);
     }
     updateUndoActions();
 }
@@ -667,6 +762,16 @@ void MainWindow::updateUndoActions()
         // テクスチャセットの最後の 1 枚は消さない（DeleteLayerCommand）
         m_deleteLayerAction->setEnabled(
             has_set && m_document->textureSets()[m_currentTextureSet].layers.size() > 1);
+        // 塗る対象のレイヤーへの操作（#93）
+        const core::TextureSet* texture_set = editable ? currentTextureSet() : nullptr;
+        const core::Layer* layer = texture_set != nullptr ? activeLayer() : nullptr;
+        const std::size_t count = layer != nullptr ? texture_set->layers.size() : 0;
+        const std::size_t position = layer != nullptr ? texture_set->indexOf(layer->id()) : 0;
+        m_renameLayerAction->setEnabled(layer != nullptr);
+        m_lockLayerAction->setEnabled(layer != nullptr);
+        m_lockLayerAction->setChecked(layer != nullptr && layer->isLocked());
+        m_moveLayerUpAction->setEnabled(layer != nullptr && position + 1 < count);
+        m_moveLayerDownAction->setEnabled(layer != nullptr && position > 0);
     }
     refreshLayerPanel();
     updateModifiedMark(); // 履歴が動いたら、未保存の印も合わせる
@@ -734,6 +839,12 @@ QString MainWindow::commandName(core::CommandType type)
         return tr("Layer Visibility");
     case core::CommandType::LayerBlendMode:
         return tr("Blend Mode");
+    case core::CommandType::RenameLayer:
+        return tr("Rename Layer");
+    case core::CommandType::LayerLock:
+        return tr("Layer Lock");
+    case core::CommandType::MoveLayer:
+        return tr("Move Layer");
     }
     return {};
 }

@@ -127,6 +127,16 @@ private:
     void setLayerOpacity(core::LayerId layer, float opacity);
     /// ブレンドモードを 1 回の操作として履歴に入れる（#92）
     void setLayerBlendMode(core::LayerId layer, core::BlendMode mode);
+    /// 名前の変更・ロック・並べ替え（#93、F-40、ADR-063）を 1 回の操作として履歴に入れる
+    void renameLayer(core::LayerId layer, const QString& name);
+    void setLayerLocked(core::LayerId layer, bool locked);
+    void moveLayer(core::LayerId layer, std::size_t position);
+    /// 塗る対象のレイヤーを 1 つ上（steps が正）・下へ動かす（Layer > Move Layer Up / Down）
+    void moveActiveLayer(int steps);
+    /// 表示しているテクスチャセット（無ければ nullptr）
+    [[nodiscard]] const core::TextureSet* currentTextureSet() const;
+    /// 塗る対象のレイヤー（無ければ nullptr）
+    [[nodiscard]] const core::Layer* activeLayer() const;
     /// サムネイルの受け取りを始める（描き直すものがある間、タイマーで繰り返す）
     void startThumbnailPolling();
     void pollThumbnails();
@@ -281,6 +291,10 @@ private:
     std::size_t m_currentTextureSet = 0;
     QAction* m_addLayerAction = nullptr;
     QAction* m_deleteLayerAction = nullptr;
+    QAction* m_renameLayerAction = nullptr;
+    QAction* m_lockLayerAction = nullptr;
+    QAction* m_moveLayerUpAction = nullptr;
+    QAction* m_moveLayerDownAction = nullptr;
     /// 開いているモデルのファイル名（拡張子なし）。書き出すファイルの名前の初期値
     QString m_modelName;
     /// 開いているモデルの絶対パスと、保存したときに比べる頂点数・UV の範囲（ADR-057）

@@ -1,4 +1,4 @@
-// レイヤーパネル（#91、ADR-055）。画面は出さない（QT_QPA_PLATFORM=offscreen。tests/CMakeLists.txt）
+// レイヤーパネル（#91、ADR-055。名前・並べ替え・ロックは #93、ADR-063）。画面は出さない（QT_QPA_PLATFORM=offscreen。tests/CMakeLists.txt）
 
 #include "app/LayerPanel.h"
 #include "app/BrushPanel.h"
@@ -7,12 +7,15 @@
 
 #include <gtest/gtest.h>
 
+#include <QAbstractItemModel>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMainWindow>
+#include <QModelIndex>
 #include <QObject>
 #include <QSlider>
 #include <QSpinBox>
@@ -73,6 +76,9 @@ struct Signals
     std::vector<std::pair<LayerId, float>> previewed;
     std::vector<std::pair<LayerId, float>> changed;
     std::vector<std::pair<LayerId, ppa3d::core::BlendMode>> modes;
+    std::vector<std::pair<LayerId, QString>> renamed;
+    std::vector<std::pair<LayerId, std::size_t>> moved;
+    std::vector<std::pair<LayerId, bool>> locks;
 
     explicit Signals(LayerPanel& panel)
     {
@@ -95,12 +101,25 @@ struct Signals
                          [this](LayerId layer, ppa3d::core::BlendMode mode) {
                              modes.emplace_back(layer, mode);
                          });
+        QObject::connect(&panel,
+                         &LayerPanel::layerRenamed,
+                         [this](LayerId layer, const QString& name) {
+                             renamed.emplace_back(layer, name);
+                         });
+        QObject::connect(&panel,
+                         &LayerPanel::layerMoved,
+                         [this](LayerId layer, std::size_t position) {
+                             moved.emplace_back(layer, position);
+                         });
+        QObject::connect(&panel, &LayerPanel::lockChanged, [this](LayerId layer, bool locked) {
+            locks.emplace_back(layer, locked);
+        });
     }
 
     [[nodiscard]] bool empty() const
     {
         return selected.empty() && visibility.empty() && previewed.empty() && changed.empty()
-               && modes.empty();
+               && modes.empty() && renamed.empty() && moved.empty() && locks.empty();
     }
 };
 
@@ -146,6 +165,89 @@ TEST(LayerPanelTest, CheckingARowTogglesVisibility)
     // 名前やアイコンを変えただけでは出さない
     listOf(panel).item(0)->setText("Renamed");
     EXPECT_EQ(events.visibility.size(), 1U);
+}
+
+TEST(LayerPanelTest, EditingANameRenamesTheLayer)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    Signals events(panel);
+    QListWidgetItem* top = listOf(panel).item(0);
+    EXPECT_TRUE((top->flags() & Qt::ItemIsEditable) != 0);
+
+    // 前後の空白は除く
+    top->setText("  Skin  ");
+    ASSERT_EQ(events.renamed.size(), 1U);
+    EXPECT_EQ(events.renamed[0], std::make_pair(kTop, QString("Skin")));
+    EXPECT_EQ(top->text(), "Skin");
+    // 空の名前・同じ名前にはしない（元の名前に戻す）
+    top->setText("   ");
+    top->setText("Skin ");
+    EXPECT_EQ(events.renamed.size(), 1U);
+    EXPECT_EQ(top->text(), "Skin");
+    EXPECT_TRUE(events.visibility.empty());
+}
+
+TEST(LayerPanelTest, UpdatingTheSameLayersKeepsTheRows)
+{
+    // 行を押して選んだ直後の出し直しで、押している項目を消さない（そのままドラッグできるように）
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    const QListWidgetItem* top = listOf(panel).item(0);
+    std::vector<LayerRow> rows = twoRows();
+    rows[1].name = "Skin";
+    rows[1].visible = true;
+    panel.setLayers(rows, kTop);
+    EXPECT_EQ(listOf(panel).item(0), top);
+    EXPECT_EQ(top->text(), "Skin");
+    EXPECT_EQ(top->checkState(), Qt::Checked);
+    EXPECT_EQ(panel.selectedLayer(), kTop);
+
+    // 並びが変われば作り直す
+    std::swap(rows[0], rows[1]);
+    panel.setLayers(rows, kTop);
+    EXPECT_EQ(listOf(panel).item(0)->text(), "Bottom");
+    EXPECT_EQ(listOf(panel).item(1)->text(), "Skin");
+    EXPECT_EQ(panel.selectedLayer(), kTop);
+}
+
+TEST(LayerPanelTest, DraggingARowMovesTheLayer)
+{
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    Signals events(panel);
+    QAbstractItemModel* model = listOf(panel).model();
+
+    // 一番上の行（Top）を一番下へ：ドキュメントの位置は 0（一番下）
+    ASSERT_TRUE(model->moveRow(QModelIndex(), 0, QModelIndex(), 2));
+    ASSERT_EQ(events.moved.size(), 1U);
+    EXPECT_EQ(events.moved[0], std::make_pair(kTop, std::size_t{0}));
+    // 一番下の行（Top）を一番上へ：位置は 1（一番上）
+    ASSERT_TRUE(model->moveRow(QModelIndex(), 1, QModelIndex(), 0));
+    ASSERT_EQ(events.moved.size(), 2U);
+    EXPECT_EQ(events.moved[1], std::make_pair(kTop, std::size_t{1}));
+}
+
+TEST(LayerPanelTest, LockFollowsTheSelectionAndCommitsOnChange)
+{
+    LayerPanel panel;
+    std::vector<LayerRow> rows = twoRows();
+    rows[1].locked = true; // Top
+    panel.setLayers(rows, kTop);
+    Signals events(panel);
+    auto& lock = *panel.findChild<QCheckBox*>("layerLock");
+    EXPECT_TRUE(lock.isChecked());
+    EXPECT_TRUE(listOf(panel).item(0)->toolTip().contains("locked"));
+
+    listOf(panel).setCurrentRow(1); // Bottom
+    EXPECT_FALSE(lock.isChecked());
+    EXPECT_TRUE(events.locks.empty());
+    lock.setChecked(true);
+    ASSERT_EQ(events.locks.size(), 1U);
+    EXPECT_EQ(events.locks[0], std::make_pair(kBottom, true));
+
+    panel.setLayers({}, LayerId{});
+    EXPECT_FALSE(lock.isEnabled());
 }
 
 TEST(LayerPanelTest, DraggingTheSliderCommitsOnce)

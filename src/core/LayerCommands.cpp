@@ -241,4 +241,99 @@ void SetLayerBlendModeCommand::redo(Document& document)
     }
 }
 
+// RenameLayerCommand
+
+RenameLayerCommand::RenameLayerCommand(LayerId layer, std::string name)
+    : m_layer(layer)
+    , m_name(std::move(name))
+{}
+
+bool RenameLayerCommand::execute(Document& document)
+{
+    Layer* layer = document.findLayer(m_layer);
+    if (layer == nullptr || m_name.empty() || layer->name() == m_name) {
+        return false;
+    }
+    m_previous = layer->name();
+    layer->setName(m_name);
+    return true;
+}
+
+void RenameLayerCommand::undo(Document& document)
+{
+    if (Layer* layer = document.findLayer(m_layer)) {
+        layer->setName(m_previous);
+    }
+}
+
+void RenameLayerCommand::redo(Document& document)
+{
+    if (Layer* layer = document.findLayer(m_layer)) {
+        layer->setName(m_name);
+    }
+}
+
+// SetLayerLockedCommand
+
+SetLayerLockedCommand::SetLayerLockedCommand(LayerId layer, bool locked)
+    : m_layer(layer)
+    , m_locked(locked)
+{}
+
+bool SetLayerLockedCommand::execute(Document& document)
+{
+    Layer* layer = document.findLayer(m_layer);
+    if (layer == nullptr || layer->isLocked() == m_locked) {
+        return false;
+    }
+    layer->setLocked(m_locked);
+    return true;
+}
+
+void SetLayerLockedCommand::undo(Document& document)
+{
+    if (Layer* layer = document.findLayer(m_layer)) {
+        layer->setLocked(!m_locked);
+    }
+}
+
+void SetLayerLockedCommand::redo(Document& document)
+{
+    if (Layer* layer = document.findLayer(m_layer)) {
+        layer->setLocked(m_locked);
+    }
+}
+
+// MoveLayerCommand
+
+MoveLayerCommand::MoveLayerCommand(LayerId layer, std::size_t position)
+    : m_layer(layer)
+    , m_position(position)
+{}
+
+bool MoveLayerCommand::execute(Document& document)
+{
+    const std::optional<std::size_t> set_index = document.textureSetOf(m_layer);
+    if (!set_index) {
+        return false;
+    }
+    const TextureSet& set = document.textureSets().at(*set_index);
+    m_previous = set.indexOf(m_layer);
+    if (!document.moveLayer(m_layer, m_position)) {
+        return false;
+    }
+    m_position = set.indexOf(m_layer); // 一番上に収めた位置
+    return true;
+}
+
+void MoveLayerCommand::undo(Document& document)
+{
+    static_cast<void>(document.moveLayer(m_layer, m_previous));
+}
+
+void MoveLayerCommand::redo(Document& document)
+{
+    static_cast<void>(document.moveLayer(m_layer, m_position));
+}
+
 } // namespace ppa3d::core

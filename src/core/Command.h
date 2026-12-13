@@ -24,6 +24,9 @@ enum class CommandType : std::uint8_t {
     LayerOpacity,    ///< レイヤーの不透明度（SetLayerOpacityCommand）
     LayerVisibility, ///< レイヤーの表示切替（SetLayerVisibleCommand）
     LayerBlendMode,  ///< レイヤーのブレンドモード（SetLayerBlendModeCommand。#92）
+    RenameLayer,     ///< レイヤーの名前の変更（RenameLayerCommand。#93）
+    LayerLock,       ///< レイヤーのロック（SetLayerLockedCommand。#93）
+    MoveLayer,       ///< レイヤーの並べ替え（MoveLayerCommand。#93）
 };
 
 /// 編集操作 1 回分。undo と redo は、ドキュメントを実行の前と後の状態に交互に戻す

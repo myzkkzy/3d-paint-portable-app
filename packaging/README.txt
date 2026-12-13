@@ -27,7 +27,8 @@
                                （続きは File > Open... でプロジェクトファイルを開く。
                                保存していない変更があると、タイトルに * が付き、
                                終了・開くときに保存するか尋ねる）
-  （レイヤーの一覧・表示・不透明度・ブレンドモードは右の Layers パネル）
+  （レイヤーの一覧・表示・不透明度・ブレンドモード・ロックは右の Layers パネル。
+  名前はダブルクリックで変え、行はドラッグで並べ替える）
   （モデルやプロジェクトのファイルは、ウィンドウにドロップしても開ける。
   最近開いたファイルは File > Open Recent から開ける）
   （作業は 5 分ごとに autosave フォルダに自動保存し、正しく終了しなかったときは
@@ -42,12 +43,14 @@
   Ctrl + Z、Ctrl + Y               元に戻す・やり直す
   Ctrl + S、Ctrl + Shift + S       保存する・名前を付けて保存する
   Ctrl + Shift + N                 新しいレイヤー（消すのは Layer > Delete Layer）
+  F2                               レイヤーの名前を変える
+  Ctrl + ]、Ctrl + [               レイヤーを上・下へ動かす
 
 ■ 今の版の制限
   - 元に戻す履歴は、プロジェクトファイルに保存しません。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
-  - レイヤーの名前の変更と並べ替えはまだできません。マテリアルが複数ある
+  - レイヤーの複製と結合はまだできません。マテリアルが複数ある
     モデルでは、レイヤーを操作できるのは 1 つ目のマテリアルだけです。
 
 ■ 利用条件
@@ -82,6 +85,8 @@ How to use
                                (open it again with File > Open...; when there
                                are unsaved changes, the title shows * and you
                                are asked to save them before exiting or opening)
+  (Layers, their visibility, opacity, blend mode and lock are in the Layers
+  panel on the right. Double-click a name to rename it; drag a row to move it.)
   (You can also open a model or project by dropping the file onto the window.
   Recently opened files are listed in File > Open Recent.)
   (Your work is saved automatically to the autosave folder every 5 minutes. If
@@ -97,12 +102,14 @@ How to use
   Ctrl + Z, Ctrl + Y               Undo / redo
   Ctrl + S, Ctrl + Shift + S       Save / save as
   Ctrl + Shift + N                 New layer (Layer > Delete Layer deletes it)
+  F2                               Rename the layer
+  Ctrl + ], Ctrl + [               Move the layer up / down
 
 Limitations of this version
   - The undo history is not saved in project files.
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
-  - Layers cannot be renamed or reordered yet. In a model with several
+  - Layers cannot be duplicated or merged yet. In a model with several
     materials, only the layers of the first material can be edited.
 
 Terms of use
