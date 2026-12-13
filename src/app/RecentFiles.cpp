@@ -82,13 +82,15 @@ void addRecentFile(QSettings& settings, const QString& path)
     writeRecentFiles(settings, paths);
 }
 
-void removeRecentFile(QSettings& settings, const QString& path)
+bool removeRecentFile(QSettings& settings, const QString& path)
 {
     const QString file = normalized(path);
     QStringList paths = recentFiles(settings);
-    if (paths.removeIf([&](const QString& known) { return samePath(known, file); }) > 0) {
-        writeRecentFiles(settings, paths);
+    if (paths.removeIf([&](const QString& known) { return samePath(known, file); }) == 0) {
+        return false;
     }
+    writeRecentFiles(settings, paths);
+    return true;
 }
 
 bool removeMissingRecentFiles(QSettings& settings)

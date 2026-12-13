@@ -19,8 +19,8 @@ inline constexpr int kMaxRecentFiles = 10;
 [[nodiscard]] QStringList recentFiles(QSettings& settings);
 /// path を一覧の先頭に入れる（あれば先頭に移す）
 void addRecentFile(QSettings& settings, const QString& path);
-/// path を一覧から外す
-void removeRecentFile(QSettings& settings, const QString& path);
+/// path を一覧から外す。一覧にあれば true
+bool removeRecentFile(QSettings& settings, const QString& path);
 /// 無いファイルを一覧から外す。外したものがあれば true
 bool removeMissingRecentFiles(QSettings& settings);
 /// 一覧を空にする

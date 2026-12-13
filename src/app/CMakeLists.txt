@@ -4,6 +4,8 @@ qt_add_executable(ppa3d_app
     AutosaveStore.cpp
     RecentFiles.h
     RecentFiles.cpp
+    StartupOptions.h
+    StartupOptions.cpp
     BrushPanel.h
     BrushPanel.cpp
     ColorPicker.h

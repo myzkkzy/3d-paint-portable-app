@@ -305,7 +305,7 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     // モデル・プロジェクトのファイルをドロップして開く（#100）。ビューポートの上に落としても、ここで受ける
     setAcceptDrops(true);
     // 画面を出してから、前回に異常終了して残った作業を復元するか尋ねる
-    QTimer::singleShot(0, this, &MainWindow::offerRecovery);
+    QTimer::singleShot(0, this, &MainWindow::startUp);
 }
 
 MainWindow::~MainWindow()
@@ -778,14 +778,16 @@ void MainWindow::requestOpen(const QString& path)
         core::log::warning("app",
                            "The file to open was not found: {}",
                            QDir::toNativeSeparators(path).toStdString());
-        removeRecentFile(*m_settings, path);
+        const bool was_recent = removeRecentFile(*m_settings, path);
         updateRecentFilesMenu();
         statusBar()->showMessage(tr("Failed to open %1").arg(file_name));
+        const QString native = QDir::toNativeSeparators(path);
         QMessageBox::warning(this,
                              tr("Open"),
-                             tr("\"%1\" was not found. It may have been moved or deleted, so it "
-                                "was removed from the recent files.")
-                                 .arg(QDir::toNativeSeparators(path)));
+                             was_recent ? tr("\"%1\" was not found. It may have been moved or "
+                                             "deleted, so it was removed from the recent files.")
+                                              .arg(native)
+                                        : tr("\"%1\" was not found.").arg(native));
         return;
     }
     openPath(path);
@@ -1208,8 +1210,15 @@ void MainWindow::finishOpen(ProjectLoader::Outcome outcome)
         updateFileActions();
         updateUndoActions();
         notifyDocumentChanged(); // 合成とサムネイルを作り直す
-        statusBar()->showMessage(m_recoveredWork ? tr("Recovered the work")
-                                                 : tr("Opened %1").arg(file_name));
+        if (!m_recoveredWork) {
+            statusBar()->showMessage(tr("Opened %1").arg(file_name));
+        } else if (const QString skipped = std::exchange(m_startupFileNotOpened, QString());
+                   !skipped.isEmpty()) {
+            statusBar()->showMessage(
+                tr("Recovered the work. %1 was not opened").arg(QFileInfo(skipped).fileName()));
+        } else {
+            statusBar()->showMessage(tr("Recovered the work"));
+        }
         return;
     }
 
@@ -1677,7 +1686,54 @@ void MainWindow::stopAutosave()
     core::log::debug("app", "Stopped the autosave in progress");
 }
 
-void MainWindow::offerRecovery()
+void MainWindow::startUp()
+{
+    if (offerRecovery()) {
+        // 復元した作業を、すぐに別のファイルで置き換えない。開かなかったことは復元できたら知らせる
+        if (!m_startupFiles.isEmpty()) {
+            m_startupFileNotOpened = m_startupFiles.front();
+            core::log::info("app",
+                            "Not opening {}: recovering the autosaved work",
+                            QDir::toNativeSeparators(m_startupFileNotOpened).toStdString());
+            m_startupFiles.clear();
+        }
+        return;
+    }
+    openStartupFile();
+}
+
+void MainWindow::openStartupFile()
+{
+    const QStringList files = std::exchange(m_startupFiles, {});
+    if (files.isEmpty()) {
+        return;
+    }
+    if (files.size() > 1) {
+        // 一度に開けるのは 1 つ（exe のアイコンに複数ドロップしたとき。ADR-062）
+        core::log::warning("app",
+                           "Opening only the first of {} files given at startup",
+                           files.size());
+    }
+    const QString& path = files.front();
+    core::log::info("app",
+                    "Opening {} given at startup",
+                    QDir::toNativeSeparators(path).toStdString());
+    if (!isOpenableFile(path)) {
+        core::log::warning("app",
+                           "Cannot open {}: not a supported file",
+                           QDir::toNativeSeparators(path).toStdString());
+        statusBar()->showMessage(tr("Failed to open %1").arg(QFileInfo(path).fileName()));
+        QMessageBox::warning(this,
+                             tr("Open"),
+                             tr("\"%1\" cannot be opened. Open a 3DPPA project (.3dppa) or a 3D "
+                                "model (.gltf, .glb, .obj, .fbx).")
+                                 .arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+    requestOpen(path);
+}
+
+bool MainWindow::offerRecovery()
 {
     const QLocale locale;
     for (const RecoverableWork& work : m_autosave->findRecoverable()) {
@@ -1698,16 +1754,17 @@ void MainWindow::offerRecovery()
         box.exec();
         if (box.clickedButton() == recover) {
             recoverWork(work);
-            return;
+            return m_recoveringWork.has_value(); // 開けなければ復元していない
         }
         if (box.clickedButton() != discard) {
-            return; // 後で決める（次の起動でまた尋ねる）
+            return false; // 後で決める（次の起動でまた尋ねる）
         }
         core::log::info("app",
                         "Discarded the autosaved work {}",
                         QDir::toNativeSeparators(work.projectFile).toStdString());
         AutosaveStore::remove(work); // 次に古いものがあれば続けて尋ねる
     }
+    return false;
 }
 
 void MainWindow::recoverWork(const RecoverableWork& work)

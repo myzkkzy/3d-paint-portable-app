@@ -175,6 +175,7 @@ add_executable(ppa3d_app_tests
     app/ProjectLoaderTest.cpp
     app/AutosaveStoreTest.cpp
     app/RecentFilesTest.cpp
+    app/StartupOptionsTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.h
@@ -193,6 +194,8 @@ add_executable(ppa3d_app_tests
     ${CMAKE_SOURCE_DIR}/src/app/AutosaveStore.cpp
     ${CMAKE_SOURCE_DIR}/src/app/RecentFiles.h
     ${CMAKE_SOURCE_DIR}/src/app/RecentFiles.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/StartupOptions.h
+    ${CMAKE_SOURCE_DIR}/src/app/StartupOptions.cpp
 )
 target_link_libraries(ppa3d_app_tests PRIVATE
     ppa3d::core

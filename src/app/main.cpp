@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/PortableSettings.h"
 #include "app/QtLogBridge.h"
+#include "app/StartupOptions.h"
 #include "core/Bounds.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
@@ -14,8 +15,6 @@
 #include "rhi/vulkan/Surface.h"
 
 #include <QApplication>
-#include <QCommandLineOption>
-#include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
 #include <QMessageBox>
@@ -29,7 +28,6 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
-#include <optional>
 #include <utility>
 
 namespace {
@@ -125,54 +123,8 @@ std::filesystem::path shaderDirectory()
     return {QDir::toNativeSeparators(app_dir.filePath(QStringLiteral("shaders"))).toStdWString()};
 }
 
-/// 起動オプション
-struct StartupOptions
-{
-    /// --gpu <番号>：使う GPU。番号はログに出す GPU の一覧の番号
-    std::optional<std::uint32_t> gpuIndex;
-    /// --measure-strokes：ストロークの遅延とフレームの時間を測り、ログに出す（#87、ADR-049）
-    bool measureStrokes = false;
-};
-
-StartupOptions parseStartupOptions()
-{
-    StartupOptions options;
-    QCommandLineParser parser;
-    const QCommandLineOption
-        gpu_option(QStringLiteral("gpu"),
-                   QCoreApplication::translate("Startup",
-                                               "Index of the GPU to use (listed in the log)."),
-                   QStringLiteral("index"));
-    parser.addOption(gpu_option);
-    const QCommandLineOption measure_option(
-        QStringLiteral("measure-strokes"),
-        QCoreApplication::translate("Startup",
-                                    "Measure the latency of brush strokes and write it to the "
-                                    "log."));
-    parser.addOption(measure_option);
-    if (!parser.parse(QCoreApplication::arguments())) {
-        ppa3d::core::log::warning("app",
-                                  "Ignoring command line: {}",
-                                  parser.errorText().toStdString());
-    }
-    options.measureStrokes = parser.isSet(measure_option);
-    if (!parser.isSet(gpu_option)) {
-        return options;
-    }
-    bool is_number = false;
-    const uint index = parser.value(gpu_option).toUInt(&is_number);
-    if (!is_number) {
-        ppa3d::core::log::warning("app",
-                                  "Ignoring --gpu {}: not a GPU index",
-                                  parser.value(gpu_option).toStdString());
-        return options;
-    }
-    options.gpuIndex = static_cast<std::uint32_t>(index);
-    return options;
-}
-
 /// Vulkan の instance と device を作り、シェーダーを読む。失敗したら理由を表示して false を返す
-bool createVulkan(VulkanContext& context, const StartupOptions& options)
+bool createVulkan(VulkanContext& context, const ppa3d::app::StartupOptions& options)
 {
     try {
         context.instance = ppa3d::rhi::vk::Instance::create(makeInstanceDesc());
@@ -263,7 +215,9 @@ int run(int argc, char** argv)
         }
 
         // Vulkan は MainWindow より先に作り、後に破棄する
-        const StartupOptions options = parseStartupOptions();
+        // 相対パスのファイルは、起動したときのフォルダからのパス（#101）
+        const ppa3d::app::StartupOptions options
+            = ppa3d::app::parseStartupOptions(QCoreApplication::arguments(), QDir::currentPath());
         VulkanContext vulkan;
         if (!createVulkan(vulkan, options)) {
             return EXIT_FAILURE;
@@ -321,6 +275,7 @@ int run(int argc, char** argv)
             window.viewport()->setSceneBounds(vulkan.bounds);
             window.viewport()->setPickingBvh(std::move(vulkan.bvh));
             window.viewport()->setStrokeTimingEnabled(options.measureStrokes);
+            window.setStartupFiles(options.files); // 画面を出した直後に開く（#101）
             window.show();
             exit_code = QApplication::exec();
         }

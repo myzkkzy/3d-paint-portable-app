@@ -24,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 class QAction;
@@ -99,6 +100,10 @@ public:
 
     /// 中央の 3D 表示
     [[nodiscard]] viewport::ViewportWidget* viewport() const noexcept { return m_viewport; }
+
+    /// 起動するときに開くファイル（コマンドライン引数・exe のアイコンへのドロップ。#101、ADR-062）。
+    /// 画面を出した直後、自動保存の復元を尋ねた後で、最初の 1 つを開く
+    void setStartupFiles(QStringList files) { m_startupFiles = std::move(files); }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -220,8 +225,12 @@ private:
     /// 途中の自動保存をやめる（手で保存する・書き出す・ドキュメントを替える前）。
     /// PNG にしている途中の画像があれば、それを書き終えるまで待つ
     void stopAutosave();
-    /// 前回に異常終了して残った作業があれば、復元するか尋ねる（起動した直後）
-    void offerRecovery();
+    /// 画面を出した直後：復元を尋ね、復元しなければ起動するときに渡されたファイルを開く
+    void startUp();
+    /// 前回に異常終了して残った作業があれば、復元するか尋ねる。復元を始めたら true
+    [[nodiscard]] bool offerRecovery();
+    /// 起動するときに渡されたファイルの最初の 1 つを開く（開けない形式なら知らせる）
+    void openStartupFile();
     /// work を開いて復元する（プロジェクトを開くのと同じ。ADR-058）
     void recoverWork(const RecoverableWork& work);
     /// ウィンドウのタイトルを、保存したプロジェクト（無ければモデル）のファイル名にする
@@ -251,6 +260,9 @@ private:
     /// 復元のために開いている作業と、復元した作業（このセッションで保存できるまでファイルを残す）
     std::optional<RecoverableWork> m_recoveringWork;
     std::optional<RecoverableWork> m_recoveredWork;
+    /// 起動するときに開くファイル（#101）と、復元を選んだので開かなかったファイル（復元できたら知らせる）
+    QStringList m_startupFiles;
+    QString m_startupFileNotOpened;
     GpuDisplayInfo m_gpu;
     RenderLink m_renderLink;
     /// 開いているモデルのドキュメント（#77、ADR-038、ADR-039）。塗れないモデルなら空。
