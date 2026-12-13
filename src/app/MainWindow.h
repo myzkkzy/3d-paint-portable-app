@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/AutosaveStore.h"
 #include "app/ProjectLoader.h"
 #include "app/ProjectSaver.h"
 #include "app/TextureExporter.h"
@@ -193,6 +194,20 @@ private:
     /// 未保存の変更があれば「保存 / 保存しない / キャンセル」を尋ねる（#98、ADR-059）。
     /// 保存を選んだら保存を始め、保存できたときだけ after_save を呼ぶ
     [[nodiscard]] UnsavedChangesAnswer confirmUnsavedChanges(std::function<void()> after_save);
+    /// 自動保存（#99、ADR-060）：settings.ini の間隔でタイマーを始める（0 なら自動保存しない）
+    void setupAutosave();
+    /// settings.ini の自動保存の間隔（分）。無い・読めなければ既定値
+    [[nodiscard]] int autosaveIntervalMinutes() const;
+    /// 前の自動保存から変わっていれば、操作を止めずに自動保存を始める（保存などの途中なら少し後にやり直す）
+    void maybeAutosave();
+    void finishAutosave(ProjectSaver::Outcome outcome);
+    /// 途中の自動保存をやめる（手で保存する・書き出す・ドキュメントを替える前）。
+    /// PNG にしている途中の画像があれば、それを書き終えるまで待つ
+    void stopAutosave();
+    /// 前回に異常終了して残った作業があれば、復元するか尋ねる（起動した直後）
+    void offerRecovery();
+    /// work を開いて復元する（プロジェクトを開くのと同じ。ADR-058）
+    void recoverWork(const RecoverableWork& work);
     /// ウィンドウのタイトルを、保存したプロジェクト（無ければモデル）のファイル名にする
     void updateWindowTitle();
     /// 読み込んだモデルの UV の検査の結果をログに書き、問題があれば警告する（#73、F-21）
@@ -207,6 +222,19 @@ private:
     void showAbout();
 
     std::unique_ptr<QSettings> m_settings;
+    /// 自動保存のファイルとロック（exe の隣の autosave/。#99、ADR-060）
+    std::unique_ptr<AutosaveStore> m_autosave;
+    /// 自動保存の間隔のタイマーと、保存などの途中だったときにやり直すタイマー（親子関係で所有する）
+    QTimer* m_autosaveTimer = nullptr;
+    QTimer* m_autosaveRetryTimer = nullptr;
+    /// 途中の自動保存（受け取ってから壊すので、親子関係にはしない）
+    std::unique_ptr<ProjectSaver> m_autosaver;
+    /// 最後に自動保存した・今自動保存している履歴の番号（CommandHistory::revision）
+    std::uint64_t m_autosavedRevision = 0;
+    std::uint64_t m_autosavingRevision = 0;
+    /// 復元のために開いている作業と、復元した作業（このセッションで保存できるまでファイルを残す）
+    std::optional<RecoverableWork> m_recoveringWork;
+    std::optional<RecoverableWork> m_recoveredWork;
     GpuDisplayInfo m_gpu;
     RenderLink m_renderLink;
     /// 開いているモデルのドキュメント（#77、ADR-038、ADR-039）。塗れないモデルなら空。

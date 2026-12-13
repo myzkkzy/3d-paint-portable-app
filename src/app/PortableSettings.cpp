@@ -16,4 +16,9 @@ QString portableLogFilePath()
     return QDir(QCoreApplication::applicationDirPath()).filePath("logs/3DPPA.log");
 }
 
+QString portableAutosaveFolder()
+{
+    return QDir(QCoreApplication::applicationDirPath()).filePath("autosave");
+}
+
 } // namespace ppa3d::app

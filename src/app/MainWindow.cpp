@@ -1,5 +1,6 @@
 #include "app/MainWindow.h"
 
+#include "app/AutosaveStore.h"
 #include "app/BrushPanel.h"
 #include "app/ExportNames.h"
 #include "app/LayerPanel.h"
@@ -39,6 +40,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
 #include <QStringList>
@@ -75,6 +77,17 @@ constexpr const char* kLastExportFolderKey = "paths/lastExportFolder";
 constexpr const char* kLastProjectFolderKey = "paths/lastProjectFolder";
 /// settings.ini のキー：新規作成のテクスチャの既定の解像度（"256"〜"8K"。ADR-038）
 constexpr const char* kDefaultTextureResolutionKey = "document/defaultTextureResolution";
+/// settings.ini のキー：自動保存の間隔（分。0 で自動保存しない。#99、ADR-060）
+constexpr const char* kAutosaveIntervalKey = "autosave/intervalMinutes";
+/// 自動保存の間隔の既定値と上限（分）
+constexpr int kDefaultAutosaveMinutes = 5;
+constexpr int kMaxAutosaveMinutes = 24 * 60;
+/// 1 分（ミリ秒）
+constexpr int kMinuteMs = 60 * 1000;
+/// 保存・書き出しなどの途中で自動保存できなかったときに、やり直すまでの時間（ミリ秒）
+constexpr int kAutosaveRetryMs = 10 * 1000;
+/// 自動保存したことをステータスバーに出す時間（ミリ秒）
+constexpr int kAutosaveMessageMs = 3000;
 
 /// 1 MiB
 constexpr double kMebibyte = 1024.0 * 1024.0;
@@ -261,6 +274,7 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
                        QWidget* parent)
     : QMainWindow(parent)
     , m_settings(createPortableSettings())
+    , m_autosave(std::make_unique<AutosaveStore>(portableAutosaveFolder()))
     , m_gpu(std::move(gpu))
     , m_renderLink(std::move(render_link))
 {
@@ -279,6 +293,9 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     createMenus();
     createStatusBar();
     restoreWindowState();
+    setupAutosave();
+    // 画面を出してから、前回に異常終了して残った作業を復元するか尋ねる
+    QTimer::singleShot(0, this, &MainWindow::offerRecovery);
 }
 
 MainWindow::~MainWindow()
@@ -300,6 +317,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
     if (confirmUnsavedChanges([this] { close(); }) != UnsavedChangesAnswer::Proceed) {
         event->ignore(); // やめた、または保存できてから閉じ直す
         return;
+    }
+    // 普通に終了するので、自動保存を消す（保存しないを選んだときも。復元した作業も）
+    stopAutosave();
+    m_autosave->end();
+    if (const std::optional<RecoverableWork> work = std::exchange(m_recoveredWork, std::nullopt)) {
+        AutosaveStore::remove(*work);
     }
     saveWindowState();
     QMainWindow::closeEvent(event);
@@ -761,6 +784,7 @@ std::optional<core::Model> MainWindow::importModel(const QString& path, const QS
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool MainWindow::showModel(const core::Model& model, const QString& path, const QString& title)
 {
+    stopAutosave(); // モデルを替えるとレイヤーのテクスチャを作り直すので、先に読み戻しをやめる
     const QString file_name = QFileInfo(path).fileName();
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
     const bool uploaded = m_renderLink.uploadModel && m_renderLink.uploadModel(model);
@@ -1051,17 +1075,28 @@ void MainWindow::finishOpen(ProjectLoader::Outcome outcome)
                                                                         std::nullopt);
     const QString file_name = QFileInfo(path).fileName();
 
+    std::optional<RecoverableWork> recovering = std::exchange(m_recoveringWork, std::nullopt);
     if (outcome == ProjectLoader::Outcome::Loaded) {
         // 履歴は保存していないので空から始める（ADR-057）。そのまま上書き保存できる
-        m_projectPath = path;
-        m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
-        m_settings->sync();
+        if (recovering) {
+            // 自動保存から復元した（ADR-060）。保存先は元のプロジェクト（無ければ名前を付けて保存）。
+            // まだ保存していないので未保存にし、このセッションの自動保存に書けたら元のファイルを消す
+            m_projectPath = recovering->originalProjectPath;
+            m_history.markUnsaved();
+            m_recoveredWork = std::move(recovering);
+            QTimer::singleShot(0, this, &MainWindow::maybeAutosave);
+        } else {
+            m_projectPath = path;
+            m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
+            m_settings->sync();
+        }
         updateWindowTitle();
         m_viewport->setPaintEnabled(true);
         updateFileActions();
         updateUndoActions();
         notifyDocumentChanged(); // 合成とサムネイルを作り直す
-        statusBar()->showMessage(tr("Opened %1").arg(file_name));
+        statusBar()->showMessage(m_recoveredWork ? tr("Recovered the work")
+                                                 : tr("Opened %1").arg(file_name));
         return;
     }
 
@@ -1109,6 +1144,7 @@ void MainWindow::exportTextures()
     m_settings->setValue(kLastExportFolderKey, QFileInfo(chosen).absolutePath());
     m_settings->sync();
 
+    stopAutosave(); // 書き出しの間は自動保存しない（読み戻しを重ねない）
     m_exporter = new TextureExporter(m_renderLink.textureReader, paths, this);
     updateFileActions();
     // 書き出しの間に塗る・別のモデルを開くと中身がそろわないので、終わるまで操作を止める（取り消せる）
@@ -1288,6 +1324,7 @@ void MainWindow::startSave(const QString& path)
                     images.size());
 
     const auto count = static_cast<int>(images.size());
+    stopAutosave(); // レイヤーの読み戻しは一度に 1 つだけ
     m_saver = new ProjectSaver(m_renderLink.layerReader,
                                path,
                                std::move(json),
@@ -1338,6 +1375,13 @@ void MainWindow::finishSave(ProjectSaver::Outcome outcome)
         m_settings->sync();
         // 保存の間は進み具合のダイアログで操作を止めているので、今の状態が保存した状態
         m_history.markClean();
+        // 保存したので、自動保存はいらない（復元した作業も、保存したもので置き換わった）
+        m_autosave->discard();
+        m_autosavedRevision = m_history.revision();
+        if (const std::optional<RecoverableWork> work = std::exchange(m_recoveredWork,
+                                                                      std::nullopt)) {
+            AutosaveStore::remove(*work);
+        }
         updateWindowTitle();
         statusBar()->showMessage(tr("Saved %1").arg(file_name));
         if (after_save) {
@@ -1383,6 +1427,186 @@ void MainWindow::updateWindowTitle()
             tr("%1[*] - %2").arg(QFileInfo(file).fileName(), QApplication::applicationName()));
     }
     updateModifiedMark();
+}
+
+void MainWindow::setupAutosave()
+{
+    const int minutes = autosaveIntervalMinutes();
+    if (minutes == 0) {
+        core::log::info("app", "Autosave is off ({}=0)", kAutosaveIntervalKey);
+        return;
+    }
+    if (!m_autosave->begin()) {
+        return; // 書けないフォルダ（理由はログ）。自動保存はしない
+    }
+    core::log::info("app", "Autosave every {} minutes", minutes);
+    m_autosaveTimer = new QTimer(this);
+    m_autosaveTimer->setInterval(minutes * kMinuteMs);
+    connect(m_autosaveTimer, &QTimer::timeout, this, &MainWindow::maybeAutosave);
+    m_autosaveTimer->start();
+    m_autosaveRetryTimer = new QTimer(this);
+    m_autosaveRetryTimer->setSingleShot(true);
+    m_autosaveRetryTimer->setInterval(kAutosaveRetryMs);
+    connect(m_autosaveRetryTimer, &QTimer::timeout, this, &MainWindow::maybeAutosave);
+}
+
+int MainWindow::autosaveIntervalMinutes() const
+{
+    const QVariant value = m_settings->value(kAutosaveIntervalKey);
+    if (!value.isValid()) {
+        return kDefaultAutosaveMinutes;
+    }
+    bool parsed = false;
+    const int minutes = value.toString().trimmed().toInt(&parsed);
+    if (parsed && minutes >= 0 && minutes <= kMaxAutosaveMinutes) {
+        return minutes;
+    }
+    core::log::warning("app",
+                       "Ignoring {}={} in settings.ini (use 0 to {}); using {}",
+                       kAutosaveIntervalKey,
+                       value.toString().toStdString(),
+                       kMaxAutosaveMinutes,
+                       kDefaultAutosaveMinutes);
+    return kDefaultAutosaveMinutes;
+}
+
+void MainWindow::maybeAutosave()
+{
+    if (!m_autosave->isActive() || !m_document) {
+        return;
+    }
+    if (m_history.isClean()) {
+        // 保存した状態と同じ（取り消して戻ったときも）。古い自動保存は復元しないよう消す
+        m_autosave->discard();
+        m_autosavedRevision = m_history.revision();
+        return;
+    }
+    if (m_history.revision() == m_autosavedRevision) {
+        return; // 前の自動保存から変わっていない
+    }
+    if (m_saver != nullptr || m_exporter != nullptr || m_loader != nullptr || m_autosaver
+        || m_strokeInProgress) {
+        m_autosaveRetryTimer->start(); // 終わってからやり直す
+        return;
+    }
+    const QString file = m_autosave->projectFile();
+    std::string json;
+    std::vector<LayerImageRef> images;
+    try {
+        json = io::makeProjectJson(
+            io::ProjectDescription{.document = &*m_document,
+                                   .model = io::ModelReference{.path = toPath(m_modelPath),
+                                                               .vertexCount = m_modelVertexCount,
+                                                               .uvBounds = m_modelUvBounds},
+                                   .projectPath = toPath(file),
+                                   .appVersion = core::versionString()});
+        images = allocatedImages(*m_document);
+    } catch (const std::exception& e) {
+        core::log::warning("app", "Cannot prepare the autosave: {}", e.what());
+        return;
+    }
+    // 進み具合のダイアログは出さず、操作も止めない。読む間に塗ったレイヤーは、読んだ時点のものになる
+    m_autosavingRevision = m_history.revision();
+    m_autosaver = std::make_unique<ProjectSaver>(m_renderLink.layerReader,
+                                                 file,
+                                                 std::move(json),
+                                                 std::move(images));
+    ProjectSaver* saver = m_autosaver.get();
+    // 受け取ってから壊せるよう、後で呼ぶ。やめた（stopAutosave）後に届いたものは捨てる
+    connect(
+        saver,
+        &ProjectSaver::finished,
+        this,
+        [this, saver](ProjectSaver::Outcome outcome) {
+            if (m_autosaver.get() == saver) {
+                finishAutosave(outcome);
+            }
+        },
+        Qt::QueuedConnection);
+    m_autosaver->start();
+}
+
+void MainWindow::finishAutosave(ProjectSaver::Outcome outcome)
+{
+    const std::unique_ptr<ProjectSaver> saver = std::move(m_autosaver);
+    switch (outcome) {
+    case ProjectSaver::Outcome::Saved:
+        m_autosavedRevision = m_autosavingRevision;
+        m_autosave->recordProject(m_projectPath);
+        if (const std::optional<RecoverableWork> work = std::exchange(m_recoveredWork,
+                                                                      std::nullopt)) {
+            AutosaveStore::remove(*work); // 復元した作業は、このセッションの自動保存に移った
+        }
+        statusBar()->showMessage(tr("Autosaved"), kAutosaveMessageMs);
+        return;
+    case ProjectSaver::Outcome::Cancelled:
+        return;
+    case ProjectSaver::Outcome::ReadFailed:
+    case ProjectSaver::Outcome::WriteFailed:
+        // 読む間にレイヤーを消したときなど。次の間隔でやり直す
+        core::log::warning("app", "Autosave failed; trying again at the next interval");
+        return;
+    }
+}
+
+void MainWindow::stopAutosave()
+{
+    if (!m_autosaver) {
+        return;
+    }
+    if (m_renderLink.layerReader.cancel) {
+        m_renderLink.layerReader.cancel();
+    }
+    m_autosaver->cancel();
+    m_autosaver
+        .reset(); // PNG にしている途中の画像があれば、書き終わるまで待ってから一時ファイルを消す
+    core::log::debug("app", "Stopped the autosave in progress");
+}
+
+void MainWindow::offerRecovery()
+{
+    const QLocale locale;
+    for (const RecoverableWork& work : m_autosave->findRecoverable()) {
+        QString text = tr("%1 did not close properly last time. Work saved automatically at %2 "
+                          "can be recovered.")
+                           .arg(QApplication::applicationName(),
+                                locale.toString(work.savedAt, QLocale::ShortFormat));
+        if (!work.originalProjectPath.isEmpty()) {
+            text += QStringLiteral("\n\n")
+                    + tr("Project: %1").arg(QDir::toNativeSeparators(work.originalProjectPath));
+        }
+        text += QStringLiteral("\n\n") + tr("Do you want to recover it?");
+        QMessageBox box(QMessageBox::Question, tr("Recover Work"), text, QMessageBox::NoButton, this);
+        QPushButton* recover = box.addButton(tr("Recover"), QMessageBox::AcceptRole);
+        QPushButton* discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+        box.addButton(tr("Decide Later"), QMessageBox::RejectRole);
+        box.setDefaultButton(recover);
+        box.exec();
+        if (box.clickedButton() == recover) {
+            recoverWork(work);
+            return;
+        }
+        if (box.clickedButton() != discard) {
+            return; // 後で決める（次の起動でまた尋ねる）
+        }
+        core::log::info("app",
+                        "Discarded the autosaved work {}",
+                        QDir::toNativeSeparators(work.projectFile).toStdString());
+        AutosaveStore::remove(work); // 次に古いものがあれば続けて尋ねる
+    }
+}
+
+void MainWindow::recoverWork(const RecoverableWork& work)
+{
+    core::log::info("app",
+                    "Recovering the autosaved work {}",
+                    QDir::toNativeSeparators(work.projectFile).toStdString());
+    m_recoveringWork = work;
+    openProject(work.projectFile);
+    if (m_loader == nullptr) {
+        // 開けなかった（理由は表示した）。ファイルは残し、次の起動でまた尋ねる
+        m_recoveringWork.reset();
+    }
 }
 
 bool MainWindow::hasUnsavedChanges() const noexcept

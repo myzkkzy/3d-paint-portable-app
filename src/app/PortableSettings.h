@@ -13,4 +13,7 @@ namespace ppa3d::app {
 /// ログファイルのパス（実行ファイルと同じフォルダの logs/3DPPA.log。ADR-016）
 [[nodiscard]] QString portableLogFilePath();
 
+/// 自動保存のフォルダ（実行ファイルと同じフォルダの autosave。ADR-060）
+[[nodiscard]] QString portableAutosaveFolder();
+
 } // namespace ppa3d::app
