@@ -67,6 +67,7 @@
 | [057](057-project-file-details.md) | プロジェクトファイルは拡張子 .3dppa とし、zip は kubazip、JSON は nlohmann-json で扱う | 承認 |
 | [058](058-open-project.md) | プロジェクトを開くときは、確かめてから作業を捨て、PNG は stb_image で 1 枚ずつ読んで GPU に送る | 承認 |
 | [059](059-unsaved-changes.md) | 未保存の変更は Undo の履歴の位置で判定し、開くファイルを選ぶ前と終了するときに確認する | 承認 |
+| [060](060-autosave-and-recovery.md) | 自動保存は exe の隣の autosave/ にセッションごとに書き、ロックの残り方で異常終了を見分ける | 承認 |
 
 ## テンプレート
 

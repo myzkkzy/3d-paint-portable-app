@@ -11,8 +11,9 @@
 
 ■ 起動
   zip を、書き込みのできるフォルダにすべて展開し、3DPPA.exe を実行します。
-  インストールは要りません。設定（settings.ini）とログ（logs）は、exe と同じ
-  フォルダに保存します。やめるときは、フォルダごと削除してください。
+  インストールは要りません。設定（settings.ini）・ログ（logs）・自動保存
+  （autosave）は、exe と同じフォルダに保存します。やめるときは、フォルダごと
+  削除してください。
   起動しないときは、グラフィックスドライバを更新してください。原因は
   logs\3DPPA.log に書かれます。
 
@@ -25,6 +26,9 @@
                                保存していない変更があると、タイトルに * が付き、
                                終了・開くときに保存するか尋ねる）
   （レイヤーの一覧・表示・不透明度・ブレンドモードは右の Layers パネル）
+  （作業は 5 分ごとに autosave フォルダに自動保存し、正しく終了しなかったときは
+  次の起動で復元するか尋ねる。間隔は settings.ini の [autosave] に
+  intervalMinutes=10 のように書いて変えられる。0 で自動保存しない）
 
   中ドラッグ、Alt + 左ドラッグ     視点を回す
   右ドラッグ、Shift + 中ドラッグ   視点を平行に動かす
@@ -58,8 +62,9 @@ Requirements
 
 Getting started
   Extract the whole zip to a folder you can write to, then run 3DPPA.exe.
-  No installation is needed. Settings (settings.ini) and logs (logs) are kept
-  next to the exe. To remove the application, delete the folder.
+  No installation is needed. Settings (settings.ini), logs (logs) and
+  autosaves (autosave) are kept next to the exe. To remove the application,
+  delete the folder.
   If it does not start, update the graphics driver. The cause is written to
   logs\3DPPA.log.
 
@@ -71,6 +76,10 @@ How to use
                                (open it again with File > Open...; when there
                                are unsaved changes, the title shows * and you
                                are asked to save them before exiting or opening)
+  (Your work is saved automatically to the autosave folder every 5 minutes. If
+  the application did not close properly, you are asked to recover it at the
+  next start. To change the interval, add intervalMinutes=10 under [autosave]
+  in settings.ini; 0 turns autosave off.)
 
   Middle drag, Alt + left drag     Orbit
   Right drag, Shift + middle drag  Pan
