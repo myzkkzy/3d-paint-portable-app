@@ -11,6 +11,8 @@
 
 ■ 起動
   zip を、書き込みのできるフォルダにすべて展開し、3DPPA.exe を実行します。
+  モデルやプロジェクトのファイルを 3DPPA.exe のアイコンにドロップすると、
+  そのファイルを開いて起動します（3DPPA.exe <ファイル> でも同じ）。
   インストールは要りません。設定（settings.ini）・ログ（logs）・自動保存
   （autosave）は、exe と同じフォルダに保存します。やめるときは、フォルダごと
   削除してください。
@@ -64,6 +66,8 @@ Requirements
 
 Getting started
   Extract the whole zip to a folder you can write to, then run 3DPPA.exe.
+  Dropping a model or project file onto the 3DPPA.exe icon starts the
+  application with that file open (the same as 3DPPA.exe <file>).
   No installation is needed. Settings (settings.ini), logs (logs) and
   autosaves (autosave) are kept next to the exe. To remove the application,
   delete the folder.

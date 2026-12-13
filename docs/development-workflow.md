@@ -164,6 +164,7 @@ pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
 | debug utils | Vulkan オブジェクトに名前を付け、ラベルでパスを区切る |
 | RenderDoc | フレームキャプチャ、パイプライン状態・テクスチャの確認 |
 | `--gpu <index>` 起動オプション | GPU を指定して起動（オンボード GPU での確認用）。番号はログの `GPU 0: ...` の一覧の番号。使えない GPU なら Warning を出して自動で選ぶ |
+| 起動オプションのファイル | `3DPPA.exe --gpu 2 <ファイル>` で、そのモデル・プロジェクトを開いて起動する（ADR-062）。確認するファイルを毎回ダイアログで選ばずに済む |
 | `--measure-strokes` 起動オプション | ストロークごとに、遅延・フレームの間隔・CPU と GPU の時間をログに出す（ADR-049） |
 | `VK_LOADER_DRIVERS_SELECT` 環境変数 | Vulkan ローダーが読み込むドライバを絞る（例：`*dzn*` で Dozen だけにし、対応 GPU が無いときのエラー表示を確かめる） |
 

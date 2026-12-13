@@ -16,7 +16,7 @@
 
 1. [Releases](https://github.com/myzkkzy/3d-paint-portable-app/releases) から `3DPPA-vX.Y.Z-windows-x64.zip` をダウンロードする
 2. zip を、書き込みのできるフォルダ（デスクトップ、USB メモリなど）に**すべて展開**する。`Program Files` の下は避ける
-3. `3DPPA` フォルダの `3DPPA.exe` を実行する
+3. `3DPPA` フォルダの `3DPPA.exe` を実行する。モデルやプロジェクトのファイルを `3DPPA.exe` のアイコンにドロップすると、そのファイルを開いて起動する（コマンドラインでは `3DPPA.exe <ファイル>`。ファイルの関連付けはしません）
 
 - インストールは要りません。設定（`settings.ini`）とログ（`logs/`）は exe と同じフォルダに保存します。やめるときはフォルダごと削除してください
   （ファイルを選ぶダイアログの履歴だけは、Windows がレジストリに残します）
