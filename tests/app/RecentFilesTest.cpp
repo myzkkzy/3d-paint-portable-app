@@ -136,8 +136,9 @@ TEST(RecentFilesTest, RemoveAndClear)
     addRecentFile(settings, first);
     addRecentFile(settings, second);
 
-    removeRecentFile(settings, second.toUpper());
+    EXPECT_TRUE(removeRecentFile(settings, second.toUpper()));
     EXPECT_EQ(recentFiles(settings), QStringList{first});
+    EXPECT_FALSE(removeRecentFile(settings, second));
     clearRecentFiles(settings);
     EXPECT_TRUE(recentFiles(settings).isEmpty());
     EXPECT_FALSE(settings.childGroups().contains(QStringLiteral("recentFiles")));
