@@ -188,6 +188,29 @@ TEST(LayerPanelTest, EditingANameRenamesTheLayer)
     EXPECT_TRUE(events.visibility.empty());
 }
 
+TEST(LayerPanelTest, UpdatingTheSameLayersKeepsTheRows)
+{
+    // 行を押して選んだ直後の出し直しで、押している項目を消さない（そのままドラッグできるように）
+    LayerPanel panel;
+    panel.setLayers(twoRows(), kBottom);
+    const QListWidgetItem* top = listOf(panel).item(0);
+    std::vector<LayerRow> rows = twoRows();
+    rows[1].name = "Skin";
+    rows[1].visible = true;
+    panel.setLayers(rows, kTop);
+    EXPECT_EQ(listOf(panel).item(0), top);
+    EXPECT_EQ(top->text(), "Skin");
+    EXPECT_EQ(top->checkState(), Qt::Checked);
+    EXPECT_EQ(panel.selectedLayer(), kTop);
+
+    // 並びが変われば作り直す
+    std::swap(rows[0], rows[1]);
+    panel.setLayers(rows, kTop);
+    EXPECT_EQ(listOf(panel).item(0)->text(), "Bottom");
+    EXPECT_EQ(listOf(panel).item(1)->text(), "Skin");
+    EXPECT_EQ(panel.selectedLayer(), kTop);
+}
+
 TEST(LayerPanelTest, DraggingARowMovesTheLayer)
 {
     LayerPanel panel;

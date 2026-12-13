@@ -107,6 +107,9 @@ constexpr double kPercent = 100.0;
 
 /// ステータスバーに一時的なメッセージを出す時間（ミリ秒）
 constexpr int kTransientMessageMs = 2000;
+/// ロックしたレイヤーに塗ろうとしたときの知らせを出す時間（ミリ秒）。
+/// 押したときに出すので、ドラッグし終えてからも読めるよう長めにする（#93）
+constexpr int kLockedMessageMs = 5000;
 /// 半径から直径にする倍率
 constexpr float kDiameterPerRadius = 2.0F;
 
@@ -677,7 +680,7 @@ void MainWindow::prepareStroke()
     if (const core::Layer* layer = activeLayer(); layer != nullptr && layer->isLocked()) {
         statusBar()->showMessage(tr("\"%1\" is locked and cannot be painted")
                                      .arg(QString::fromStdString(layer->name())),
-                                 kTransientMessageMs);
+                                 kLockedMessageMs);
     }
     updateUndoActions();
 }

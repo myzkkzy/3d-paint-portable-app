@@ -190,19 +190,36 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
     m_rows = rows;
     {
         const QSignalBlocker blocker(m_list);
-        m_list->clear();
-        // 上が一番上のレイヤー
-        for (const LayerRow& row : std::views::reverse(m_rows)) {
-            auto* item = new QListWidgetItem(QIcon(thumbnailFor(row)), row.name, m_list);
-            item->setData(kLayerIdRole, static_cast<std::uint32_t>(row.id));
-            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
-                           | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
+        // 並びが同じなら項目を作り直さない。行を押して選んだ直後に作り直すと、
+        // 押している項目が消えて、そのままのドラッグ（並べ替え）が止まるため（#93）
+        bool same_order = std::cmp_equal(m_list->count(), m_rows.size());
+        for (int i = 0; same_order && i < m_list->count(); ++i) {
+            same_order = layerOf(m_list->item(i)) == m_rows[m_rows.size() - 1 - i].id;
+        }
+        if (!same_order) {
+            m_list->clear();
+            // 上が一番上のレイヤー
+            for (const LayerRow& row : std::views::reverse(m_rows)) {
+                auto* item = new QListWidgetItem(m_list);
+                item->setData(kLayerIdRole, static_cast<std::uint32_t>(row.id));
+                item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
+                               | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
+            }
+        }
+        for (int i = 0; i < m_list->count(); ++i) {
+            QListWidgetItem* item = m_list->item(i);
+            const LayerRow& row = m_rows[m_rows.size() - 1 - i];
+            item->setIcon(QIcon(thumbnailFor(row)));
+            item->setText(row.name);
             item->setCheckState(row.visible ? Qt::Checked : Qt::Unchecked);
             item->setToolTip(row.locked ? tr("Check to show the layer. The layer is locked.")
                                         : tr("Check to show the layer"));
             if (row.id == active) {
                 m_list->setCurrentItem(item);
             }
+        }
+        if (std::ranges::find(m_rows, active, &LayerRow::id) == m_rows.end()) {
+            m_list->setCurrentItem(nullptr);
         }
     }
     const auto found = std::ranges::find(m_rows, active, &LayerRow::id);
