@@ -260,7 +260,7 @@ private:
     /// 復元のために開いている作業と、復元した作業（このセッションで保存できるまでファイルを残す）
     std::optional<RecoverableWork> m_recoveringWork;
     std::optional<RecoverableWork> m_recoveredWork;
-    /// 起動するときに開くファイル（#101）と、復元を選んだので開かなかったファイル（復元できたら知らせる）
+    /// 起動するときに開くファイル（#101）と、復元を選んだので開かなかったファイル（復元できたらダイアログで知らせる）
     QStringList m_startupFiles;
     QString m_startupFileNotOpened;
     GpuDisplayInfo m_gpu;

@@ -1210,14 +1210,21 @@ void MainWindow::finishOpen(ProjectLoader::Outcome outcome)
         updateFileActions();
         updateUndoActions();
         notifyDocumentChanged(); // 合成とサムネイルを作り直す
-        if (!m_recoveredWork) {
-            statusBar()->showMessage(tr("Opened %1").arg(file_name));
-        } else if (const QString skipped = std::exchange(m_startupFileNotOpened, QString());
-                   !skipped.isEmpty()) {
-            statusBar()->showMessage(
-                tr("Recovered the work. %1 was not opened").arg(QFileInfo(skipped).fileName()));
-        } else {
-            statusBar()->showMessage(tr("Recovered the work"));
+        statusBar()->showMessage(m_recoveredWork ? tr("Recovered the work")
+                                                 : tr("Opened %1").arg(file_name));
+        if (const QString skipped = std::exchange(m_startupFileNotOpened, QString());
+            m_recoveredWork && !skipped.isEmpty()) {
+            // ステータスバーは直後の自動保存で消えるので、ダイアログで知らせる（ADR-062）。
+            // 答えを待たない（待つと、読み込みの後片付け（deleteLater）が終わらず、復元したファイルを開いたままになる）
+            auto* box = new QMessageBox(QMessageBox::Information,
+                                        tr("Recover Work"),
+                                        tr("The work was recovered, so \"%1\" was not opened. "
+                                           "Open it after saving the recovered work.")
+                                            .arg(QDir::toNativeSeparators(skipped)),
+                                        QMessageBox::Ok,
+                                        this);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
         }
         return;
     }
