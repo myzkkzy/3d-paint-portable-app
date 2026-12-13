@@ -5,6 +5,7 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -13,9 +14,12 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QModelIndex>
 #include <QPainter>
+#include <QPen>
 #include <QPixmap>
 #include <QRect>
+#include <QRectF>
 #include <QRgb>
 #include <QSignalBlocker>
 #include <QSize>
@@ -48,6 +52,18 @@ constexpr int kPercentMax = 100;
 constexpr float kPercentScale = 100.0F;
 /// 一覧の行に覚えておくレイヤーの ID
 constexpr int kLayerIdRole = Qt::UserRole;
+/// ロックの印（サムネイルの右下）の大きさ・余白・角の丸み・背景
+constexpr int kLockBadgeSize = 18;
+constexpr int kLockBadgeMargin = 2;
+constexpr qreal kLockBadgeRadius = 4.0;
+constexpr QRgb kLockBadgeBackground = 0xAA000000;
+/// 錠の絵は 6 × 6 のマス目で描く：掛け金（上半分の弧）・本体・線の太さ
+constexpr qreal kLockGrid = 6.0;
+constexpr QRectF kLockShackle{2.0, 1.0, 2.0, 2.6};
+constexpr QRectF kLockBody{1.5, 2.6, 3.0, 2.4};
+constexpr qreal kLockLineWidth = 0.8;
+/// QPainter::drawArc の角度（1/16 度）で半円
+constexpr int kHalfCircle = 180 * 16;
 
 int toPercent(float opacity)
 {
@@ -57,6 +73,32 @@ int toPercent(float opacity)
 float fromPercent(int percent)
 {
     return static_cast<float>(percent) / kPercentScale;
+}
+
+/// サムネイルの右下に錠の印を描く（ロックしたレイヤー）
+void drawLockBadge(QPainter& painter)
+{
+    const qreal left = kThumbnailDisplaySize - kLockBadgeSize - kLockBadgeMargin;
+    const qreal top = kThumbnailDisplaySize - kLockBadgeSize - kLockBadgeMargin;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor::fromRgba(kLockBadgeBackground));
+    painter.drawRoundedRect(QRectF(left, top, kLockBadgeSize, kLockBadgeSize),
+                            kLockBadgeRadius,
+                            kLockBadgeRadius);
+    // マス目の座標で、掛け金（上の半円）と本体（四角）を描く
+    painter.translate(left, top);
+    painter.scale(kLockBadgeSize / kLockGrid, kLockBadgeSize / kLockGrid);
+    QPen pen(Qt::white);
+    pen.setWidthF(kLockLineWidth);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawArc(kLockShackle, 0, kHalfCircle);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::white);
+    painter.drawRect(kLockBody);
+    painter.restore();
 }
 
 core::LayerId layerOf(const QListWidgetItem* item)
@@ -70,6 +112,7 @@ LayerPanel::LayerPanel(QWidget* parent)
     : QWidget(parent)
     , m_list(new QListWidget(this))
     , m_blendMode(new QComboBox(this))
+    , m_lock(new QCheckBox(tr("Lock"), this))
     , m_opacitySlider(new QSlider(Qt::Horizontal, this))
     , m_opacitySpin(new QSpinBox(this))
     , m_addButton(new QToolButton(this))
@@ -82,6 +125,10 @@ LayerPanel::LayerPanel(QWidget* parent)
     m_list->setObjectName("layerList");
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setIconSize(QSize(kThumbnailDisplaySize, kThumbnailDisplaySize));
+    // 名前はダブルクリック・F2 で書き換え、行はドラッグで並べ替える（#93）
+    m_list->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_list->setDragDropMode(QAbstractItemView::InternalMove);
+    m_list->setDefaultDropAction(Qt::MoveAction);
     layout->addWidget(m_list, 1);
 
     // 並びは core::BlendMode の順（項目の番号がそのまま値）
@@ -109,6 +156,10 @@ LayerPanel::LayerPanel(QWidget* parent)
     opacity_row->addWidget(m_opacitySpin);
     layout->addLayout(opacity_row);
 
+    m_lock->setObjectName("layerLock");
+    m_lock->setToolTip(tr("Locked layers cannot be painted"));
+    layout->addWidget(m_lock);
+
     auto* button_row = new QHBoxLayout;
     button_row->addWidget(m_addButton);
     button_row->addWidget(m_deleteButton);
@@ -128,6 +179,8 @@ LayerPanel::LayerPanel(QWidget* parent)
             qOverload<int>(&QComboBox::currentIndexChanged),
             this,
             &LayerPanel::handleBlendModeChanged);
+    connect(m_lock, &QCheckBox::toggled, this, &LayerPanel::handleLockToggled);
+    connect(m_list->model(), &QAbstractItemModel::rowsMoved, this, &LayerPanel::handleRowsMoved);
 
     setLayers({}, core::LayerId{});
 }
@@ -142,9 +195,11 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
         for (const LayerRow& row : std::views::reverse(m_rows)) {
             auto* item = new QListWidgetItem(QIcon(thumbnailFor(row)), row.name, m_list);
             item->setData(kLayerIdRole, static_cast<std::uint32_t>(row.id));
-            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
+                           | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
             item->setCheckState(row.visible ? Qt::Checked : Qt::Unchecked);
-            item->setToolTip(tr("Check to show the layer"));
+            item->setToolTip(row.locked ? tr("Check to show the layer. The layer is locked.")
+                                        : tr("Check to show the layer"));
             if (row.id == active) {
                 m_list->setCurrentItem(item);
             }
@@ -155,6 +210,7 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
     m_blendMode->setEnabled(has_selection);
     m_opacitySlider->setEnabled(has_selection);
     m_opacitySpin->setEnabled(has_selection);
+    m_lock->setEnabled(has_selection);
     showSettings(has_selection ? &*found : nullptr);
 }
 
@@ -202,6 +258,14 @@ core::LayerId LayerPanel::selectedLayer() const
     return layerOf(m_list->currentItem());
 }
 
+void LayerPanel::editSelectedName()
+{
+    if (QListWidgetItem* item = m_list->currentItem()) {
+        m_list->setFocus();
+        m_list->editItem(item);
+    }
+}
+
 void LayerPanel::handleCurrentItemChanged(QListWidgetItem* current)
 {
     const core::LayerId layer = layerOf(current);
@@ -224,6 +288,46 @@ void LayerPanel::handleItemChanged(QListWidgetItem* item)
     if (visible != found->visible) {
         found->visible = visible; // MainWindow が setLayers で出し直すまでの間も、同じ値を返す
         emit visibilityChanged(layer, visible);
+    }
+    const QString name = item->text().trimmed();
+    if (item->text() != found->name) {
+        if (name.isEmpty() || name == found->name) {
+            // 空の名前にはしない。前後の空白だけの違いも元に戻す
+            const QSignalBlocker blocker(m_list);
+            item->setText(found->name);
+            return;
+        }
+        found->name = name;
+        {
+            const QSignalBlocker blocker(m_list);
+            item->setText(name);
+        }
+        emit layerRenamed(layer, name);
+    }
+}
+
+void LayerPanel::handleRowsMoved(const QModelIndex& /*parent*/,
+                                 int start,
+                                 int /*end*/,
+                                 const QModelIndex& /*destination*/,
+                                 int row)
+{
+    // 動かした行の、動かした後の一覧の位置（上から）。下へ動かすと、row は動かす前の行も数えている
+    const int list_index = row > start ? row - 1 : row;
+    const QListWidgetItem* item = m_list->item(list_index);
+    const core::LayerId layer = layerOf(item);
+    if (layer == core::LayerId{} || m_list->count() == 0) {
+        return;
+    }
+    // 一覧は上が一番上なので、ドキュメントの位置（先頭が一番下）に直す
+    const auto position = static_cast<std::size_t>(m_list->count() - 1 - list_index);
+    emit layerMoved(layer, position);
+}
+
+void LayerPanel::handleLockToggled(bool locked)
+{
+    if (const core::LayerId layer = selectedLayer(); layer != core::LayerId{}) {
+        emit lockChanged(layer, locked);
     }
 }
 
@@ -284,9 +388,11 @@ void LayerPanel::showSettings(const LayerRow* row)
     const QSignalBlocker slider_blocker(m_opacitySlider);
     const QSignalBlocker spin_blocker(m_opacitySpin);
     const QSignalBlocker blend_blocker(m_blendMode);
+    const QSignalBlocker lock_blocker(m_lock);
     m_opacitySlider->setValue(percent);
     m_opacitySpin->setValue(percent);
     m_blendMode->setCurrentIndex(static_cast<int>(mode));
+    m_lock->setChecked(row != nullptr && row->locked);
 }
 
 QPixmap LayerPanel::thumbnailFor(const LayerRow& row) const
@@ -307,6 +413,9 @@ QPixmap LayerPanel::thumbnailFor(const LayerRow& row) const
     if (row.painted && found != m_thumbnails.end()) {
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         painter.drawImage(QRect(0, 0, kThumbnailDisplaySize, kThumbnailDisplaySize), found->second);
+    }
+    if (row.locked) {
+        drawLockBadge(painter);
     }
     return pixmap;
 }
