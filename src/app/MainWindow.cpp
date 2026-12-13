@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -290,6 +291,16 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_saver != nullptr || m_loader != nullptr || m_exporter != nullptr) {
+        // 書きかけのファイルを壊さないよう、保存・読み込み・書き出しの途中では閉じない
+        event->ignore();
+        statusBar()->showMessage(tr("Wait until the current operation finishes before closing"));
+        return;
+    }
+    if (confirmUnsavedChanges([this] { close(); }) != UnsavedChangesAnswer::Proceed) {
+        event->ignore(); // やめた、または保存できてから閉じ直す
+        return;
+    }
     saveWindowState();
     QMainWindow::closeEvent(event);
 }
@@ -621,6 +632,7 @@ void MainWindow::updateUndoActions()
             has_set && m_document->textureSets()[m_currentTextureSet].layers.size() > 1);
     }
     refreshLayerPanel();
+    updateModifiedMark(); // 履歴が動いたら、未保存の印も合わせる
 }
 
 bool MainWindow::executeCommand(std::unique_ptr<core::Command> command)
@@ -691,6 +703,10 @@ QString MainWindow::commandName(core::CommandType type)
 
 void MainWindow::openFile()
 {
+    // 開くファイルを選ぶ前に、今の作業を保存するか尋ねる（保存したら、保存できてから選び直す）
+    if (confirmUnsavedChanges([this] { openFile(); }) != UnsavedChangesAnswer::Proceed) {
+        return;
+    }
     // OS の標準のダイアログを使う。ダイアログの履歴は Qt と Windows がレジストリに書く（N-01 の例外。ADR-029）。
     // アプリの設定（最後に開いたフォルダ）は settings.ini に持つ
     const QString folder = m_settings->value(kLastOpenFolderKey).toString();
@@ -768,9 +784,8 @@ bool MainWindow::showModel(const core::Model& model, const QString& path, const 
     m_modelVertexCount = model.mesh.vertexCount();
     m_modelUvBounds = core::computeUvBounds(model.mesh);
     m_projectPath.clear();
-    updateWindowTitle();
 
-    // 前のドキュメントは置き換える（未保存の確認は #98）。
+    // 前のドキュメントは置き換える（未保存の変更は、開くファイルを選ぶ前に確かめた。ADR-059）。
     // モデルを替えた時点で描画からは外れている（MeshRenderer::setModel）
     m_viewport->setPaintEnabled(false);
     // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
@@ -781,6 +796,7 @@ bool MainWindow::showModel(const core::Model& model, const QString& path, const 
     m_strokeLayers.clear();
     m_strokeInProgress = false;
     m_document.reset();
+    updateWindowTitle(); // 履歴を消したので、未保存の印も消える
     return true;
 }
 
@@ -1306,6 +1322,8 @@ void MainWindow::startSave(const QString& path)
 
 void MainWindow::finishSave(ProjectSaver::Outcome outcome)
 {
+    // 未保存の変更の確認から始めた保存なら、保存できたときだけ続ける（失敗・取り消しならやめる）
+    std::function<void()> after_save = std::exchange(m_afterSave, {});
     const QString path = m_saver->path();
     const io::ProjectErrorCode error = m_saver->writeError().code;
     m_saver->deleteLater();
@@ -1318,8 +1336,13 @@ void MainWindow::finishSave(ProjectSaver::Outcome outcome)
         m_projectPath = path;
         m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
         m_settings->sync();
+        // 保存の間は進み具合のダイアログで操作を止めているので、今の状態が保存した状態
+        m_history.markClean();
         updateWindowTitle();
         statusBar()->showMessage(tr("Saved %1").arg(file_name));
+        if (after_save) {
+            QTimer::singleShot(0, this, std::move(after_save)); // 保存の後片付けを終えてから続ける
+        }
         return;
     case ProjectSaver::Outcome::Cancelled:
         statusBar()->showMessage(tr("Save canceled"));
@@ -1351,12 +1374,59 @@ void MainWindow::updateFileActions()
 
 void MainWindow::updateWindowTitle()
 {
+    // [*] は Qt が未保存の印（*）に置き換える（setWindowModified）
     const QString& file = m_projectPath.isEmpty() ? m_modelPath : m_projectPath;
     if (file.isEmpty()) {
-        setWindowTitle(QApplication::applicationName());
-        return;
+        setWindowTitle(QApplication::applicationName() + QStringLiteral("[*]"));
+    } else {
+        setWindowTitle(
+            tr("%1[*] - %2").arg(QFileInfo(file).fileName(), QApplication::applicationName()));
     }
-    setWindowTitle(tr("%1 - %2").arg(QFileInfo(file).fileName(), QApplication::applicationName()));
+    updateModifiedMark();
+}
+
+bool MainWindow::hasUnsavedChanges() const noexcept
+{
+    // 塗っている最中のストロークは、まだ履歴に入っていないが変更に数える
+    return m_document.has_value() && (!m_history.isClean() || m_strokeInProgress);
+}
+
+void MainWindow::updateModifiedMark()
+{
+    setWindowModified(hasUnsavedChanges());
+}
+
+MainWindow::UnsavedChangesAnswer MainWindow::confirmUnsavedChanges(std::function<void()> after_save)
+{
+    if (!hasUnsavedChanges()) {
+        return UnsavedChangesAnswer::Proceed;
+    }
+    const QString text = m_projectPath.isEmpty() ? tr("Do you want to save your work as a project?")
+                                                 : tr("Do you want to save the changes to \"%1\"?")
+                                                       .arg(QFileInfo(m_projectPath).fileName());
+    QMessageBox box(QMessageBox::Warning,
+                    tr("Unsaved Changes"),
+                    text,
+                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+                    this);
+    box.setInformativeText(tr("Your changes will be lost if you don't save them."));
+    box.setDefaultButton(QMessageBox::Save);
+    switch (box.exec()) {
+    case QMessageBox::Discard:
+        core::log::info("app", "Discarded the unsaved changes");
+        return UnsavedChangesAnswer::Proceed;
+    case QMessageBox::Save:
+        m_afterSave = std::move(after_save);
+        saveProject();
+        if (m_saver == nullptr) {
+            // 保存先の選択を取り消した、または保存を始められなかった
+            m_afterSave = {};
+            return UnsavedChangesAnswer::Cancel;
+        }
+        return UnsavedChangesAnswer::SavingFirst;
+    default:
+        return UnsavedChangesAnswer::Cancel;
+    }
 }
 
 core::TextureResolution MainWindow::fittedTextureResolution() const

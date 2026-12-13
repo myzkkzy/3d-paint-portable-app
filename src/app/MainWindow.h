@@ -180,6 +180,19 @@ private:
     void finishSave(ProjectSaver::Outcome outcome);
     /// 書き出し・保存ができるとき（ドキュメントがあり、書き出しも保存もしていない）だけメニューを有効にする
     void updateFileActions();
+    /// 未保存の変更があるか（保存したときから履歴が動いた、または塗っている最中。#98、ADR-059）
+    [[nodiscard]] bool hasUnsavedChanges() const noexcept;
+    /// タイトルバーの未保存の印を今の状態に合わせる
+    void updateModifiedMark();
+    /// 未保存の変更があるときの答え
+    enum class UnsavedChangesAnswer : std::uint8_t {
+        Proceed,     ///< 変更が無い・保存しない。そのまま続けてよい
+        SavingFirst, ///< 保存を始めた。保存できたら after_save を呼ぶので、今は続けない
+        Cancel,      ///< やめる（保存の取り消し・保存できないときも）
+    };
+    /// 未保存の変更があれば「保存 / 保存しない / キャンセル」を尋ねる（#98、ADR-059）。
+    /// 保存を選んだら保存を始め、保存できたときだけ after_save を呼ぶ
+    [[nodiscard]] UnsavedChangesAnswer confirmUnsavedChanges(std::function<void()> after_save);
     /// ウィンドウのタイトルを、保存したプロジェクト（無ければモデル）のファイル名にする
     void updateWindowTitle();
     /// 読み込んだモデルの UV の検査の結果をログに書き、問題があれば警告する（#73、F-21）
@@ -224,6 +237,8 @@ private:
     QAction* m_saveAsAction = nullptr;
     /// 保存の途中なら、その進行（親子関係で所有する）
     ProjectSaver* m_saver = nullptr;
+    /// 未保存の変更の確認で「保存」を選んだときの、保存できた後に続ける操作（終了・開く）
+    std::function<void()> m_afterSave;
     /// プロジェクトを開く途中なら、その進行（親子関係で所有する）と、開いているプロジェクトのパス
     ProjectLoader* m_loader = nullptr;
     QString m_openingPath;
