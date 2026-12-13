@@ -7,6 +7,7 @@
 #include "app/PortableSettings.h"
 #include "app/ProjectLoader.h"
 #include "app/ProjectSaver.h"
+#include "app/RecentFiles.h"
 #include "app/TextureExporter.h"
 #include "core/Bounds.h"
 #include "core/Brush.h"
@@ -32,13 +33,18 @@
 #include <QCloseEvent>
 #include <QDir>
 #include <QDockWidget>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLocale>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
@@ -75,6 +81,8 @@ constexpr const char* kLastOpenFolderKey = "paths/lastOpenFolder";
 constexpr const char* kLastExportFolderKey = "paths/lastExportFolder";
 /// settings.ini のキー：最後にプロジェクトを保存したフォルダ（#96）
 constexpr const char* kLastProjectFolderKey = "paths/lastProjectFolder";
+// 最近使ったファイルのメニューで、パスを省かずに出す幅（論理ピクセル。長ければ途中を省く）
+constexpr int kRecentFileTextWidth = 480;
 /// settings.ini のキー：新規作成のテクスチャの既定の解像度（"256"〜"8K"。ADR-038）
 constexpr const char* kDefaultTextureResolutionKey = "document/defaultTextureResolution";
 /// settings.ini のキー：自動保存の間隔（分。0 で自動保存しない。#99、ADR-060）
@@ -294,6 +302,8 @@ MainWindow::MainWindow(GpuDisplayInfo gpu,
     createStatusBar();
     restoreWindowState();
     setupAutosave();
+    // モデル・プロジェクトのファイルをドロップして開く（#100）。ビューポートの上に落としても、ここで受ける
+    setAcceptDrops(true);
     // 画面を出してから、前回に異常終了して残った作業を復元するか尋ねる
     QTimer::singleShot(0, this, &MainWindow::offerRecovery);
 }
@@ -308,7 +318,7 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    if (m_saver != nullptr || m_loader != nullptr || m_exporter != nullptr) {
+    if (isBusy()) {
         // 書きかけのファイルを壊さないよう、保存・読み込み・書き出しの途中では閉じない
         event->ignore();
         statusBar()->showMessage(tr("Wait until the current operation finishes before closing"));
@@ -480,6 +490,10 @@ void MainWindow::createMenus()
     QAction* open_action = file_menu->addAction(tr("&Open..."));
     open_action->setShortcut(QKeySequence::Open);
     connect(open_action, &QAction::triggered, this, &MainWindow::openFile);
+    m_recentFilesMenu = file_menu->addMenu(tr("Open &Recent"));
+    // ファイルメニューを開くたびに、無いファイルを外して作り直す（#100、ADR-061）
+    connect(file_menu, &QMenu::aboutToShow, this, &MainWindow::updateRecentFilesMenu);
+    updateRecentFilesMenu();
     file_menu->addSeparator();
     m_saveAction = file_menu->addAction(tr("&Save"));
     m_saveAction->setShortcut(QKeySequence::Save);
@@ -745,12 +759,109 @@ void MainWindow::openFile()
     }
     m_settings->setValue(kLastOpenFolderKey, QFileInfo(path).absolutePath());
     m_settings->sync();
+    openPath(path);
+}
+
+void MainWindow::requestOpen(const QString& path)
+{
+    if (isBusy()) {
+        return;
+    }
+    // 今の作業を保存するか尋ねる（保存したら、保存できてから開き直す）
+    if (confirmUnsavedChanges([this, path] { requestOpen(path); })
+        != UnsavedChangesAnswer::Proceed) {
+        return;
+    }
+    if (!QFileInfo(path).isFile()) {
+        // 消された・動かされた。一覧から外す（F-47）
+        const QString file_name = QFileInfo(path).fileName();
+        core::log::warning("app",
+                           "The file to open was not found: {}",
+                           QDir::toNativeSeparators(path).toStdString());
+        removeRecentFile(*m_settings, path);
+        updateRecentFilesMenu();
+        statusBar()->showMessage(tr("Failed to open %1").arg(file_name));
+        QMessageBox::warning(this,
+                             tr("Open"),
+                             tr("\"%1\" was not found. It may have been moved or deleted, so it "
+                                "was removed from the recent files.")
+                                 .arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+    openPath(path);
+}
+
+void MainWindow::openPath(const QString& path)
+{
     // 拡張子で決める（中身で見分けると、壊れたプロジェクトをモデルとして読もうとしてしまう）
     if (path.endsWith(QString::fromUtf8(io::kProjectExtension), Qt::CaseInsensitive)) {
         openProject(path);
     } else {
         loadModel(path);
     }
+}
+
+bool MainWindow::isBusy() const noexcept
+{
+    return m_saver != nullptr || m_loader != nullptr || m_exporter != nullptr;
+}
+
+void MainWindow::rememberRecentFile(const QString& path)
+{
+    addRecentFile(*m_settings, path);
+    updateRecentFilesMenu();
+}
+
+void MainWindow::updateRecentFilesMenu()
+{
+    if (removeMissingRecentFiles(*m_settings)) {
+        core::log::info("app", "Removed missing files from the recent files");
+    }
+    const QStringList paths = recentFiles(*m_settings);
+    m_recentFilesMenu->clear();
+    const QFontMetrics metrics(m_recentFilesMenu->font());
+    for (int i = 0; i < paths.size(); ++i) {
+        const QString native = QDir::toNativeSeparators(paths.at(i));
+        // 1〜9 と 10 の 0 をアクセスキーにする。パスの & はそのまま出す
+        const int number = i + 1;
+        const QString key = number < 10 ? QStringLiteral("&%1").arg(number) : QStringLiteral("1&0");
+        const QString text = metrics.elidedText(native, Qt::ElideMiddle, kRecentFileTextWidth);
+        QAction* action = m_recentFilesMenu->addAction(
+            key + QLatin1Char(' ') + QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        action->setStatusTip(native);
+        const QString& path = paths.at(i);
+        connect(action, &QAction::triggered, this, [this, path] { requestOpen(path); });
+    }
+    if (!paths.isEmpty()) {
+        m_recentFilesMenu->addSeparator();
+        QAction* clear_action = m_recentFilesMenu->addAction(tr("&Clear Recent Files"));
+        connect(clear_action, &QAction::triggered, this, [this] {
+            clearRecentFiles(*m_settings);
+            updateRecentFilesMenu();
+        });
+    }
+    m_recentFilesMenu->setEnabled(!paths.isEmpty());
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (!isBusy() && !droppedOpenableFile(*event->mimeData()).isEmpty()) {
+        event->acceptProposedAction();
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent* event)
+{
+    const QString path = droppedOpenableFile(*event->mimeData());
+    if (path.isEmpty() || isBusy()) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    core::log::info("app", "Dropped {}", QDir::toNativeSeparators(path).toStdString());
+    // ドロップの処理の中でダイアログを出すと、ドラッグ元（エクスプローラー）が待たされて固まる。
+    // ドロップを終えてから開く（ADR-061）
+    QTimer::singleShot(0, this, [this, path] { requestOpen(path); });
 }
 
 // パスとダイアログのタイトルはどちらも文字列だが、役割がはっきり違う
@@ -858,6 +969,7 @@ void MainWindow::loadModel(const QString& path)
     }
     const core::Model& model = *loaded;
     const QString file_name = QFileInfo(path).fileName();
+    rememberRecentFile(path);
     const core::UvReport uv_report = core::checkUvs(model.mesh);
     startNewDocument(core::planNewDocument(model, uv_report, fittedTextureResolution()));
     const QString triangles = QLocale().toString(
@@ -923,7 +1035,7 @@ QString MainWindow::locateProjectModel(const QString& project_path,
 
 void MainWindow::openProject(const QString& path)
 {
-    if (m_exporter != nullptr || m_saver != nullptr || m_loader != nullptr) {
+    if (isBusy()) {
         return;
     }
     const QString title = tr("Open Project");
@@ -1089,6 +1201,7 @@ void MainWindow::finishOpen(ProjectLoader::Outcome outcome)
             m_projectPath = path;
             m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
             m_settings->sync();
+            rememberRecentFile(path);
         }
         updateWindowTitle();
         m_viewport->setPaintEnabled(true);
@@ -1373,6 +1486,7 @@ void MainWindow::finishSave(ProjectSaver::Outcome outcome)
         m_projectPath = path;
         m_settings->setValue(kLastProjectFolderKey, QFileInfo(path).absolutePath());
         m_settings->sync();
+        rememberRecentFile(path);
         // 保存の間は進み具合のダイアログで操作を止めているので、今の状態が保存した状態
         m_history.markClean();
         // 保存したので、自動保存はいらない（復元した作業も、保存したもので置き換わった）

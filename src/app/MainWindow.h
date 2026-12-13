@@ -28,6 +28,9 @@
 
 class QAction;
 class QDockWidget;
+class QDragEnterEvent;
+class QDropEvent;
+class QMenu;
 class QSettings;
 class QLabel;
 class QTimer;
@@ -99,6 +102,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    /// モデル・プロジェクトのファイルを 1 つだけドロップして開く（#100、ADR-061）
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private:
     /// 右のドックにブラシの設定パネルを置く（#84）。createMenus より先に呼ぶ
@@ -142,6 +148,16 @@ private:
     [[nodiscard]] static QString commandName(core::CommandType type);
     /// 「ファイル > 開く」：モデルかプロジェクト（.3dppa）を選んで開く（#35、#97）
     void openFile();
+    /// path を開く（最近使ったファイル・ドロップ。#100）。未保存の変更を確かめ、無いファイルなら一覧から外す
+    void requestOpen(const QString& path);
+    /// path を拡張子で、プロジェクト（.3dppa）かモデルとして開く
+    void openPath(const QString& path);
+    /// 保存・読み込み・書き出しの途中か（この間は開かない・閉じない）
+    [[nodiscard]] bool isBusy() const noexcept;
+    /// path を最近使ったファイルの先頭に入れる（開けた・保存できたとき）
+    void rememberRecentFile(const QString& path);
+    /// 「ファイル > 最近使ったファイル」を作り直す（無いファイルは一覧から外す）
+    void updateRecentFilesMenu();
     /// path のモデルを読み込んで表示し、新しいドキュメントを作る。失敗したら理由を表示し、前のモデルを残す
     void loadModel(const QString& path);
     /// path のモデルを読む（まだ表示しない）。読めなければ理由を title のダイアログで表示し、空を返す
@@ -263,6 +279,8 @@ private:
     QString m_projectPath;
     QAction* m_saveAction = nullptr;
     QAction* m_saveAsAction = nullptr;
+    /// 「ファイル > 最近使ったファイル」（#100）
+    QMenu* m_recentFilesMenu = nullptr;
     /// 保存の途中なら、その進行（親子関係で所有する）
     ProjectSaver* m_saver = nullptr;
     /// 未保存の変更の確認で「保存」を選んだときの、保存できた後に続ける操作（終了・開く）

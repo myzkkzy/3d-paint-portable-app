@@ -26,6 +26,8 @@
                                保存していない変更があると、タイトルに * が付き、
                                終了・開くときに保存するか尋ねる）
   （レイヤーの一覧・表示・不透明度・ブレンドモードは右の Layers パネル）
+  （モデルやプロジェクトのファイルは、ウィンドウにドロップしても開ける。
+  最近開いたファイルは File > Open Recent から開ける）
   （作業は 5 分ごとに autosave フォルダに自動保存し、正しく終了しなかったときは
   次の起動で復元するか尋ねる。間隔は settings.ini の [autosave] に
   intervalMinutes=10 のように書いて変えられる。0 で自動保存しない）
@@ -76,6 +78,8 @@ How to use
                                (open it again with File > Open...; when there
                                are unsaved changes, the title shows * and you
                                are asked to save them before exiting or opening)
+  (You can also open a model or project by dropping the file onto the window.
+  Recently opened files are listed in File > Open Recent.)
   (Your work is saved automatically to the autosave folder every 5 minutes. If
   the application did not close properly, you are asked to recover it at the
   next start. To change the interval, add intervalMinutes=10 under [autosave]
