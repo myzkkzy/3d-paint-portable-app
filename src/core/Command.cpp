@@ -25,6 +25,7 @@ void CommandHistory::push(std::unique_ptr<Command> command)
     dropRedo();
     m_commands.push_back(std::move(command));
     ++m_position;
+    ++m_revision;
     trimToLimit();
 }
 
@@ -64,6 +65,7 @@ bool CommandHistory::undo(Document& document)
     }
     --m_position;
     m_commands.at(m_position)->undo(document);
+    ++m_revision;
     return true;
 }
 
@@ -74,6 +76,7 @@ bool CommandHistory::redo(Document& document)
     }
     m_commands.at(m_position)->redo(document);
     ++m_position;
+    ++m_revision;
     return true;
 }
 
@@ -92,6 +95,7 @@ void CommandHistory::clear() noexcept
     m_commands.clear();
     m_position = 0;
     m_cleanPosition = 0;
+    ++m_revision;
 }
 
 std::size_t CommandHistory::memoryBytes() const noexcept
