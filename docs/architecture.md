@@ -243,6 +243,8 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 描画（`render::MeshRenderer`）は位置と法線を別々の頂点バッファで送り、区分ごとに描く（UV は M4、タンジェントは M6 の法線マップで使う）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。
 
 「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び（拡張子が `.3dppa` ならプロジェクトを開く。5.4、ADR-058）、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。読み込んだら、そのモデルで新しいドキュメントを作る（5.1、ADR-038）。
+最近使ったファイル（#100、ADR-061）は `settings.ini` の `[recentFiles]` に配列で持ち（新しい順に 10 件。`app::RecentFiles`）、モデル・プロジェクトを開けたときとプロジェクトを保存できたときに足す。「File > Open Recent」はファイルメニューを開くたびに、無いファイルを外して作り直す。
+ウィンドウにモデル・プロジェクトのファイルを 1 つだけドロップすると、ドロップを終えてから開く（ドラッグ元を待たせない）。最近使ったファイルとドロップは、未保存の変更を確かめてから（ADR-059）拡張子で開き方を決める（`MainWindow::requestOpen`）。
 
 ## 8. 依存ライブラリ
 
