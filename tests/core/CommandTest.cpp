@@ -12,6 +12,7 @@
 #include <glm/vec4.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -283,6 +284,49 @@ TEST(CommandHistoryTest, ClearMakesCleanAndEmpty)
     EXPECT_FALSE(history.canUndo());
     EXPECT_TRUE(history.isClean());
     EXPECT_EQ(history.memoryBytes(), 0U);
+}
+
+TEST(CommandHistoryTest, MarkUnsavedLastsUntilMarkClean)
+{
+    // 自動保存から復元したドキュメント（#99）：履歴は空でも未保存
+    Document document = makeDocument();
+    CommandHistory history;
+    history.markUnsaved();
+    EXPECT_FALSE(history.isClean());
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    history.undo(document);
+    EXPECT_FALSE(history.isClean()); // 取り消しても、保存済みの状態には戻らない
+    history.markClean();
+    EXPECT_TRUE(history.isClean());
+}
+
+TEST(CommandHistoryTest, RevisionCountsEveryChange)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    history.undo(document);
+    history.redo(document); // 同じ状態に戻っても番号は増える
+    history.clear();
+    EXPECT_EQ(history.revision(), 4U);
+}
+
+TEST(CommandHistoryTest, RevisionStaysWhenNothingChanges)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    const std::uint64_t before = history.revision();
+    EXPECT_FALSE(history.redo(document)); // やり直せるものが無い
+    history.markClean();                  // 保存しただけ
+    history.markUnsaved();
+    EXPECT_EQ(history.revision(), before);
 }
 
 TEST(CommandHistoryTest, MemoryBytesIsTheSum)

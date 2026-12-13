@@ -98,6 +98,13 @@ public:
     /// 保存済みの状態と同じか（未保存の変更の確認 #98 に使う）。
     /// 保存した後に取り消してから別の操作をすると、保存済みの状態には戻れないので false のまま
     [[nodiscard]] bool isClean() const noexcept { return m_cleanPosition == m_position; }
+    /// 今の状態を、保存済みの状態に戻れないものにする（markClean するまで isClean は false）。
+    /// 自動保存から復元したドキュメントのように、履歴は空でも保存していないときに使う（#99）
+    void markUnsaved() noexcept { m_cleanPosition.reset(); }
+
+    /// 履歴が動く（execute・push・undo・redo・clear）たびに増える番号。
+    /// 前に調べたときから操作があったかを比べる（自動保存 #99）。同じ状態に戻っても番号は戻らない
+    [[nodiscard]] std::uint64_t revision() const noexcept { return m_revision; }
 
     /// 履歴の全コマンドの memoryBytes の合計
     [[nodiscard]] std::size_t memoryBytes() const noexcept;
@@ -122,6 +129,7 @@ private:
     std::optional<std::size_t> m_cleanPosition = 0;
     std::size_t m_memoryLimit = kDefaultHistoryMemoryLimit;
     std::size_t m_droppedCount = 0;
+    std::uint64_t m_revision = 0;
 };
 
 } // namespace ppa3d::core
