@@ -1404,14 +1404,14 @@ MainWindow::UnsavedChangesAnswer MainWindow::confirmUnsavedChanges(std::function
     const QString text = m_projectPath.isEmpty() ? tr("Do you want to save your work as a project?")
                                                  : tr("Do you want to save the changes to \"%1\"?")
                                                        .arg(QFileInfo(m_projectPath).fileName());
-    QMessageBox box(QMessageBox::Warning,
-                    tr("Unsaved Changes"),
-                    text,
-                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
-                    this);
-    box.setInformativeText(tr("Your changes will be lost if you don't save them."));
-    box.setDefaultButton(QMessageBox::Save);
-    switch (box.exec()) {
+    const QMessageBox::StandardButton answer
+        = QMessageBox::warning(this,
+                               tr("Unsaved Changes"),
+                               text + QStringLiteral("\n\n")
+                                   + tr("Your changes will be lost if you don't save them."),
+                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+                               QMessageBox::Save);
+    switch (answer) {
     case QMessageBox::Discard:
         core::log::info("app", "Discarded the unsaved changes");
         return UnsavedChangesAnswer::Proceed;
