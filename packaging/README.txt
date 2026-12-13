@@ -21,7 +21,9 @@
   2. 左ドラッグ                モデルに塗る（色や大きさは右の Brush パネル）
   3. File > Export Textures... PNG に書き出す
   4. File > Save               作業の途中をプロジェクトファイル（.3dppa）に保存する
-                               （続きは File > Open... でプロジェクトファイルを開く）
+                               （続きは File > Open... でプロジェクトファイルを開く。
+                               保存していない変更があると、タイトルに * が付き、
+                               終了・開くときに保存するか尋ねる）
   （レイヤーの一覧・表示・不透明度・ブレンドモードは右の Layers パネル）
 
   中ドラッグ、Alt + 左ドラッグ     視点を回す
@@ -35,8 +37,6 @@
 
 ■ 今の版の制限
   - 元に戻す履歴は、プロジェクトファイルに保存しません。
-  - 終了するときや別のモデルを開くときに、確認は出ません。
-    先に保存するか、PNG に書き出してください。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
   - レイヤーの名前の変更と並べ替えはまだできません。マテリアルが複数ある
@@ -68,7 +68,9 @@ How to use
   2. Left drag                 Paint (set color and size in the Brush panel)
   3. File > Export Textures... Export PNG files
   4. File > Save               Save your work to a project file (.3dppa)
-                               (open it again with File > Open...)
+                               (open it again with File > Open...; when there
+                               are unsaved changes, the title shows * and you
+                               are asked to save them before exiting or opening)
 
   Middle drag, Alt + left drag     Orbit
   Right drag, Shift + middle drag  Pan
@@ -81,8 +83,6 @@ How to use
 
 Limitations of this version
   - The undo history is not saved in project files.
-  - There is no confirmation when you exit or open another model.
-    Save or export your textures first.
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
   - Layers cannot be renamed or reordered yet. In a model with several
