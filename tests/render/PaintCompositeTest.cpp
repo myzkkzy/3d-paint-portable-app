@@ -256,6 +256,24 @@ public:
                      .rgba = std::move(read.image.pixels)};
     }
 
+    /// プロジェクトの保存と同じく、layer のベースカラーのテクスチャを読む（1 フレーム描いてから）
+    [[nodiscard]] std::optional<Image> readLayer(ppa3d::core::LayerId layer)
+    {
+        static_cast<void>(render());
+        auto& paint = m_mesh->paintTextures();
+        ppa3d::render::LayerRead read = paint.pollLayer(layer, Channel::BaseColor);
+        while (read.status == ppa3d::rhi::ReadbackStatus::Pending) {
+            std::this_thread::yield();
+            read = paint.pollLayer(layer, Channel::BaseColor);
+        }
+        if (read.status != ppa3d::rhi::ReadbackStatus::Ready) {
+            return std::nullopt;
+        }
+        return Image{.width = read.image.width,
+                     .height = read.image.height,
+                     .rgba = std::move(read.image.pixels)};
+    }
+
     /// テクスチャセット 0 の layer_index 番目のレイヤーのベースカラーを確保し、texels を入れる
     [[nodiscard]] testing::AssertionResult fillLayer(Document& document,
                                                      std::size_t layer_index,
@@ -661,5 +679,158 @@ TEST(PaintCompositeTest, OverlayOnlyAllocatesTheBlendSourceWhenUsed)
     layer.setVisible(true);
     scene.mesh().paintTextures().markDirty(0);
     EXPECT_TRUE(isNear(centerOf(scene.render()), glm::vec3(0.5F, 0.0F, 0.0F) * white.r));
+    EXPECT_TRUE(scene.finish());
+}
+
+namespace {
+
+/// 2 枚の画像の、成分ごとの差の最大（8bit の段）
+int largestDifference(const Image& lhs, const Image& rhs)
+{
+    int largest = 0;
+    for (std::size_t i = 0; i < std::min(lhs.rgba.size(), rhs.rgba.size()); ++i) {
+        largest = std::max(largest, std::abs(int{lhs.rgba[i]} - int{rhs.rgba[i]}));
+    }
+    return largest;
+}
+
+/// 1 色・不透明度 alpha（0〜255）のテクスチャ（kDocumentSize 四方）の中身
+std::vector<std::byte> translucentTexels(Texel texel, std::uint8_t alpha)
+{
+    std::vector<std::byte> texels = solidTexels(texel);
+    for (std::size_t i = 3; i < texels.size(); i += kBytesPerTexel) {
+        texels[i] = std::byte{alpha};
+    }
+    return texels;
+}
+
+/// image の中央のテクセルの色（リニア）と不透明度（0〜1）
+glm::vec4 centerTexel(const Image& image)
+{
+    const Pixel center{.column = image.width / 2, .row = image.height / 2};
+    const std::size_t offset = ((static_cast<std::size_t>(center.row) * image.width) + center.column)
+                               * kBytesPerTexel;
+    constexpr float kMax = 255.0F;
+    return {linearAt(image, center), static_cast<float>(image.rgba.at(offset + 3)) / kMax};
+}
+
+/// 結合のコマンドを実行する（render の関数を渡す）
+[[nodiscard]] testing::AssertionResult mergeDown(ppa3d::core::CommandHistory& history,
+                                                 Document& document,
+                                                 ppa3d::render::PaintTextures& paint,
+                                                 ppa3d::core::LayerId upper)
+{
+    if (!history.execute(std::make_unique<ppa3d::core::MergeLayerDownCommand>(
+                             upper, paint.layerReleaser(), paint.layerPixelWriter()),
+                         document)) {
+        return testing::AssertionFailure()
+               << "cannot merge layer " << static_cast<std::uint32_t>(upper);
+    }
+    paint.markAllDirty();
+    return testing::AssertionSuccess();
+}
+
+} // namespace
+
+TEST(PaintCompositeTest, MergingDownOntoAnOpaqueLayerKeepsTheLook)
+{
+    // 下が不透明なら、どのブレンドモードで結合しても、表示は変わらない（#210、ADR-064）。
+    // BlendModesMatchTheFormulasAndTheReference と同じ帯を、下から順に 1 枚ずつ結合して 1 枚にする
+    using ppa3d::core::BlendMode;
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(scene.fillLayer(document, 0, grayRampTexels()));
+    for (std::size_t band = 0; band < ppa3d::core::kBlendModeCount; ++band) {
+        const std::size_t index = band + 1;
+        document.addLayer(0, "Band", index);
+        ASSERT_TRUE(scene.fillLayer(document, index, bandTexels(band)));
+        ppa3d::core::Layer& layer = document.textureSets().front().layers.at(index);
+        layer.setBlendMode(static_cast<BlendMode>(band));
+        layer.setOpacity(kBlendOpacity);
+    }
+    const std::optional<Image> before = scene.readComposite();
+    ASSERT_TRUE(before.has_value());
+
+    auto& paint = scene.mesh().paintTextures();
+    ppa3d::core::CommandHistory history;
+    for (std::size_t band = 0; band < ppa3d::core::kBlendModeCount; ++band) {
+        ASSERT_TRUE(
+            mergeDown(history, document, paint, document.textureSets()[0].layers.at(1).id()));
+    }
+    ASSERT_EQ(document.textureSets()[0].layers.size(), 1U);
+    const std::optional<Image> after = scene.readComposite();
+    ASSERT_TRUE(after.has_value());
+    // 結合した画素は 8bit に丸めて残すので、1 段の差は許す
+    EXPECT_LE(largestDifference(before.value_or(Image{}), after.value_or(Image{})), 1);
+
+    // 取り消すと元の 6 枚に戻り、表示も同じ
+    for (std::size_t band = 0; band < ppa3d::core::kBlendModeCount; ++band) {
+        ASSERT_TRUE(history.undo(document));
+    }
+    paint.markAllDirty();
+    ASSERT_EQ(document.textureSets()[0].layers.size(), ppa3d::core::kBlendModeCount + 1);
+    const std::optional<Image> undone = scene.readComposite();
+    ASSERT_TRUE(undone.has_value());
+    EXPECT_EQ(largestDifference(before.value_or(Image{}), undone.value_or(Image{})), 0);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, MergingTranslucentLayersFollowsSourceOver)
+{
+    // どちらも半透明なら、W3C の source-over の式になる（#210、ADR-064）。
+    // 下：赤（不透明度 0.6）、上：青（不透明度 0.8、レイヤーの不透明度 0.5、通常）
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr std::uint8_t kLowerAlpha = 153; // 0.6
+    constexpr std::uint8_t kUpperAlpha = 204; // 0.8
+    ASSERT_TRUE(scene.fillLayer(document, 0, translucentTexels(kRed, kLowerAlpha)));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document, 1, translucentTexels(kBlue, kUpperAlpha)));
+    constexpr float kHalf = 0.5F;
+    document.findLayer(upper)->setOpacity(kHalf);
+
+    auto& paint = scene.mesh().paintTextures();
+    ppa3d::core::CommandHistory history;
+    ASSERT_TRUE(mergeDown(history, document, paint, upper));
+    const ppa3d::core::LayerId merged = document.textureSets()[0].layers.front().id();
+    const std::optional<Image> image = scene.readLayer(merged);
+    ASSERT_TRUE(image.has_value());
+
+    constexpr float kMax = 255.0F;
+    const float source_alpha = static_cast<float>(kUpperAlpha) / kMax * kHalf;
+    const float backdrop_alpha = static_cast<float>(kLowerAlpha) / kMax;
+    const float alpha = source_alpha + (backdrop_alpha * (1.0F - source_alpha));
+    const glm::vec3 color = ((glm::vec3(0.0F, 0.0F, 1.0F) * source_alpha)
+                             + (glm::vec3(1.0F, 0.0F, 0.0F) * backdrop_alpha
+                                * (1.0F - source_alpha)))
+                            / alpha;
+    const glm::vec4 actual = centerTexel(image.value_or(Image{}));
+    EXPECT_TRUE(isNear(glm::vec3(actual), color));
+    EXPECT_NEAR(actual.a, alpha, 1.0F / kMax);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, MergingOntoAnUnpaintedLayerAppliesTheUpperOpacity)
+{
+    // 下のレイヤーにベースカラーが無ければ透明として重ねる。結果は上のレイヤーに不透明度を掛けたもの
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document, 1, solidTexels(kBlue)));
+    constexpr float kQuarter = 0.25F;
+    document.findLayer(upper)->setOpacity(kQuarter);
+
+    auto& paint = scene.mesh().paintTextures();
+    ppa3d::core::CommandHistory history;
+    ASSERT_TRUE(mergeDown(history, document, paint, upper));
+    const ppa3d::core::LayerId merged = document.textureSets()[0].layers.front().id();
+    const std::optional<Image> image = scene.readLayer(merged);
+    ASSERT_TRUE(image.has_value());
+    const glm::vec4 actual = centerTexel(image.value_or(Image{}));
+    EXPECT_TRUE(isNear(glm::vec3(actual), glm::vec3(0.0F, 0.0F, 1.0F)));
+    EXPECT_NEAR(actual.a, kQuarter, 1.0F / 255.0F);
     EXPECT_TRUE(scene.finish());
 }

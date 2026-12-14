@@ -1,8 +1,8 @@
 #pragma once
 
 // レイヤーの操作のコマンド（#90、F-11、ADR-040、ADR-054）
-//   レイヤーの追加・削除・不透明度・表示切替・ブレンドモード（#92）・名前・ロック・並べ替え（#93、F-40、ADR-063）を、
-//   Undo の履歴に入れる操作にする。
+//   レイヤーの追加・削除・不透明度・表示切替・ブレンドモード（#92）・名前・ロック・並べ替え（#93、F-40、ADR-063）・
+//   複製と下との結合（#210、ADR-064）を、Undo の履歴に入れる操作にする。
 //   コマンドはレイヤーを ID で指す。外したレイヤーは、設定ごとコマンドが持ち、Undo で同じ ID のまま戻す。
 //   塗った画素（GPU のテクスチャ）は、外している間も render が持っておく（ADR-054）。
 //   外したまま履歴から捨てられたら、LayerReleaser で render にテクスチャを手放すよう頼む
@@ -20,6 +20,35 @@ namespace ppa3d::core {
 /// ドキュメントから外したまま履歴から捨てたレイヤーの、GPU のテクスチャを手放す（render が作る。ADR-054）。
 /// 空でもよい（何もしない）
 using LayerReleaser = std::function<void(LayerId)>;
+
+/// 下との結合で、新しいレイヤーに書く画素（#210、ADR-064）
+struct LayerMerge
+{
+    /// レイヤーがあるテクスチャセットの番号
+    std::size_t textureSet = 0;
+    /// 下のレイヤー（ベースカラーが無ければ透明として扱う）
+    LayerId lower{};
+    /// 上のレイヤー（ベースカラーが無ければ透明として扱う）
+    LayerId upper{};
+    /// 結果を書く新しいレイヤー
+    LayerId target{};
+    /// 上のレイヤーの不透明度とブレンドモード（重ねるときに使う）
+    float upperOpacity = 1.0F;
+    BlendMode upperBlendMode = BlendMode::Normal;
+};
+
+/// 新しいレイヤーの画素を GPU で作る（render が作る。#210、ADR-064）。
+/// どちらも、次のフレームで（取り消しのタイルの写しと頼んだ順に）行う。空の関数は何もしない
+struct LayerPixelWriter
+{
+    /// source の確保済みのチャンネルのテクスチャを、target（texture_set の新しいレイヤー）に写す
+    std::function<void(std::size_t texture_set, LayerId source, LayerId target)> copy;
+    /// 下のレイヤーに上のレイヤーを重ねた結果のベースカラーを、新しいレイヤーに書く
+    std::function<void(const LayerMerge& merge)> merge;
+};
+
+/// layer を下のレイヤーと結合できるか（#210、ADR-064）。一番下でなく、どちらも見えていて、ロックしていないこと
+[[nodiscard]] bool canMergeDown(const Document& document, LayerId layer);
 
 /// レイヤーを足す。足す位置は塗る対象のレイヤーのすぐ上（無ければ一番上）で、足したレイヤーを塗る対象にする
 class AddLayerCommand final : public Command
@@ -202,6 +231,97 @@ private:
     LayerId m_layer;
     std::size_t m_position;
     std::size_t m_previous = 0;
+};
+
+/// レイヤーを複製する（#210、ADR-064）。すぐ上に、設定と画素を写した新しいレイヤーを作り、塗る対象にする
+class DuplicateLayerCommand final : public Command
+{
+public:
+    /// name は新しいレイヤーの名前（app が「〜 Copy」のように作る）
+    DuplicateLayerCommand(LayerId source,
+                          std::string name,
+                          LayerReleaser releaser,
+                          LayerPixelWriter writer);
+    /// 取り消したまま捨てられたら、新しいレイヤーのテクスチャを手放すよう頼む
+    ~DuplicateLayerCommand() override;
+
+    DuplicateLayerCommand(const DuplicateLayerCommand&) = delete;
+    DuplicateLayerCommand& operator=(const DuplicateLayerCommand&) = delete;
+    DuplicateLayerCommand(DuplicateLayerCommand&&) = delete;
+    DuplicateLayerCommand& operator=(DuplicateLayerCommand&&) = delete;
+
+    [[nodiscard]] CommandType type() const noexcept override { return CommandType::DuplicateLayer; }
+
+    /// レイヤーが無ければ false。確保済みのチャンネルがあれば、writer.copy で画素を写すよう頼む
+    [[nodiscard]] bool execute(Document& document) override;
+    void undo(Document& document) override;
+    void redo(Document& document) override;
+
+    /// 新しいレイヤーのテクスチャの大きさ（取り消している間も render が持っておく GPU のメモリ）
+    [[nodiscard]] std::size_t memoryBytes() const noexcept override { return m_textureBytes; }
+
+    /// 新しいレイヤーの ID（実行する前は 0）
+    [[nodiscard]] LayerId layer() const noexcept { return m_layer; }
+
+private:
+    LayerId m_source;
+    std::string m_name;
+    LayerReleaser m_releaser;
+    LayerPixelWriter m_writer;
+    std::size_t m_textureSet = 0;
+    LayerId m_layer{};
+    /// 複製する前の塗る対象
+    LayerId m_previousActive{};
+    /// 取り消している間、外したレイヤーを持つ
+    std::optional<RemovedLayer> m_removed;
+    std::size_t m_textureBytes = 0;
+};
+
+/// レイヤーを下のレイヤーと結合する（#210、ADR-064）。2 枚を、下のレイヤーの名前と設定を持つ新しい ID の
+/// レイヤー 1 枚に置き換え、塗る対象にする。画素は、下に上を（上の不透明度とブレンドモードで）重ねたもの。
+/// 取り消すと、元の 2 枚が同じ ID のまま戻る（テクスチャは render が持っておく）。合成するのはベースカラーだけ
+class MergeLayerDownCommand final : public Command
+{
+public:
+    MergeLayerDownCommand(LayerId upper, LayerReleaser releaser, LayerPixelWriter writer);
+    /// 結合したまま捨てられたら元の 2 枚の、取り消したまま捨てられたら新しいレイヤーのテクスチャを手放すよう頼む
+    ~MergeLayerDownCommand() override;
+
+    MergeLayerDownCommand(const MergeLayerDownCommand&) = delete;
+    MergeLayerDownCommand& operator=(const MergeLayerDownCommand&) = delete;
+    MergeLayerDownCommand(MergeLayerDownCommand&&) = delete;
+    MergeLayerDownCommand& operator=(MergeLayerDownCommand&&) = delete;
+
+    [[nodiscard]] CommandType type() const noexcept override { return CommandType::MergeLayerDown; }
+
+    /// 結合できなければ false（canMergeDown）。どちらかがベースカラーを確保していれば、writer.merge で
+    /// 新しいレイヤーの画素を書くよう頼む
+    [[nodiscard]] bool execute(Document& document) override;
+    void undo(Document& document) override;
+    void redo(Document& document) override;
+
+    /// 元の 2 枚のテクスチャの大きさ（結合している間も render が持っておく GPU のメモリ。
+    /// 取り消している間に持つ新しいレイヤーの分より小さくない）
+    [[nodiscard]] std::size_t memoryBytes() const noexcept override { return m_textureBytes; }
+
+    /// 新しいレイヤーの ID（実行する前は 0）
+    [[nodiscard]] LayerId layer() const noexcept { return m_merged; }
+
+private:
+    LayerId m_upper;
+    LayerReleaser m_releaser;
+    LayerPixelWriter m_writer;
+    std::size_t m_textureSet = 0;
+    LayerId m_lower{};
+    LayerId m_merged{};
+    /// 結合する前の塗る対象
+    LayerId m_previousActive{};
+    /// 結合している間、外した元の 2 枚を持つ（上を先に外す）
+    std::optional<RemovedLayer> m_removedUpper;
+    std::optional<RemovedLayer> m_removedLower;
+    /// 取り消している間、外した新しいレイヤーを持つ
+    std::optional<RemovedLayer> m_removedMerged;
+    std::size_t m_textureBytes = 0;
 };
 
 } // namespace ppa3d::core

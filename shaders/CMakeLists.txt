@@ -29,6 +29,7 @@ ppa3d_add_shaders(ppa3d_shaders
         uv_island.frag
         seam_offset.frag
         thumbnail.frag
+        layer_merge.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
 target_sources(ppa3d_shaders PRIVATE include/color.glsl include/composite_layer.glsl include/seam.glsl)

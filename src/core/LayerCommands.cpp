@@ -47,6 +47,28 @@ void restoreLayer(Document& document, std::optional<RemovedLayer>& removed)
     removed.reset();
 }
 
+/// layer_id のレイヤーを外す。無ければログに書く（履歴の使い方の誤り）
+std::optional<RemovedLayer> removeOrLog(Document& document, LayerId layer_id, std::string_view what)
+{
+    std::optional<RemovedLayer> removed = document.removeLayer(layer_id);
+    if (!removed) {
+        log::error(kLogCategory,
+                   "{}: layer {} not found",
+                   what,
+                   static_cast<std::uint32_t>(layer_id));
+    }
+    return removed;
+}
+
+/// source の不透明度・ブレンドモード・表示・ロックを target に写す
+void copySettings(const Layer& source, Layer& target)
+{
+    target.setOpacity(source.opacity());
+    target.setBlendMode(source.blendMode());
+    target.setVisible(source.isVisible());
+    target.setLocked(source.isLocked());
+}
+
 /// texture_set 番目のテクスチャセットの塗る対象を layer_id にする
 void setActiveLayer(Document& document, std::size_t texture_set, LayerId layer_id)
 {
@@ -334,6 +356,163 @@ void MoveLayerCommand::undo(Document& document)
 void MoveLayerCommand::redo(Document& document)
 {
     static_cast<void>(document.moveLayer(m_layer, m_position));
+}
+
+bool canMergeDown(const Document& document, LayerId layer)
+{
+    const std::optional<std::size_t> texture_set = document.textureSetOf(layer);
+    if (!texture_set) {
+        return false;
+    }
+    const TextureSet& set = document.textureSets()[*texture_set];
+    const std::size_t index = set.indexOf(layer);
+    if (index == 0) {
+        return false; // 一番下
+    }
+    const Layer& upper = set.layers[index];
+    const Layer& lower = set.layers[index - 1];
+    // 隠したレイヤーは見えない画素を混ぜてしまう。ロックしたレイヤーの画素は変えない（ADR-063）
+    return upper.isVisible() && lower.isVisible() && !upper.isLocked() && !lower.isLocked();
+}
+
+// DuplicateLayerCommand
+
+DuplicateLayerCommand::DuplicateLayerCommand(LayerId source,
+                                             std::string name,
+                                             LayerReleaser releaser,
+                                             LayerPixelWriter writer)
+    : m_source(source)
+    , m_name(std::move(name))
+    , m_releaser(std::move(releaser))
+    , m_writer(std::move(writer))
+{}
+
+DuplicateLayerCommand::~DuplicateLayerCommand()
+{
+    if (m_removed && m_releaser) {
+        m_releaser(m_layer);
+    }
+}
+
+bool DuplicateLayerCommand::execute(Document& document)
+{
+    const std::optional<std::size_t> texture_set = document.textureSetOf(m_source);
+    if (!texture_set) {
+        return false;
+    }
+    m_textureSet = *texture_set;
+    const TextureSet& set = document.textureSets()[m_textureSet];
+    m_previousActive = set.activeLayer;
+    const std::size_t position = set.indexOf(m_source) + 1;
+    m_layer = document.addLayer(m_textureSet, m_name, position); // 塗る対象にもなる
+    // addLayer で並びが変わるので、足した後に引き直す
+    const Layer& source = *document.findLayer(m_source);
+    Layer& copy = *document.findLayer(m_layer);
+    copySettings(source, copy);
+    for (const Channel channel : kChannels) {
+        if (source.isAllocated(channel)) {
+            copy.allocate(channel);
+        }
+        copy.setEnabled(channel, source.isEnabled(channel));
+    }
+    m_textureBytes = allocatedBytes(source, document.resolution());
+    if (source.allocatedCount() > 0 && m_writer.copy) {
+        m_writer.copy(m_textureSet, m_source, m_layer);
+    }
+    return true;
+}
+
+void DuplicateLayerCommand::undo(Document& document)
+{
+    m_removed = removeOrLog(document, m_layer, "Undo duplicate layer");
+    setActiveLayer(document, m_textureSet, m_previousActive);
+}
+
+void DuplicateLayerCommand::redo(Document& document)
+{
+    restoreLayer(document, m_removed);
+    setActiveLayer(document, m_textureSet, m_layer);
+}
+
+// MergeLayerDownCommand
+
+MergeLayerDownCommand::MergeLayerDownCommand(LayerId upper,
+                                             LayerReleaser releaser,
+                                             LayerPixelWriter writer)
+    : m_upper(upper)
+    , m_releaser(std::move(releaser))
+    , m_writer(std::move(writer))
+{}
+
+MergeLayerDownCommand::~MergeLayerDownCommand()
+{
+    if (!m_releaser) {
+        return;
+    }
+    if (m_removedUpper && m_removedLower) {
+        m_releaser(m_upper);
+        m_releaser(m_lower);
+    }
+    if (m_removedMerged) {
+        m_releaser(m_merged);
+    }
+}
+
+bool MergeLayerDownCommand::execute(Document& document)
+{
+    if (!canMergeDown(document, m_upper)) {
+        return false;
+    }
+    m_textureSet = *document.textureSetOf(m_upper);
+    const TextureSet& set = document.textureSets()[m_textureSet];
+    m_previousActive = set.activeLayer;
+    const std::size_t lower_position = set.indexOf(m_upper) - 1;
+    // 外す前に写しを取っておく（外すと set の要素は無くなる）
+    const Layer upper = set.layers[lower_position + 1];
+    const Layer lower = set.layers[lower_position];
+    m_lower = lower.id();
+
+    m_removedUpper = document.removeLayer(m_upper);
+    m_removedLower = document.removeLayer(m_lower);
+    m_textureBytes = allocatedBytes(upper, document.resolution())
+                     + allocatedBytes(lower, document.resolution());
+
+    // 新しいレイヤーは下のレイヤーの名前と設定を持つ（塗る対象にもなる）
+    m_merged = document.addLayer(m_textureSet, lower.name(), lower_position);
+    Layer& merged = *document.findLayer(m_merged);
+    copySettings(lower, merged);
+    const bool painted = upper.isAllocated(Channel::BaseColor)
+                         || lower.isAllocated(Channel::BaseColor);
+    if (painted) {
+        merged.allocate(Channel::BaseColor);
+        merged.setEnabled(Channel::BaseColor, lower.isEnabled(Channel::BaseColor));
+        if (m_writer.merge) {
+            m_writer.merge(LayerMerge{.textureSet = m_textureSet,
+                                      .lower = m_lower,
+                                      .upper = m_upper,
+                                      .target = m_merged,
+                                      .upperOpacity = upper.opacity(),
+                                      .upperBlendMode = upper.blendMode()});
+        }
+    }
+    return true;
+}
+
+void MergeLayerDownCommand::undo(Document& document)
+{
+    m_removedMerged = removeOrLog(document, m_merged, "Undo merge down");
+    // 外した逆の順（下を先）に戻すと、どちらも元の位置になる
+    restoreLayer(document, m_removedLower);
+    restoreLayer(document, m_removedUpper);
+    setActiveLayer(document, m_textureSet, m_previousActive);
+}
+
+void MergeLayerDownCommand::redo(Document& document)
+{
+    m_removedUpper = removeOrLog(document, m_upper, "Redo merge down");
+    m_removedLower = removeOrLog(document, m_lower, "Redo merge down");
+    restoreLayer(document, m_removedMerged);
+    setActiveLayer(document, m_textureSet, m_merged);
 }
 
 } // namespace ppa3d::core

@@ -62,6 +62,19 @@ constexpr std::array kPushConstantRanges{
                            .offset = 0,
                            .size = sizeof(LayerConstants)},
 };
+
+/// layer_merge.frag の push constant（#210）
+struct MergeConstants
+{
+    /// x：上のレイヤーの不透明度、y：上のレイヤーの重ね方（core::BlendMode の値）
+    glm::vec4 settings{1.0F, 0.0F, 0.0F, 0.0F};
+};
+
+constexpr std::array kMergePushConstantRanges{
+    rhi::PushConstantRange{.stages = rhi::ShaderStage::Fragment,
+                           .offset = 0,
+                           .size = sizeof(MergeConstants)},
+};
 /// メッシュの set 1：binding 0 に合成のテクスチャ
 constexpr std::array kMaterialLayoutEntries{
     rhi::BindGroupLayoutEntry{.binding = 0,
@@ -247,7 +260,10 @@ PaintTextures::~PaintTextures()
     m_undo.reset(); // 残っている TilePixelChange は、何もしなくなる
     m_thumbnails.reset();
     m_padding.reset();
+    m_device->destroyBindGroup(m_emptyLayerGroup);
+    m_device->destroyTexture(m_emptyLayer);
     m_device->destroyTexture(m_emptyMask);
+    m_device->destroyPipeline(m_mergePipeline);
     m_device->destroyPipeline(m_commitPipeline);
     for (const rhi::PipelineHandle pipeline : m_blendPipelines) {
         m_device->destroyPipeline(pipeline);
@@ -258,6 +274,7 @@ PaintTextures::~PaintTextures()
     m_device->destroySampler(m_layerSampler);
     m_device->destroySampler(m_clampSampler);
     m_device->destroySampler(m_repeatSampler);
+    m_device->destroyShader(m_mergeShader);
     m_device->destroyShader(m_overlayShader);
     m_device->destroyShader(m_fragmentShader);
     m_device->destroyShader(m_vertexShader);
@@ -270,6 +287,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     m_vertexShader = loadShaderOrThrow(*m_device, shader_dir / "composite.vert.spv");
     m_fragmentShader = loadShaderOrThrow(*m_device, shader_dir / "composite.frag.spv");
     m_overlayShader = loadShaderOrThrow(*m_device, shader_dir / "composite_overlay.frag.spv");
+    m_mergeShader = loadShaderOrThrow(*m_device, shader_dir / "layer_merge.frag.spv");
 
     m_padding = SeamPadding::create(*m_device, shader_dir);
     m_thumbnails = LayerThumbnails::create(*m_device, shader_dir);
@@ -306,6 +324,21 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     if (!m_emptyMask.valid()) {
         throwResourceError("the empty stroke mask");
     }
+    // ベースカラーの無いレイヤーの代わり（作った直後は透明）。継ぎ目対策の表は読まないので空のマスクを結ぶ
+    const rhi::Format layer_format = toRhiFormat(core::channelFormat(kPaintChannel));
+    m_emptyLayer = createPaintTexture(*m_device, layer_format, 1, "Paint empty layer");
+    if (m_emptyLayer.valid()) {
+        m_emptyLayerGroup = createLayerGroup(*m_device,
+                                             m_layerLayout,
+                                             LayerBinding{.layer = m_emptyLayer,
+                                                          .mask = m_emptyMask,
+                                                          .seamOffsets = m_emptyMask},
+                                             m_layerSampler,
+                                             "Paint empty layer bind group");
+    }
+    if (!m_emptyLayer.valid() || !m_emptyLayerGroup.valid()) {
+        throwResourceError("the empty layer");
+    }
 
     const std::array layouts{m_layerLayout};
     rhi::GraphicsPipelineDesc desc;
@@ -339,8 +372,17 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     desc.blend = rhi::BlendState::None;
     desc.name = "Paint stroke commit pipeline";
     m_commitPipeline = m_device->createGraphicsPipeline(desc);
+    // 下との結合（#210）は、下と上のレイヤーを読み、結果を新しいレイヤーに上書きする
+    const std::array merge_layouts{m_layerLayout, m_layerLayout};
+    desc.fragmentShader = m_mergeShader;
+    desc.targets = rhi::RenderTargetFormats{.color = layer_format};
+    desc.bindGroupLayouts = merge_layouts;
+    desc.pushConstantRanges = kMergePushConstantRanges;
+    desc.blend = rhi::BlendState::None;
+    desc.name = "Paint layer merge pipeline";
+    m_mergePipeline = m_device->createGraphicsPipeline(desc);
     if (!std::ranges::all_of(m_blendPipelines, &rhi::PipelineHandle::valid)
-        || !m_commitPipeline.valid()) {
+        || !m_commitPipeline.valid() || !m_mergePipeline.valid()) {
         throwResourceError("the composite pipelines");
     }
 }
@@ -393,8 +435,9 @@ void PaintTextures::destroyTextures() noexcept
     cancelCompositeRead(); // 合成のテクスチャ・レイヤーのテクスチャを読んでいるので先に
     cancelLayerRead();
     // 前のドキュメントのレイヤーへの頼みは受けない（下でレイヤーのテクスチャをすべて壊す）
-    ++m_releaseRequests->generation;
-    m_releaseRequests->layers.clear();
+    ++m_layerRequests->generation;
+    m_layerRequests->layers.clear();
+    m_layerRequests->operations.clear();
     m_pendingReleases.clear();
     if (m_thumbnails) {
         m_thumbnails->clear(); // レイヤーのテクスチャを指しているので先に
@@ -519,6 +562,23 @@ rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, cor
         log::error(kLogCategory, "Cannot create a layer texture without a document");
         return rhi::TextureHandle{};
     }
+    return createLayerTexture(layer_id,
+                              channel,
+                              m_document->textureSetOf(layer_id).value_or(
+                                  m_document->textureSets().size()));
+}
+
+rhi::TextureHandle PaintTextures::createLayerTexture(core::LayerId layer_id,
+                                                     core::Channel channel,
+                                                     std::size_t texture_set)
+{
+    if (const rhi::TextureHandle existing = layerTexture(layer_id, channel); existing.valid()) {
+        return existing;
+    }
+    if (m_document == nullptr) {
+        log::error(kLogCategory, "Cannot create a layer texture without a document");
+        return rhi::TextureHandle{};
+    }
     const std::uint32_t size = core::textureSize(m_document->resolution());
     const std::string texture_name = std::format("Paint layer {} {} texture",
                                                  static_cast<std::uint32_t>(layer_id),
@@ -539,9 +599,7 @@ rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, cor
                                        m_layerLayout,
                                        LayerBinding{.layer = layer.texture,
                                                     .mask = m_emptyMask,
-                                                    .seamOffsets = seamOffsets(
-                                                        m_document->textureSetOf(layer_id).value_or(
-                                                            m_document->textureSets().size()))},
+                                                    .seamOffsets = seamOffsets(texture_set)},
                                        m_layerSampler,
                                        group_name);
     }
@@ -742,18 +800,58 @@ void PaintTextures::beginFrame()
 
 core::LayerReleaser PaintTextures::layerReleaser() const
 {
-    return [requests = std::weak_ptr<ReleaseRequests>(m_releaseRequests),
-            generation = m_releaseRequests->generation](core::LayerId layer_id) {
-        const std::shared_ptr<ReleaseRequests> shared = requests.lock();
+    return [requests = std::weak_ptr<LayerRequests>(m_layerRequests),
+            generation = m_layerRequests->generation](core::LayerId layer_id) {
+        const std::shared_ptr<LayerRequests> shared = requests.lock();
         if (shared && shared->generation == generation) {
             shared->layers.push_back(layer_id);
         }
     };
 }
 
+core::LayerPixelWriter PaintTextures::layerPixelWriter() const
+{
+    // 頼まれたときに残っている取り消しのタイルの頼みの数を覚え、それより後に記録する（ADR-064）
+    const auto requests = std::weak_ptr<LayerRequests>(m_layerRequests);
+    const auto undo = std::weak_ptr<UndoTiles>(m_undo);
+    const std::uint64_t generation = m_layerRequests->generation;
+    const auto push = [requests, undo, generation](LayerOperation operation) {
+        const std::shared_ptr<LayerRequests> shared = requests.lock();
+        const std::shared_ptr<UndoTiles> tiles = undo.lock();
+        if (!shared || !tiles || shared->generation != generation) {
+            return;
+        }
+        operation.undoRequestsBefore = tiles->requestCount();
+        shared->operations.push_back(operation);
+    };
+    return core::LayerPixelWriter{
+        .copy =
+            [push](std::size_t texture_set, core::LayerId source, core::LayerId target) {
+                push(LayerOperation{.kind = LayerOperation::Kind::Copy,
+                                    .textureSet = texture_set,
+                                    .source = source,
+                                    .upper = {},
+                                    .target = target,
+                                    .upperOpacity = 1.0F,
+                                    .upperBlendMode = core::BlendMode::Normal,
+                                    .undoRequestsBefore = 0});
+            },
+        .merge =
+            [push](const core::LayerMerge& merge) {
+                push(LayerOperation{.kind = LayerOperation::Kind::Merge,
+                                    .textureSet = merge.textureSet,
+                                    .source = merge.lower,
+                                    .upper = merge.upper,
+                                    .target = merge.target,
+                                    .upperOpacity = merge.upperOpacity,
+                                    .upperBlendMode = merge.upperBlendMode,
+                                    .undoRequestsBefore = 0});
+            }};
+}
+
 void PaintTextures::releaseLayers()
 {
-    for (const core::LayerId layer_id : std::exchange(m_releaseRequests->layers, {})) {
+    for (const core::LayerId layer_id : std::exchange(m_layerRequests->layers, {})) {
         m_pendingReleases.push_back(PendingRelease{.layer = layer_id, .frame = m_frame});
     }
     // 頼まれたのはレイヤーをドキュメントから外した後なので、このフレームから合成には使わない。
@@ -796,16 +894,97 @@ void PaintTextures::destroyLayer(core::LayerId layer_id)
 
 void PaintTextures::recordUndoRequests(rhi::CommandList& commands)
 {
-    if (!m_undo->hasRequests()) {
+    const auto lookup = [this](core::LayerId layer, core::Channel channel) {
+        return layerTexture(layer, channel);
+    };
+    const auto mark = [this](std::size_t texture_set, core::LayerId layer) {
+        markDirty(texture_set);
+        m_thumbnails->markDirty(layer);
+    };
+    // レイヤーの複製・結合は、それより前に頼まれた取り消しのタイルの写しの後に記録する（ADR-064）
+    std::size_t recorded = 0;
+    for (const LayerOperation& operation : std::exchange(m_layerRequests->operations, {})) {
+        if (operation.undoRequestsBefore > recorded) {
+            m_undo->recordRequests(commands, lookup, mark, operation.undoRequestsBefore - recorded);
+            recorded = operation.undoRequestsBefore;
+        }
+        recordLayerOperation(commands, operation);
+    }
+    if (m_undo->hasRequests()) {
+        m_undo->recordRequests(commands, lookup, mark);
+    }
+}
+
+void PaintTextures::recordLayerOperation(rhi::CommandList& commands, const LayerOperation& operation)
+{
+    if (operation.kind == LayerOperation::Kind::Copy) {
+        recordCopy(commands, operation);
+    } else {
+        recordMerge(commands, operation);
+    }
+    markDirty(operation.textureSet);
+    m_thumbnails->markDirty(operation.target);
+}
+
+void PaintTextures::recordCopy(rhi::CommandList& commands, const LayerOperation& operation)
+{
+    const std::uint32_t size = documentTextureSize();
+    const std::array regions{
+        rhi::Rect2D{.x = 0, .y = 0, .extent = rhi::Extent2D{.width = size, .height = size}}};
+    for (const core::Channel channel : core::kChannels) {
+        const rhi::TextureHandle source = layerTexture(operation.source, channel);
+        if (!source.valid()) {
+            continue; // 確保していないチャンネル
+        }
+        const rhi::TextureHandle target = createLayerTexture(operation.target,
+                                                             channel,
+                                                             operation.textureSet);
+        if (!target.valid()) {
+            log::error(kLogCategory,
+                       "Cannot duplicate the {} texture of layer {}",
+                       core::channelName(channel),
+                       static_cast<std::uint32_t>(operation.source));
+            continue;
+        }
+        commands.copyTexture(
+            rhi::TextureCopy{.source = source, .destination = target, .regions = regions});
+    }
+}
+
+void PaintTextures::recordMerge(rhi::CommandList& commands, const LayerOperation& operation)
+{
+    const rhi::TextureHandle target = createLayerTexture(operation.target,
+                                                         kPaintChannel,
+                                                         operation.textureSet);
+    if (!target.valid()) {
+        log::error(kLogCategory,
+                   "Cannot merge layer {} into layer {}",
+                   static_cast<std::uint32_t>(operation.upper),
+                   static_cast<std::uint32_t>(operation.source));
         return;
     }
-    m_undo->recordRequests(
-        commands,
-        [this](core::LayerId layer, core::Channel channel) { return layerTexture(layer, channel); },
-        [this](std::size_t texture_set, core::LayerId layer) {
-            markDirty(texture_set);
-            m_thumbnails->markDirty(layer);
-        });
+    // ベースカラーの無いレイヤーは、透明として読む
+    const auto group_of = [this](core::LayerId layer) {
+        const auto found = m_layers.find(LayerKey{layer, kPaintChannel});
+        return found != m_layers.end() ? found->second.group : m_emptyLayerGroup;
+    };
+    if (!commands.beginRendering(rhi::TextureRenderDesc{.target = target,
+                                                        .clearColor = rhi::Color{},
+                                                        .depthTarget = rhi::TextureHandle{},
+                                                        .clearDepth = std::nullopt})) {
+        return;
+    }
+    const MergeConstants constants{
+        .settings = glm::vec4(operation.upperOpacity,
+                              static_cast<float>(operation.upperBlendMode),
+                              0.0F,
+                              0.0F)};
+    commands.bindPipeline(m_mergePipeline);
+    commands.bindBindGroup(0, group_of(operation.source));
+    commands.bindBindGroup(1, group_of(operation.upper));
+    commands.pushConstants(rhi::ShaderStage::Fragment, 0, std::as_bytes(std::span(&constants, 1)));
+    commands.draw(3, 0);
+    commands.endRendering();
 }
 
 std::vector<std::unique_ptr<core::PixelChange>> PaintTextures::takeStrokeChanges()
@@ -948,7 +1127,7 @@ LayerRead PaintTextures::pollLayer(core::LayerId layer_id, core::Channel channel
     }
     if (!m_layerRead.valid()) {
         // 塗り終わったストロークは、次のフレームでレイヤーに写して合成し直す。それが済むまで待つ
-        const bool pending = isStroking()
+        const bool pending = isStroking() || hasLayerOperations()
                              || std::ranges::any_of(m_composites, [](const Composite& entry) {
                                     return entry.dirty && entry.texture.valid(); // 合成するもの
                                 });

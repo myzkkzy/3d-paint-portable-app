@@ -6,6 +6,7 @@
 #include "rhi/CommandList.h"
 #include "rhi/Device.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -154,9 +155,15 @@ void UndoTiles::requestApply(std::uint64_t stroke, bool after)
 
 void UndoTiles::recordRequests(rhi::CommandList& commands,
                                const LayerTextureLookup& layer_texture,
-                               const MarkDirty& mark_dirty)
+                               const MarkDirty& mark_dirty,
+                               std::optional<std::size_t> max_count)
 {
-    for (const Request& request : std::exchange(m_requests, {})) {
+    const std::size_t count = std::min(max_count.value_or(m_requests.size()), m_requests.size());
+    std::vector<Request> requests(m_requests.begin(),
+                                  std::next(m_requests.begin(), static_cast<std::ptrdiff_t>(count)));
+    m_requests.erase(m_requests.begin(),
+                     std::next(m_requests.begin(), static_cast<std::ptrdiff_t>(count)));
+    for (const Request& request : requests) {
         const auto found = m_entries.find(request.id);
         if (found == m_entries.end() || found->second.released) {
             continue; // 履歴から捨てた・clear で消えた

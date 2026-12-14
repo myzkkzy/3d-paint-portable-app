@@ -60,6 +60,8 @@ using StrokeChangeTaker = std::function<std::vector<std::unique_ptr<core::PixelC
 
 /// 外したレイヤーのテクスチャを手放す関数を描画から受け取る（#90、ADR-054。ドキュメントを渡した後に呼ぶ）
 using LayerReleaserFactory = std::function<core::LayerReleaser()>;
+/// 複製・結合した新しいレイヤーの画素を作る関数を描画から受け取る（#210、ADR-064。ドキュメントを渡した後に呼ぶ）
+using LayerPixelWriterFactory = std::function<core::LayerPixelWriter()>;
 
 /// 描画とのつなぎ（app は Vulkan を知らないので、main.cpp が作って渡す）
 struct RenderLink
@@ -70,6 +72,7 @@ struct RenderLink
     /// レイヤーの構成・設定を変えた（取り消し・やり直しを含む）ので、次のフレームで合成し直す（#90）
     std::function<void()> documentChanged;
     LayerReleaserFactory layerReleaser;
+    LayerPixelWriterFactory layerPixelWriter;
     /// 描き直したレイヤーのサムネイルを受け取る（#91、ADR-055。待たない）
     std::function<render::ThumbnailPoll()> pollThumbnails;
     /// 書き出すテクスチャを GPU から読む（#86）
@@ -159,6 +162,11 @@ private:
     /// 「レイヤー > 新しいレイヤー」「レイヤーを削除」（#90、F-11）
     void addLayer();
     void deleteLayer();
+    /// 塗る対象のレイヤーを複製する・下のレイヤーと結合する（#210）
+    void duplicateLayer();
+    void mergeLayerDown();
+    [[nodiscard]] core::LayerReleaser layerReleaser() const;
+    [[nodiscard]] core::LayerPixelWriter layerPixelWriter() const;
     /// 履歴の操作の表示名（ADR-011。core は種類だけを返す）
     [[nodiscard]] static QString commandName(core::CommandType type);
     /// 「ファイル > 開く」：モデルかプロジェクト（.3dppa）を選んで開く（#35、#97）
@@ -295,6 +303,8 @@ private:
     QAction* m_lockLayerAction = nullptr;
     QAction* m_moveLayerUpAction = nullptr;
     QAction* m_moveLayerDownAction = nullptr;
+    QAction* m_duplicateLayerAction = nullptr;
+    QAction* m_mergeLayerDownAction = nullptr;
     /// 開いているモデルのファイル名（拡張子なし）。書き出すファイルの名前の初期値
     QString m_modelName;
     /// 開いているモデルの絶対パスと、保存したときに比べる頂点数・UV の範囲（ADR-057）

@@ -80,12 +80,17 @@ public:
 
     /// stroke のストロークの前（after が false）か後（true）の中身を、次のフレームで写すよう頼む
     void requestApply(std::uint64_t stroke, bool after);
-    /// 頼まれた順に、写す命令を記録する（フレームの記録の中で、ストロークの書き込みの後に呼ぶ）
+    /// 頼まれた順に、写す命令を記録する（フレームの記録の中で、ストロークの書き込みの後に呼ぶ）。
+    /// max_count があれば、古いものからその数だけ記録し、残りは次に呼ぶまで残す
+    /// （レイヤーの複製・結合と、頼まれた順に記録するため。#210、ADR-064）
     void recordRequests(rhi::CommandList& commands,
                         const LayerTextureLookup& layer_texture,
-                        const MarkDirty& mark_dirty);
+                        const MarkDirty& mark_dirty,
+                        std::optional<std::size_t> max_count = std::nullopt);
     /// 頼まれたものが残っているか
     [[nodiscard]] bool hasRequests() const noexcept { return !m_requests.empty(); }
+    /// まだ記録していない頼みの数
+    [[nodiscard]] std::size_t requestCount() const noexcept { return m_requests.size(); }
     /// stroke のストロークのバッファを、GPU が使い終わってから壊す
     void release(std::uint64_t stroke) noexcept;
 
