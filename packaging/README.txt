@@ -28,7 +28,9 @@
                                保存していない変更があると、タイトルに * が付き、
                                終了・開くときに保存するか尋ねる）
   （レイヤーの一覧・表示・不透明度・ブレンドモード・ロックは右の Layers パネル。
-  名前はダブルクリックで変え、行はドラッグで並べ替える）
+  名前はダブルクリックで変え、行はドラッグで並べ替える。マテリアルが複数ある
+  モデルでは、パネルの Texture Set で塗るマテリアルを選ぶ。選んだマテリアルの
+  面にだけ塗れる）
   （モデルやプロジェクトのファイルは、ウィンドウにドロップしても開ける。
   最近開いたファイルは File > Open Recent から開ける）
   （作業は 5 分ごとに autosave フォルダに自動保存し、正しく終了しなかったときは
@@ -51,8 +53,6 @@
   - 元に戻す履歴は、プロジェクトファイルに保存しません。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
-  - マテリアルが複数あるモデルでは、レイヤーを操作できるのは
-    1 つ目のマテリアルだけです。
 
 ■ 利用条件
   無料で使えます。作った画像の使い道に制限はありません。
@@ -87,7 +87,9 @@ How to use
                                are unsaved changes, the title shows * and you
                                are asked to save them before exiting or opening)
   (Layers, their visibility, opacity, blend mode and lock are in the Layers
-  panel on the right. Double-click a name to rename it; drag a row to move it.)
+  panel on the right. Double-click a name to rename it; drag a row to move it.
+  In a model with several materials, choose the material to paint with Texture
+  Set in the panel. Only the faces of that material are painted.)
   (You can also open a model or project by dropping the file onto the window.
   Recently opened files are listed in File > Open Recent.)
   (Your work is saved automatically to the autosave folder every 5 minutes. If
@@ -111,8 +113,6 @@ Limitations of this version
   - The undo history is not saved in project files.
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
-  - In a model with several materials, only the layers of the first
-    material can be edited.
 
 Terms of use
   Free to use. There are no restrictions on the images you create.
