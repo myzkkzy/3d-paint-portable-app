@@ -51,6 +51,8 @@
 
 ■ 今の版の制限
   - 元に戻す履歴は、プロジェクトファイルに保存しません。
+    GPU メモリが足りなくなりそうなときは、古いものから捨てます
+    （使用量はステータスバーに出ます）。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
 
@@ -110,7 +112,9 @@ How to use
   Ctrl + J                         Duplicate the layer (Layer > Merge Down merges)
 
 Limitations of this version
-  - The undo history is not saved in project files.
+  - The undo history is not saved in project files. When GPU memory is
+    almost full, the oldest undo steps are discarded (the usage is shown
+    in the status bar).
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
 

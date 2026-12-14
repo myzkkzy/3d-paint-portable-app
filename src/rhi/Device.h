@@ -104,6 +104,9 @@ public:
 
     /// 描画先の深度バッファの形式（パイプラインの GraphicsPipelineDesc::targets に渡す）
     [[nodiscard]] virtual Format depthTargetFormat() const noexcept = 0;
+
+    /// GPU メモリの使用量・使える量・確保に失敗した回数（#102、ADR-066）。待たない
+    [[nodiscard]] virtual GpuMemoryStatus memoryStatus() const = 0;
 };
 
 } // namespace ppa3d::rhi

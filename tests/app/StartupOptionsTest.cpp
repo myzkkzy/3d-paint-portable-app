@@ -26,7 +26,22 @@ TEST(StartupOptionsTest, NothingGiven)
     const StartupOptions options = parse({});
     EXPECT_FALSE(options.gpuIndex.has_value());
     EXPECT_FALSE(options.measureStrokes);
+    EXPECT_FALSE(options.gpuMemoryLimitMiB.has_value());
     EXPECT_TRUE(options.files.isEmpty());
+}
+
+TEST(StartupOptionsTest, GpuMemoryLimitInMebibytes)
+{
+    // GPU メモリが少ないときの動きを確かめる（#102、ADR-066）
+    const StartupOptions options = parse(
+        {QStringLiteral("--gpu-memory-limit"), QStringLiteral("512"), QStringLiteral("robot.glb")});
+    ASSERT_TRUE(options.gpuMemoryLimitMiB.has_value());
+    EXPECT_EQ(*options.gpuMemoryLimitMiB, 512U);
+    EXPECT_EQ(options.files, QStringList{QStringLiteral("C:/work/robot.glb")});
+
+    // 0・数でない値は無視する
+    EXPECT_FALSE(parse({QStringLiteral("--gpu-memory-limit=0")}).gpuMemoryLimitMiB.has_value());
+    EXPECT_FALSE(parse({QStringLiteral("--gpu-memory-limit=small")}).gpuMemoryLimitMiB.has_value());
 }
 
 TEST(StartupOptionsTest, AFileWithOptionsInAnyOrder)

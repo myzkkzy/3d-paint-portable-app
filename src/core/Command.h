@@ -121,11 +121,18 @@ public:
     /// 上限に収まるよう捨てた、古い操作の数の合計（ログ・テスト用）
     [[nodiscard]] std::size_t droppedCount() const noexcept { return m_droppedCount; }
 
+    /// 履歴を捨てて、memoryBytes の合計を bytes 以上減らす（GPU メモリが足りなくなりそうなとき。#102、ADR-066）。
+    /// やり直しの履歴（新しいものから）、次に実行済みの古いものから捨てる。足りなければすべて捨てる。
+    /// 捨てた操作のデータ（GPU に残したテクスチャなど）は、捨てたときに手放される。減った大きさを返す
+    std::size_t releaseMemory(std::size_t bytes);
+
 private:
     /// やり直しの履歴（m_position から後）を捨てる
     void dropRedo() noexcept;
     /// 合計が上限を超えていれば、古い操作から捨てる
     void trimToLimit();
+    /// 実行済みの古いものから count 個を捨てる
+    void dropOldest(std::size_t count);
 
     /// 先頭が一番古い。[0, m_position) が実行済み、[m_position, size) が取り消し済み
     std::vector<std::unique_ptr<Command>> m_commands;

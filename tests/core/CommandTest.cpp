@@ -512,3 +512,52 @@ TEST(CommandHistoryTest, DroppingKeepsTheCleanMarkWhenStillReachable)
     other.undo(document);
     EXPECT_FALSE(other.isClean());
 }
+
+TEST(CommandHistoryTest, ReleasingMemoryDropsRedoThenTheOldest)
+{
+    // GPU メモリが足りなくなりそうなとき（#102、ADR-066）。やり直しの履歴、次に古いものから捨てる
+    Document document = makeDocument();
+    CommandHistory history;
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    run(history, document, value, kSecond, log);
+    run(history, document, value, kThird, log);
+    ASSERT_TRUE(history.undo(document)); // 30 はやり直しの履歴
+
+    // 30 だけで 25 は空く
+    constexpr std::size_t kSmall = 25;
+    EXPECT_EQ(history.releaseMemory(kSmall), static_cast<std::size_t>(kThird));
+    EXPECT_FALSE(history.canRedo());
+    EXPECT_EQ(history.undoCount(), 2U);
+
+    // 次は一番古い 10 から
+    EXPECT_EQ(history.releaseMemory(1), static_cast<std::size_t>(kFirst));
+    EXPECT_EQ(history.undoCount(), 1U);
+    EXPECT_EQ(history.droppedCount(), 2U);
+    EXPECT_TRUE(history.undo(document)); // 残った 20 は取り消せる
+    EXPECT_EQ(value, kFirst);
+    EXPECT_TRUE(history.redo(document));
+
+    // 足りなければすべて捨てる
+    EXPECT_EQ(history.releaseMemory(std::size_t{1} << 20U), static_cast<std::size_t>(kSecond));
+    EXPECT_FALSE(history.canUndo());
+    EXPECT_EQ(history.memoryBytes(), 0U);
+    EXPECT_EQ(history.releaseMemory(1), 0U);
+}
+
+TEST(CommandHistoryTest, ReleasingMemoryForgetsAnUnreachableCleanState)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    int value = 0;
+    Log log;
+    run(history, document, value, kFirst, log);
+    run(history, document, value, kSecond, log);
+    history.markClean();
+    ASSERT_TRUE(history.undo(document));
+    // 保存した状態（20 の後）へのやり直しを捨てると、もう保存済みには戻れない
+    EXPECT_EQ(history.releaseMemory(1), static_cast<std::size_t>(kSecond));
+    EXPECT_FALSE(history.isClean());
+    EXPECT_FALSE(history.canRedo());
+}

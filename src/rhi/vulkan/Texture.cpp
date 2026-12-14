@@ -131,6 +131,9 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
     if (result != VK_SUCCESS) {
         texture.m_image = VK_NULL_HANDLE;
         texture.m_allocation = nullptr;
+        if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            device.noteAllocationFailure(); // メモリが足りない（#102）。app が利用者に知らせる
+        }
         log::error(kLogCategory,
                    "Failed to create texture {} ({}x{}, VkResult {})",
                    desc.name,

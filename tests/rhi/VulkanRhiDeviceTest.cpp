@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +30,7 @@ using ppa3d::rhi::BufferDesc;
 using ppa3d::rhi::BufferHandle;
 using ppa3d::rhi::BufferUsage;
 using ppa3d::rhi::Format;
+using ppa3d::rhi::GpuMemoryStatus;
 using ppa3d::rhi::MemoryUsage;
 using ppa3d::rhi::ReadbackHandle;
 using ppa3d::rhi::ReadbackStatus;
@@ -136,6 +138,93 @@ TEST(VulkanRhiDeviceTest, CreatesWritesAndDestroysResourcesByHandle)
     }
     // Validation Layer の警告・エラーがゼロであること（破棄の順序も含む）
     const std::vector<LogEntry> problems = unexpectedProblems(capture);
+    EXPECT_TRUE(problems.empty()) << describe(problems);
+}
+
+TEST(VulkanRhiDeviceTest, ReportsGpuMemoryUsageAndBudget)
+{
+    // GPU メモリの使用量と使える量（#102、ADR-066）。テクスチャを作ると増え、壊すと減る
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        const auto device = Device::create(*instance, DeviceDesc{});
+        ppa3d::rhi::Device& rhi = *device;
+
+        const GpuMemoryStatus before = rhi.memoryStatus();
+        EXPECT_GT(before.budgetBytes, 0U);
+        EXPECT_EQ(before.budgetFromDriver, device->memoryBudgetEnabled());
+        EXPECT_EQ(before.allocationFailures, 0U);
+
+        // 256 MiB。VMA のブロックに入らない大きさなので、そのまま使用量に表れる
+        constexpr std::uint32_t kLargeSize = 8192;
+        constexpr std::uint64_t kLargeBytes = std::uint64_t{kLargeSize} * kLargeSize * 4;
+        const auto texture = rhi.createTexture(TextureDesc{.width = kLargeSize,
+                                                           .height = kLargeSize,
+                                                           .format = Format::R8G8B8A8Unorm,
+                                                           .usage = TextureUsage::Sampled,
+                                                           .name = "Large texture"});
+        ASSERT_TRUE(texture.valid());
+        const GpuMemoryStatus with_texture = rhi.memoryStatus();
+        // ドライバの数え方で多少ずれるので、4 分の 3 以上増えればよい
+        EXPECT_GE(with_texture.usedBytes, before.usedBytes + ((kLargeBytes * 3) / 4))
+            << before.usedBytes << " -> " << with_texture.usedBytes;
+
+        rhi.destroyTexture(texture);
+        const GpuMemoryStatus after = rhi.memoryStatus();
+        EXPECT_LE(after.usedBytes + ((kLargeBytes * 3) / 4), with_texture.usedBytes)
+            << with_texture.usedBytes << " -> " << after.usedBytes;
+        EXPECT_EQ(after.allocationFailures, 0U);
+    }
+    const std::vector<LogEntry> problems = unexpectedProblems(capture);
+    EXPECT_TRUE(problems.empty()) << describe(problems);
+}
+
+TEST(VulkanRhiDeviceTest, LimitedGpuMemoryFailsWithoutCrashing)
+{
+    // GPU 側のメモリを 64 MiB に制限する（--gpu-memory-limit。#102、ADR-066）。
+    // 256 MiB のテクスチャは作れず、無効なハンドルと失敗の回数になる。
+    // 外部 GPU では、CPU 側のメモリに置いて作れることがある
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        constexpr std::uint64_t kLimit = std::uint64_t{64} << 20U;
+        const auto device = Device::create(*instance,
+                                           DeviceDesc{.gpuIndex = std::nullopt,
+                                                      .frameTiming = false,
+                                                      .memoryLimitBytes = kLimit});
+        ppa3d::rhi::Device& rhi = *device;
+        EXPECT_LE(rhi.memoryStatus().budgetBytes, kLimit * 2); // ヒープごとの制限の合計
+
+        constexpr std::uint32_t kLargeSize = 8192;
+        const auto texture = rhi.createTexture(TextureDesc{.width = kLargeSize,
+                                                           .height = kLargeSize,
+                                                           .format = Format::R8G8B8A8Unorm,
+                                                           .usage = TextureUsage::Sampled,
+                                                           .name = "Too large texture"});
+        const GpuMemoryStatus status = rhi.memoryStatus();
+        EXPECT_EQ(status.allocationFailures, texture.valid() ? 0U : 1U);
+        if (texture.valid()) {
+            rhi.destroyTexture(texture);
+        } else {
+            EXPECT_FALSE(capture.find("Failed to create texture Too large texture").empty());
+        }
+
+        // 小さいものは作れる
+        constexpr std::uint32_t kSmallSize = 256;
+        const auto small = rhi.createTexture(TextureDesc{.width = kSmallSize,
+                                                         .height = kSmallSize,
+                                                         .format = Format::R8G8B8A8Unorm,
+                                                         .usage = TextureUsage::Sampled,
+                                                         .name = "Small texture"});
+        EXPECT_TRUE(small.valid());
+    }
+    std::vector<LogEntry> problems = unexpectedProblems(capture);
+    std::erase_if(problems, [](const LogEntry& entry) {
+        return entry.message.find("Failed to create texture Too large texture")
+               != std::string::npos;
+    });
     EXPECT_TRUE(problems.empty()) << describe(problems);
 }
 

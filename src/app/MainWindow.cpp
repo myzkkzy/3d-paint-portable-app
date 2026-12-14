@@ -3,6 +3,7 @@
 #include "app/AutosaveStore.h"
 #include "app/BrushPanel.h"
 #include "app/ExportNames.h"
+#include "app/GpuMemory.h"
 #include "app/LayerPanel.h"
 #include "app/PortableSettings.h"
 #include "app/ProjectLoader.h"
@@ -107,6 +108,10 @@ constexpr double kPercent = 100.0;
 
 /// ステータスバーに一時的なメッセージを出す時間（ミリ秒）
 constexpr int kTransientMessageMs = 2000;
+/// GPU メモリが足りなくなりそうなときの知らせを出しておく時間（#102）
+constexpr int kLowMemoryMessageMs = 10000;
+/// 履歴を捨てた後、次に捨てるかを決めるまでに待つ、GPU メモリの表示の更新の回数（#102）
+constexpr int kGpuMemoryReleaseWaitTicks = static_cast<int>(rhi::kFramesInFlight) + 1;
 /// ロックしたレイヤーに塗ろうとしたときの知らせを出す時間（ミリ秒）。
 /// 押したときに出すので、ドラッグし終えてからも読めるよう長めにする（#93）
 constexpr int kLockedMessageMs = 5000;
@@ -2093,8 +2098,110 @@ void MainWindow::createStatusBar()
         tr("GPU: %1 (%2)\nVulkan supported by the GPU: %3\n"
            "Vulkan used by the application: %4\nDriver: %5")
             .arg(m_gpu.name, m_gpu.type, m_gpu.vulkanVersion, m_gpu.apiVersion, m_gpu.driver));
+    // GPU メモリの使用量（#102）。GPU 名の左に出す
+    m_gpuMemoryLabel = new QLabel(this);
+    m_gpuMemoryLabel->setObjectName("gpuMemory");
+    statusBar()->addPermanentWidget(m_gpuMemoryLabel);
     statusBar()->addPermanentWidget(m_gpuLabel);
     statusBar()->showMessage(tr("Ready"));
+    setupGpuMemoryMonitor();
+}
+
+void MainWindow::setupGpuMemoryMonitor()
+{
+    if (!m_renderLink.memoryStatus) {
+        m_gpuMemoryLabel->hide();
+        return;
+    }
+    constexpr int kIntervalMs = 1000;
+    m_gpuMemoryTimer = new QTimer(this);
+    m_gpuMemoryTimer->setInterval(kIntervalMs);
+    connect(m_gpuMemoryTimer, &QTimer::timeout, this, &MainWindow::updateGpuMemory);
+    m_gpuMemoryTimer->start();
+    const rhi::GpuMemoryStatus status = m_renderLink.memoryStatus();
+    core::log::info("app",
+                    "GPU memory: {} of {} bytes used (budget {})",
+                    status.usedBytes,
+                    status.budgetBytes,
+                    status.budgetFromDriver ? "reported by the driver" : "estimated");
+    updateGpuMemory();
+}
+
+void MainWindow::updateGpuMemory()
+{
+    const rhi::GpuMemoryStatus status = m_renderLink.memoryStatus();
+    const bool low = isGpuMemoryLow(status);
+    m_gpuMemoryLabel->setText(gpuMemoryText(status));
+    m_gpuMemoryLabel->setToolTip(gpuMemoryToolTip(status));
+    m_gpuMemoryLabel->setStyleSheet(low ? QStringLiteral("color: #d03030; font-weight: bold;")
+                                        : QString());
+
+    // 足りなくなりそうなら、取り消しの履歴を古いものから捨てて、残しているテクスチャを空ける。
+    // 手放したテクスチャは、前のフレームが使い終わってから（kFramesInFlight フレーム後に）壊れる。
+    // 壊れて使用量に表れるまでは次を捨てない。そのあいだ、フレームを描かせて壊させる
+    if (m_gpuMemoryReleaseWait > 0) {
+        --m_gpuMemoryReleaseWait;
+        m_viewport->update();
+    } else if (const std::uint64_t excess = gpuMemoryToRelease(status);
+               excess > 0 && !m_strokeInProgress) {
+        const std::size_t freed = m_history.releaseMemory(static_cast<std::size_t>(excess));
+        if (freed > 0) {
+            m_gpuMemoryReleaseWait = kGpuMemoryReleaseWaitTicks;
+            m_viewport->update();
+            core::log::warning(
+                "app",
+                "GPU memory is low ({} of {} bytes); discarded {} bytes of undo history",
+                status.usedBytes,
+                status.budgetBytes,
+                freed);
+            statusBar()
+                ->showMessage(tr("GPU memory is low: discarded old undo steps to free memory"),
+                              kLowMemoryMessageMs);
+            updateUndoActions();
+        } else if (!m_gpuMemoryAdvised) {
+            // 履歴を捨て切っても足りないときも含めて、足りなくなくなるまでに 1 回だけ知らせる
+            m_gpuMemoryAdvised = true;
+            core::log::warning(
+                "app",
+                "GPU memory is low ({} of {} bytes) and no undo history can be discarded",
+                status.usedBytes,
+                status.budgetBytes);
+            statusBar()->showMessage(tr("GPU memory is almost full. Lower the texture resolution "
+                                        "or delete layers you do not need"),
+                                     kLowMemoryMessageMs);
+        }
+    }
+    if (m_gpuMemoryLow && !low) {
+        core::log::info("app",
+                        "GPU memory is no longer low ({} of {} bytes)",
+                        status.usedBytes,
+                        status.budgetBytes);
+    }
+    m_gpuMemoryLow = low;
+    if (!low) {
+        m_gpuMemoryAdvised = false;
+    }
+
+    // 確保に失敗した（その操作はできなかった）。開いている知らせがあれば、閉じるまで次は出さない。
+    // 塗っている途中には出さない（ダイアログに前面を取られると、マウスを放したことが届かない）。
+    // 塗り終わった後の更新で出す
+    if (status.allocationFailures > m_reportedAllocationFailures && !m_strokeInProgress) {
+        m_reportedAllocationFailures = status.allocationFailures;
+        if (m_allocationFailureBox.isNull()) {
+            m_allocationFailureBox = new QMessageBox(
+                QMessageBox::Warning,
+                tr("Not Enough GPU Memory"),
+                tr("There was not enough GPU memory, so the last operation could not be "
+                   "completed.\n\nLower the texture resolution, delete layers you do not need, "
+                   "or close other applications that use the GPU."),
+                QMessageBox::Ok,
+                this);
+            m_allocationFailureBox->setAttribute(Qt::WA_DeleteOnClose);
+            // QMessageBox は既定でアプリケーションモーダル。モーダルにせず、閉じなくても操作を続けられるようにする
+            m_allocationFailureBox->setWindowModality(Qt::NonModal);
+            m_allocationFailureBox->show();
+        }
+    }
 }
 
 void MainWindow::restoreWindowState()

@@ -104,8 +104,12 @@ public:
     void undo(Document& document) override;
     void redo(Document& document) override;
 
-    /// 消したレイヤーの確保済みのチャンネルのテクスチャの大きさ（render が持っておく GPU のメモリ）
-    [[nodiscard]] std::size_t memoryBytes() const noexcept override { return m_textureBytes; }
+    /// 消したレイヤーの確保済みのチャンネルのテクスチャの大きさ（render が持っておく GPU のメモリ）。
+    /// 取り消している間はレイヤーが戻っていて何も持たないので 0（#102、ADR-066）
+    [[nodiscard]] std::size_t memoryBytes() const noexcept override
+    {
+        return m_removed ? m_textureBytes : 0;
+    }
 
 private:
     LayerId m_layer;
@@ -257,8 +261,12 @@ public:
     void undo(Document& document) override;
     void redo(Document& document) override;
 
-    /// 新しいレイヤーのテクスチャの大きさ（取り消している間も render が持っておく GPU のメモリ）
-    [[nodiscard]] std::size_t memoryBytes() const noexcept override { return m_textureBytes; }
+    /// 取り消している間、render が持っておく新しいレイヤーのテクスチャの大きさ。
+    /// 複製している間はレイヤーがドキュメントにあり、履歴は何も持たないので 0（#102、ADR-066）
+    [[nodiscard]] std::size_t memoryBytes() const noexcept override
+    {
+        return m_removed ? m_textureBytes : 0;
+    }
 
     /// 新しいレイヤーの ID（実行する前は 0）
     [[nodiscard]] LayerId layer() const noexcept { return m_layer; }

@@ -91,6 +91,20 @@ enum class MemoryUsage : std::uint8_t {
     HostStorage,
 };
 
+/// GPU メモリの使い方（#102、N-15、ADR-066）。GPU 側のメモリ（DEVICE_LOCAL のヒープ）の合計。
+/// オンボード GPU では、メインメモリのうち GPU が使える分になる
+struct GpuMemoryStatus
+{
+    /// このアプリが使っている量（VK_EXT_memory_budget が無ければ、VMA で確保した量）
+    std::uint64_t usedBytes = 0;
+    /// このアプリが使える量の見積もり（ほかのアプリの使用で増減する。拡張が無ければヒープの 80%）
+    std::uint64_t budgetBytes = 0;
+    /// budget をドライバから取れたか（VK_EXT_memory_budget）
+    bool budgetFromDriver = false;
+    /// 起動してから、GPU のメモリを確保できなかった回数（テクスチャ・バッファ）
+    std::uint32_t allocationFailures = 0;
+};
+
 /// テクスチャの読み戻しの途中経過（#86）
 enum class ReadbackStatus : std::uint8_t {
     Pending, ///< GPU がまだ終わっていない
