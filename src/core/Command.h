@@ -27,6 +27,8 @@ enum class CommandType : std::uint8_t {
     RenameLayer,     ///< レイヤーの名前の変更（RenameLayerCommand。#93）
     LayerLock,       ///< レイヤーのロック（SetLayerLockedCommand。#93）
     MoveLayer,       ///< レイヤーの並べ替え（MoveLayerCommand。#93）
+    DuplicateLayer,  ///< レイヤーの複製（DuplicateLayerCommand。#210）
+    MergeLayerDown,  ///< 下のレイヤーとの結合（MergeLayerDownCommand。#210）
 };
 
 /// 編集操作 1 回分。undo と redo は、ドキュメントを実行の前と後の状態に交互に戻す

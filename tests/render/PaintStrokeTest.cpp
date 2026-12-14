@@ -8,6 +8,7 @@
 #include "core/Camera.h"
 #include "core/Channel.h"
 #include "core/Document.h"
+#include "core/LayerCommands.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
@@ -1075,5 +1076,58 @@ TEST(PaintStrokeTest, StrokeOutsideTheModelLeavesNoUndo)
         scene.render(obliqueCamera(),
                      singleFrameStroke({BrushStamp{.center = kCorner, .radius = 1.0F}}, 1.0F, 1.0F)));
     EXPECT_TRUE(scene.paintTextures().takeStrokeChanges().empty());
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, DuplicatingFollowsUndoInRequestOrder)
+{
+    // レイヤーの複製は、取り消しのタイルの写しと頼んだ順に行う（#210、ADR-064）。
+    // 同じフレームで「取り消してから複製」なら塗る前の、「複製してから取り消し」なら塗った後の画素を写す
+    StrokeScene scene(ppa3d::core::makeCubeModel());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera = obliqueCamera();
+    static_cast<void>(scene.render(camera));
+    const ppa3d::core::LayerId layer = scene.document().textureSets()[0].activeLayer;
+
+    constexpr std::size_t kStamps = 600;
+    paintTwoFrames(scene, camera, zigzagStamps(kStamps));
+    auto changes = scene.paintTextures().takeStrokeChanges();
+    ASSERT_EQ(changes.size(), 1U);
+    const ppa3d::render::LayerRead painted = scene.readLayer(layer, Channel::BaseColor);
+    ASSERT_EQ(painted.status, ReadbackStatus::Ready);
+
+    ppa3d::core::CommandHistory history;
+    auto& paint = scene.paintTextures();
+    const auto duplicate = [&] {
+        auto command = std::make_unique<ppa3d::core::DuplicateLayerCommand>(layer,
+                                                                            "Copy",
+                                                                            paint.layerReleaser(),
+                                                                            paint.layerPixelWriter());
+        const ppa3d::core::DuplicateLayerCommand* added = command.get();
+        EXPECT_TRUE(history.execute(std::move(command), scene.document()));
+        return added->layer();
+    };
+    const auto read = [&scene](ppa3d::core::LayerId layer_id) {
+        return scene.readLayer(layer_id, Channel::BaseColor).image.pixels;
+    };
+
+    // 取り消してから複製（読む前に 1 フレーム描く）
+    changes.front()->undo();
+    const ppa3d::core::LayerId before = duplicate();
+    EXPECT_TRUE(paint.hasLayerOperations());
+    static_cast<void>(scene.render(camera));
+    EXPECT_FALSE(paint.hasLayerOperations());
+    const std::vector<std::uint8_t> unpainted = read(layer);
+    ASSERT_NE(unpainted, painted.image.pixels);
+    EXPECT_EQ(read(before), unpainted);
+
+    // やり直してから複製、続けて取り消し（どれも同じフレームで頼む）
+    changes.front()->redo();
+    const ppa3d::core::LayerId after = duplicate();
+    changes.front()->undo();
+    static_cast<void>(scene.render(camera));
+    EXPECT_EQ(read(after), painted.image.pixels);
+    EXPECT_EQ(read(layer), unpainted);
     EXPECT_TRUE(scene.finish());
 }

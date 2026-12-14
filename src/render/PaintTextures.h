@@ -11,6 +11,8 @@
 //     塗り終わったら同じ計算でレイヤーに書き込む
 //   レイヤーを消しても、テクスチャはすぐには壊さない（Undo で同じ ID のレイヤーが戻ったら、そのまま合成する）。
 //   消したまま履歴から捨てられたら、layerReleaser で頼まれ、GPU が使い終わってから壊す（#90、ADR-054）。
+//   レイヤーの複製・下との結合では、新しいレイヤーの画素を GPU で作る（layerPixelWriter。#210、ADR-064）。
+//   頼まれたら次のフレームで、取り消しのタイルの写しと頼まれた順に記録する。
 //   UV アイランドの外側は、合成のときに一番近い内側の色で埋める（継ぎ目対策。#85、ADR-047、SeamPadding）。
 //   合成し直すのは、印を付けたもの（markDirty）だけ。フレームの描画の前（recordOffscreen）に行う。
 //   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは MVP の後）
@@ -163,7 +165,8 @@ public:
 
     /// フレームの記録を始める（使い終わった Undo のタイルを壊す）。recordOffscreen の始めに呼ぶ
     void beginFrame();
-    /// 取り消し・やり直しで頼まれた、タイルを写す命令を記録する（ストロークの書き込みの後、始めの前に呼ぶ）
+    /// 取り消し・やり直しで頼まれた、タイルを写す命令と、レイヤーの複製・結合（#210）の命令を、頼まれた順に記録する
+    /// （ストロークの書き込みの後、始めの前、合成の前に呼ぶ）
     void recordUndoRequests(rhi::CommandList& commands);
     /// 書き込みを終えたストロークの画素の変化（古い順）。app の履歴に入れる
     [[nodiscard]] std::vector<std::unique_ptr<core::PixelChange>> takeStrokeChanges();
@@ -181,6 +184,19 @@ public:
     /// rebuild より前に作った関数は、rebuild の後は何もしない（新しいドキュメントの ID は 1 から始まるため）。
     /// PaintTextures が先に無くなっても安全に何もしない
     [[nodiscard]] core::LayerReleaser layerReleaser() const;
+
+    // レイヤーの複製・結合（#210、ADR-064）
+
+    /// 新しいレイヤーの画素を作る関数（core::DuplicateLayerCommand・MergeLayerDownCommand に渡す）。
+    /// 頼まれたら、次のフレームの recordUndoRequests で、取り消しのタイルの写しと頼まれた順に記録する。
+    /// 書いたレイヤーのテクスチャは、ほかのレイヤーと同じく layerReleaser で頼まれるまで持つ。
+    /// rebuild より前に作った関数は、rebuild の後は何もしない。PaintTextures が先に無くなっても安全に何もしない
+    [[nodiscard]] core::LayerPixelWriter layerPixelWriter() const;
+    /// 記録していないレイヤーの複製・結合があるか
+    [[nodiscard]] bool hasLayerOperations() const noexcept
+    {
+        return !m_layerRequests->operations.empty();
+    }
 
     // サムネイル（#91、ADR-055）
 
@@ -202,7 +218,8 @@ public:
 
     /// layer_id の channel のテクスチャを CPU に読む。待たないので、Ready か Failed になるまで繰り返し呼ぶ。
     /// 最初の呼び出しで読み戻しを始める。塗っている途中・合成し直す印が付いていれば（塗り終わったストロークを
-    /// まだテクスチャに写していないかもしれない）、次のフレームが終わるまで始めない。
+    /// まだテクスチャに写していないかもしれない）・記録していないレイヤーの複製・結合があれば、
+    /// 次のフレームが終わるまで始めない。
     /// 一度に読めるのは 1 つだけ（別のものを渡すと、前の読み戻しはやめる）。テクスチャが無ければ Failed
     [[nodiscard]] LayerRead pollLayer(core::LayerId layer_id, core::Channel channel);
     /// 途中の読み戻しをやめる（無ければ何もしない）
@@ -249,12 +266,31 @@ private:
         rhi::TextureHandle scratch;
     };
 
-    /// layerReleaser から頼まれたレイヤー（PaintTextures と関数で共有する）
-    struct ReleaseRequests
+    /// レイヤーの複製（Copy）・結合（Merge）の頼み（#210、ADR-064）
+    struct LayerOperation
+    {
+        enum class Kind : std::uint8_t { Copy, Merge };
+        Kind kind = Kind::Copy;
+        std::size_t textureSet = 0;
+        /// Copy：写す元。Merge：下のレイヤー
+        core::LayerId source{};
+        /// Merge：上のレイヤー
+        core::LayerId upper{};
+        core::LayerId target{};
+        float upperOpacity = 1.0F;
+        core::BlendMode upperBlendMode = core::BlendMode::Normal;
+        /// 頼まれたときに残っていた取り消しのタイルの頼みの数（それを先に記録する）
+        std::size_t undoRequestsBefore = 0;
+    };
+
+    /// layerReleaser・layerPixelWriter から頼まれたもの（PaintTextures と関数で共有する）
+    struct LayerRequests
     {
         /// rebuild のたびに増やす。違う世代の関数からの頼みは受けない
         std::uint64_t generation = 0;
         std::vector<core::LayerId> layers;
+        /// 頼まれた順
+        std::vector<LayerOperation> operations;
     };
     /// 壊すのを待っているレイヤー
     struct PendingRelease
@@ -269,6 +305,15 @@ private:
     void releaseLayers();
     /// layer_id のレイヤーのすべてのチャンネルのテクスチャと、ストロークの BindGroup を壊す
     void destroyLayer(core::LayerId layer_id);
+    /// layer_id のレイヤーの channel のテクスチャを、texture_set の継ぎ目対策の表と組にして作る（あれば使う）。
+    /// 作れなければ無効なハンドル（理由はログに出す）
+    [[nodiscard]] rhi::TextureHandle createLayerTexture(core::LayerId layer_id,
+                                                        core::Channel channel,
+                                                        std::size_t texture_set);
+    /// レイヤーの複製・結合を記録する（recordUndoRequests から）
+    void recordLayerOperation(rhi::CommandList& commands, const LayerOperation& operation);
+    void recordCopy(rhi::CommandList& commands, const LayerOperation& operation);
+    void recordMerge(rhi::CommandList& commands, const LayerOperation& operation);
     [[nodiscard]] std::optional<Composite> createComposite(std::uint32_t material,
                                                            rhi::Extent2D size,
                                                            rhi::SamplerHandle sampler);
@@ -317,6 +362,12 @@ private:
     /// 合成（core::BlendMode の順。ADR-056）と、塗り終わったときの書き込み（上書き）
     std::array<rhi::PipelineHandle, core::kBlendModeCount> m_blendPipelines{};
     rhi::PipelineHandle m_commitPipeline;
+    /// 下との結合（layer_merge.frag。#210）。set 0 に下、set 1 に上のレイヤーの BindGroup
+    rhi::ShaderHandle m_mergeShader;
+    rhi::PipelineHandle m_mergePipeline;
+    /// ベースカラーの無いレイヤーの代わりに結合で読む、透明な 1×1 と、その BindGroup
+    rhi::TextureHandle m_emptyLayer;
+    rhi::BindGroupHandle m_emptyLayerGroup;
     /// オーバーレイで重ねる前に、直前までの合成結果を写す（ドキュメントの大きさ。使うときだけ作る）
     rhi::TextureHandle m_blendSource;
     rhi::BindGroupHandle m_blendSourceGroup;
@@ -327,8 +378,9 @@ private:
     std::unique_ptr<LayerThumbnails> m_thumbnails;
     /// Undo のタイル（ADR-053）。TilePixelChange が weak_ptr で指す
     std::shared_ptr<UndoTiles> m_undo;
-    /// 外したレイヤーのテクスチャを手放す頼み（layerReleaser が weak_ptr で指す）
-    std::shared_ptr<ReleaseRequests> m_releaseRequests = std::make_shared<ReleaseRequests>();
+    /// 外したレイヤーのテクスチャを手放す頼みと、レイヤーの複製・結合の頼み
+    /// （layerReleaser・layerPixelWriter が weak_ptr で指す）
+    std::shared_ptr<LayerRequests> m_layerRequests = std::make_shared<LayerRequests>();
     std::vector<PendingRelease> m_pendingReleases;
     /// beginFrame の回数
     std::uint64_t m_frame = 0;

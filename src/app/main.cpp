@@ -248,6 +248,8 @@ int run(int argc, char** argv)
                     [&vulkan] { return vulkan.mesh->paintTextures().takeStrokeChanges(); },
                 .documentChanged = [&vulkan] { vulkan.mesh->paintTextures().markAllDirty(); },
                 .layerReleaser = [&vulkan] { return vulkan.mesh->paintTextures().layerReleaser(); },
+                .layerPixelWriter =
+                    [&vulkan] { return vulkan.mesh->paintTextures().layerPixelWriter(); },
                 .pollThumbnails =
                     [&vulkan] { return vulkan.mesh->paintTextures().pollThumbnails(); },
                 .textureReader

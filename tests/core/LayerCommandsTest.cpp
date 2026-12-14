@@ -1,4 +1,4 @@
-// レイヤーの操作のコマンド（#90、F-11、ADR-054。名前・ロック・並べ替えは #93、ADR-063）
+// レイヤーの操作のコマンド（#90、F-11、ADR-054。名前・ロック・並べ替えは #93、ADR-063。複製・結合は #210、ADR-064）
 
 #include "core/LayerCommands.h"
 
@@ -19,13 +19,18 @@ namespace {
 
 using ppa3d::core::AddLayerCommand;
 using ppa3d::core::BlendMode;
+using ppa3d::core::canMergeDown;
 using ppa3d::core::Channel;
 using ppa3d::core::CommandHistory;
 using ppa3d::core::CommandType;
 using ppa3d::core::DeleteLayerCommand;
 using ppa3d::core::Document;
+using ppa3d::core::DuplicateLayerCommand;
 using ppa3d::core::LayerId;
+using ppa3d::core::LayerMerge;
+using ppa3d::core::LayerPixelWriter;
 using ppa3d::core::LayerReleaser;
+using ppa3d::core::MergeLayerDownCommand;
 using ppa3d::core::MoveLayerCommand;
 using ppa3d::core::NewDocumentPlan;
 using ppa3d::core::RenameLayerCommand;
@@ -38,6 +43,7 @@ using ppa3d::core::TextureResolution;
 using ppa3d::core::TextureSet;
 
 constexpr float kHalf = 0.5F;
+constexpr float kQuarter = 0.25F;
 /// テクスチャセットの数より大きな番号
 constexpr std::size_t kMissingSet = 100;
 
@@ -65,6 +71,31 @@ std::vector<LayerId> layerOrder(const Document& document)
     }
     return ids;
 }
+
+/// 写す・結合するよう頼まれた画素の操作を覚える
+struct WriteLog
+{
+    struct Copy
+    {
+        std::size_t textureSet = 0;
+        LayerId source{};
+        LayerId target{};
+    };
+    std::vector<Copy> copies;
+    std::vector<LayerMerge> merges;
+
+    [[nodiscard]] LayerPixelWriter writer()
+    {
+        return LayerPixelWriter{.copy =
+                                    [this](std::size_t texture_set, LayerId source, LayerId target) {
+                                        copies.push_back(Copy{.textureSet = texture_set,
+                                                              .source = source,
+                                                              .target = target});
+                                    },
+                                .merge =
+                                    [this](const LayerMerge& merge) { merges.push_back(merge); }};
+    }
+};
 
 /// 手放すよう頼まれたレイヤーを覚える
 struct ReleaseLog
@@ -403,4 +434,206 @@ TEST(LayerCommandsTest, MoveToTheSamePlaceIsIgnored)
     EXPECT_FALSE(history.execute(std::make_unique<MoveLayerCommand>(second, kMissingSet), document));
     EXPECT_FALSE(history.execute(std::make_unique<MoveLayerCommand>(LayerId{99}, 0), document));
     EXPECT_FALSE(history.canUndo());
+}
+
+TEST(LayerCommandsTest, DuplicatePlacesACopyAboveAndAsksToCopyThePixels)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    WriteLog writes;
+    const LayerId source = firstSet(document).activeLayer;
+    const LayerId top = document.addLayer(0, "Top", 1);
+    {
+        auto& layer = *document.findLayer(source);
+        layer.setOpacity(kHalf);
+        layer.setBlendMode(BlendMode::Multiply);
+        layer.setLocked(true);
+        layer.allocate(Channel::BaseColor);
+    }
+
+    auto command = std::make_unique<DuplicateLayerCommand>(source,
+                                                           "Layer 1 Copy",
+                                                           LayerReleaser{},
+                                                           writes.writer());
+    const DuplicateLayerCommand* duplicate = command.get();
+    ASSERT_TRUE(history.execute(std::move(command), document));
+    const LayerId copy = duplicate->layer();
+    // すぐ上に置き、塗る対象にする。設定と確保済みのチャンネルを写す
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{source, copy, top}));
+    EXPECT_EQ(firstSet(document).activeLayer, copy);
+    const auto& layer = *document.findLayer(copy);
+    EXPECT_EQ(layer.name(), "Layer 1 Copy");
+    EXPECT_FLOAT_EQ(layer.opacity(), kHalf);
+    EXPECT_EQ(layer.blendMode(), BlendMode::Multiply);
+    EXPECT_TRUE(layer.isLocked());
+    EXPECT_TRUE(layer.isAllocated(Channel::BaseColor));
+    EXPECT_EQ(history.nextUndo()->type(), CommandType::DuplicateLayer);
+    EXPECT_EQ(history.nextUndo()->memoryBytes(),
+              textureBytes(document.resolution(), 4, false)); // ベースカラーは RGBA8
+    ASSERT_EQ(writes.copies.size(), 1U);
+    EXPECT_EQ(writes.copies[0].textureSet, 0U);
+    EXPECT_EQ(writes.copies[0].source, source);
+    EXPECT_EQ(writes.copies[0].target, copy);
+}
+
+TEST(LayerCommandsTest, DuplicateCanBeUndoneAndReleasesTheCopyWhenDroppedUndone)
+{
+    Document document = makeDocument();
+    WriteLog writes;
+    ReleaseLog log;
+    const LayerId source = firstSet(document).activeLayer;
+    LayerId copy{};
+    {
+        CommandHistory history;
+        auto command = std::make_unique<DuplicateLayerCommand>(source,
+                                                               "Copy",
+                                                               log.releaser(),
+                                                               writes.writer());
+        const DuplicateLayerCommand* duplicate = command.get();
+        ASSERT_TRUE(history.execute(std::move(command), document));
+        copy = duplicate->layer();
+        // 塗っていないレイヤーの画素は写さない
+        EXPECT_TRUE(writes.copies.empty());
+
+        ASSERT_TRUE(history.undo(document));
+        EXPECT_EQ(layerOrder(document), std::vector<LayerId>{source});
+        EXPECT_EQ(firstSet(document).activeLayer, source);
+        ASSERT_TRUE(history.redo(document));
+        EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{source, copy}));
+        EXPECT_EQ(firstSet(document).activeLayer, copy);
+        ASSERT_TRUE(history.undo(document));
+        EXPECT_TRUE(log.released.empty());
+    }
+    EXPECT_EQ(log.released, std::vector<LayerId>{copy});
+}
+
+TEST(LayerCommandsTest, MergeDownNeedsAVisibleUnlockedLayerBelow)
+{
+    Document document = makeDocument();
+    const LayerId bottom = firstSet(document).activeLayer;
+    const LayerId top = document.addLayer(0, "Top", 1);
+    EXPECT_FALSE(canMergeDown(document, bottom)); // 一番下
+    EXPECT_TRUE(canMergeDown(document, top));
+    EXPECT_FALSE(canMergeDown(document, LayerId{99}));
+
+    document.findLayer(bottom)->setVisible(false);
+    EXPECT_FALSE(canMergeDown(document, top));
+    document.findLayer(bottom)->setVisible(true);
+    document.findLayer(top)->setLocked(true);
+    EXPECT_FALSE(canMergeDown(document, top));
+    document.findLayer(top)->setLocked(false);
+    document.findLayer(bottom)->setLocked(true);
+    EXPECT_FALSE(canMergeDown(document, top));
+
+    CommandHistory history;
+    EXPECT_FALSE(history.execute(std::make_unique<MergeLayerDownCommand>(top,
+                                                                         LayerReleaser{},
+                                                                         LayerPixelWriter{}),
+                                 document));
+    EXPECT_FALSE(history.canUndo());
+}
+
+TEST(LayerCommandsTest, MergeDownReplacesTheTwoLayersWithANewOne)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    WriteLog writes;
+    const LayerId bottom = firstSet(document).activeLayer;
+    const LayerId lower = document.addLayer(0, "Lower", 1);
+    const LayerId upper = document.addLayer(0, "Upper", 2);
+    const LayerId top = document.addLayer(0, "Top", 3);
+    {
+        auto& layer = *document.findLayer(lower);
+        layer.setOpacity(kHalf);
+        layer.setBlendMode(BlendMode::Screen);
+    }
+    {
+        auto& layer = *document.findLayer(upper);
+        layer.setOpacity(kQuarter);
+        layer.setBlendMode(BlendMode::Multiply);
+        layer.allocate(Channel::BaseColor);
+    }
+
+    auto command = std::make_unique<MergeLayerDownCommand>(upper, LayerReleaser{}, writes.writer());
+    const MergeLayerDownCommand* merge = command.get();
+    ASSERT_TRUE(history.execute(std::move(command), document));
+    const LayerId merged = merge->layer();
+    // 下のレイヤーの位置に、下の名前と設定で、新しい ID のレイヤーを置き、塗る対象にする
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{bottom, merged, top}));
+    EXPECT_EQ(firstSet(document).activeLayer, merged);
+    const auto& layer = *document.findLayer(merged);
+    EXPECT_EQ(layer.name(), "Lower");
+    EXPECT_FLOAT_EQ(layer.opacity(), kHalf);
+    EXPECT_EQ(layer.blendMode(), BlendMode::Screen);
+    EXPECT_TRUE(layer.isAllocated(Channel::BaseColor));
+    EXPECT_EQ(history.nextUndo()->type(), CommandType::MergeLayerDown);
+    // 上の不透明度とブレンドモードで重ねるよう頼む
+    ASSERT_EQ(writes.merges.size(), 1U);
+    EXPECT_EQ(writes.merges[0].textureSet, 0U);
+    EXPECT_EQ(writes.merges[0].lower, lower);
+    EXPECT_EQ(writes.merges[0].upper, upper);
+    EXPECT_EQ(writes.merges[0].target, merged);
+    EXPECT_FLOAT_EQ(writes.merges[0].upperOpacity, kQuarter);
+    EXPECT_EQ(writes.merges[0].upperBlendMode, BlendMode::Multiply);
+}
+
+TEST(LayerCommandsTest, MergeDownCanBeUndoneAndRedone)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    const LayerId lower = firstSet(document).activeLayer;
+    const LayerId upper = document.addLayer(0, "Upper", 1);
+    const LayerId top = document.addLayer(0, "Top", 2);
+    document.textureSets()[0].activeLayer = top;
+    WriteLog writes;
+    auto command = std::make_unique<MergeLayerDownCommand>(upper, LayerReleaser{}, writes.writer());
+    const MergeLayerDownCommand* merge = command.get();
+    ASSERT_TRUE(history.execute(std::move(command), document));
+    const LayerId merged = merge->layer();
+    // どちらも塗っていなければ、画素は書かない
+    EXPECT_TRUE(writes.merges.empty());
+    EXPECT_FALSE(document.findLayer(merged)->isAllocated(Channel::BaseColor));
+
+    ASSERT_TRUE(history.undo(document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{lower, upper, top}));
+    EXPECT_EQ(firstSet(document).activeLayer, top);
+    EXPECT_EQ(document.findLayer(upper)->name(), "Upper");
+    ASSERT_TRUE(history.redo(document));
+    EXPECT_EQ(layerOrder(document), (std::vector<LayerId>{merged, top}));
+    EXPECT_EQ(firstSet(document).activeLayer, merged);
+}
+
+TEST(LayerCommandsTest, MergeDownReleasesTheLayersThatAreOutWhenDropped)
+{
+    Document document = makeDocument();
+    ReleaseLog log;
+    const LayerId lower = firstSet(document).activeLayer;
+    const LayerId upper = document.addLayer(0, "Upper", 1);
+    {
+        // 結合したまま捨てると、元の 2 枚を手放す
+        CommandHistory history;
+        ASSERT_TRUE(history.execute(std::make_unique<MergeLayerDownCommand>(upper,
+                                                                            log.releaser(),
+                                                                            LayerPixelWriter{}),
+                                    document));
+        ASSERT_TRUE(history.undo(document));
+        ASSERT_TRUE(history.redo(document));
+    }
+    EXPECT_EQ(log.released, (std::vector<LayerId>{upper, lower}));
+
+    // 取り消したまま捨てると、新しいレイヤーを手放す
+    log.released.clear();
+    const LayerId next = document.addLayer(0, "Next", 1);
+    LayerId merged{};
+    {
+        CommandHistory history;
+        auto command = std::make_unique<MergeLayerDownCommand>(next,
+                                                               log.releaser(),
+                                                               LayerPixelWriter{});
+        const MergeLayerDownCommand* merge = command.get();
+        ASSERT_TRUE(history.execute(std::move(command), document));
+        merged = merge->layer();
+        ASSERT_TRUE(history.undo(document));
+    }
+    EXPECT_EQ(log.released, std::vector<LayerId>{merged});
 }

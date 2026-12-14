@@ -596,6 +596,12 @@ void MainWindow::createMenus()
     connect(m_addLayerAction, &QAction::triggered, this, &MainWindow::addLayer);
     m_deleteLayerAction = layer_menu->addAction(tr("&Delete Layer"));
     connect(m_deleteLayerAction, &QAction::triggered, this, &MainWindow::deleteLayer);
+    // 複製・下との結合（#210）。Ctrl+E は書き出しに使っているので、結合にはショートカットを付けない
+    m_duplicateLayerAction = layer_menu->addAction(tr("Du&plicate Layer"));
+    m_duplicateLayerAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_J));
+    connect(m_duplicateLayerAction, &QAction::triggered, this, &MainWindow::duplicateLayer);
+    m_mergeLayerDownAction = layer_menu->addAction(tr("&Merge Down"));
+    connect(m_mergeLayerDownAction, &QAction::triggered, this, &MainWindow::mergeLayerDown);
     layer_menu->addSeparator();
     // 名前の変更・ロック・並べ替え（#93、F-40）。パネルでもできる（ダブルクリック・Lock・ドラッグ）
     m_renameLayerAction = layer_menu->addAction(tr("&Rename Layer..."));
@@ -772,6 +778,9 @@ void MainWindow::updateUndoActions()
         m_lockLayerAction->setChecked(layer != nullptr && layer->isLocked());
         m_moveLayerUpAction->setEnabled(layer != nullptr && position + 1 < count);
         m_moveLayerDownAction->setEnabled(layer != nullptr && position > 0);
+        m_duplicateLayerAction->setEnabled(layer != nullptr);
+        m_mergeLayerDownAction->setEnabled(layer != nullptr
+                                           && core::canMergeDown(*m_document, layer->id()));
     }
     refreshLayerPanel();
     updateModifiedMark(); // 履歴が動いたら、未保存の印も合わせる
@@ -809,9 +818,7 @@ void MainWindow::addLayer()
     const QString name = tr("Layer %1").arg(static_cast<qulonglong>(count + 1));
     executeCommand(std::make_unique<core::AddLayerCommand>(m_currentTextureSet,
                                                            name.toStdString(),
-                                                           m_renderLink.layerReleaser
-                                                               ? m_renderLink.layerReleaser()
-                                                               : core::LayerReleaser{}));
+                                                           layerReleaser()));
 }
 
 void MainWindow::deleteLayer()
@@ -819,9 +826,45 @@ void MainWindow::deleteLayer()
     if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
         return;
     }
-    executeCommand(std::make_unique<core::DeleteLayerCommand>(
-        m_document->textureSets()[m_currentTextureSet].activeLayer,
-        m_renderLink.layerReleaser ? m_renderLink.layerReleaser() : core::LayerReleaser{}));
+    executeCommand(
+        std::make_unique<core::DeleteLayerCommand>(m_document->textureSets()[m_currentTextureSet]
+                                                       .activeLayer,
+                                                   layerReleaser()));
+}
+
+void MainWindow::duplicateLayer()
+{
+    const core::Layer* layer = m_document ? activeLayer() : nullptr;
+    if (layer == nullptr) {
+        return;
+    }
+    const QString name = tr("%1 Copy").arg(QString::fromStdString(layer->name()));
+    executeCommand(std::make_unique<core::DuplicateLayerCommand>(layer->id(),
+                                                                 name.toStdString(),
+                                                                 layerReleaser(),
+                                                                 layerPixelWriter()));
+}
+
+void MainWindow::mergeLayerDown()
+{
+    const core::Layer* layer = m_document ? activeLayer() : nullptr;
+    if (layer == nullptr) {
+        return;
+    }
+    executeCommand(std::make_unique<core::MergeLayerDownCommand>(layer->id(),
+                                                                 layerReleaser(),
+                                                                 layerPixelWriter()));
+}
+
+core::LayerReleaser MainWindow::layerReleaser() const
+{
+    return m_renderLink.layerReleaser ? m_renderLink.layerReleaser() : core::LayerReleaser{};
+}
+
+core::LayerPixelWriter MainWindow::layerPixelWriter() const
+{
+    return m_renderLink.layerPixelWriter ? m_renderLink.layerPixelWriter()
+                                         : core::LayerPixelWriter{};
 }
 
 QString MainWindow::commandName(core::CommandType type)
@@ -845,6 +888,10 @@ QString MainWindow::commandName(core::CommandType type)
         return tr("Layer Lock");
     case core::CommandType::MoveLayer:
         return tr("Move Layer");
+    case core::CommandType::DuplicateLayer:
+        return tr("Duplicate Layer");
+    case core::CommandType::MergeLayerDown:
+        return tr("Merge Down");
     }
     return {};
 }
