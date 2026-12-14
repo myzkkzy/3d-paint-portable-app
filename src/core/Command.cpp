@@ -44,17 +44,44 @@ void CommandHistory::trimToLimit()
         bytes -= m_commands.at(drop)->memoryBytes();
         ++drop;
     }
-    if (drop == 0) {
+    dropOldest(drop);
+}
+
+std::size_t CommandHistory::releaseMemory(std::size_t bytes)
+{
+    std::size_t freed = 0;
+    // やり直しの履歴は、新しいものから捨てる
+    while (freed < bytes && canRedo()) {
+        freed += m_commands.back()->memoryBytes();
+        m_commands.pop_back();
+        ++m_droppedCount;
+    }
+    // 保存済みの状態が捨てた側にあれば、もう戻れない
+    if (m_cleanPosition && *m_cleanPosition > m_commands.size()) {
+        m_cleanPosition.reset();
+    }
+    std::size_t drop = 0;
+    while (freed < bytes && drop < m_position) {
+        freed += m_commands.at(drop)->memoryBytes();
+        ++drop;
+    }
+    dropOldest(drop);
+    return freed;
+}
+
+void CommandHistory::dropOldest(std::size_t count)
+{
+    if (count == 0) {
         return;
     }
     m_commands.erase(m_commands.begin(),
-                     std::next(m_commands.begin(), static_cast<std::ptrdiff_t>(drop)));
-    m_position -= drop;
-    m_droppedCount += drop;
+                     std::next(m_commands.begin(), static_cast<std::ptrdiff_t>(count)));
+    m_position -= count;
+    m_droppedCount += count;
     // 保存済みの状態が捨てた側にあれば、もう戻れない
     if (m_cleanPosition) {
-        m_cleanPosition = *m_cleanPosition >= drop ? std::optional(*m_cleanPosition - drop)
-                                                   : std::nullopt;
+        m_cleanPosition = *m_cleanPosition >= count ? std::optional(*m_cleanPosition - count)
+                                                    : std::nullopt;
     }
 }
 

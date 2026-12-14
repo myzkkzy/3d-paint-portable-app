@@ -71,6 +71,9 @@ std::optional<Buffer> Buffer::create(const Device& device, const BufferDesc& des
     if (result != VK_SUCCESS) {
         buffer.m_buffer = VK_NULL_HANDLE;
         buffer.m_allocation = nullptr;
+        if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            device.noteAllocationFailure(); // メモリが足りない（#102）。app が利用者に知らせる
+        }
         log::error(kLogCategory,
                    "Failed to create buffer {} ({} bytes, VkResult {})",
                    desc.name,

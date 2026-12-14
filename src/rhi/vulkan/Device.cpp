@@ -41,9 +41,16 @@ struct PhysicalDeviceReport
 };
 
 /// GPU メモリの allocator（VMA）を作る。Vulkan の関数は volk で読み込んだものを渡す
-VmaAllocator createAllocator(VkInstance instance, VkPhysicalDevice physical_device, VkDevice device)
+VmaAllocator createAllocator(VkInstance instance,
+                             VkPhysicalDevice physical_device,
+                             VkDevice device,
+                             bool memory_budget)
 {
     VmaAllocatorCreateInfo create_info{};
+    // 使える量をドライバから取る（#102、ADR-066）。無ければ VMA がヒープの大きさから見積もる
+    if (memory_budget) {
+        create_info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
     create_info.instance = instance;
     create_info.physicalDevice = physical_device;
     create_info.device = device;
@@ -351,6 +358,16 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     const char* const timing_extension = desc.frameTiming
                                              ? calibratedTimestampsExtension(report.handle)
                                              : nullptr;
+    // GPU メモリの使える量（#102、ADR-066）。無くても動く
+    const bool memory_budget = hasDeviceExtension(report.handle,
+                                                  VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memory_budget) {
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    } else {
+        log::warning(kLogCategory,
+                     "{} is not supported; the GPU memory budget is estimated",
+                     VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
     if (timing_extension != nullptr) {
         extensions.push_back(timing_extension);
     } else if (desc.frameTiming) {
@@ -376,6 +393,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     device->m_debugUtils = instance.validationEnabled();
     device->m_frameTiming = timing_extension != nullptr;
     device->m_maxSamplerAnisotropy = report.maxSamplerAnisotropy;
+    device->m_memoryBudget = memory_budget;
 
     const VkResult result = vkCreateDevice(report.handle, &create_info, nullptr, &device->m_device);
     if (result != VK_SUCCESS) {
@@ -388,7 +406,10 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     // device の関数をこの device 専用の入口で読み込む（ローダーの振り分けを省く）。device は 1 つだけ作る
     volkLoadDevice(device->m_device);
     vkGetDeviceQueue(device->m_device, report.queueFamily, 0, &device->m_queue);
-    device->m_allocator = createAllocator(instance.handle(), report.handle, device->m_device);
+    device->m_allocator = createAllocator(instance.handle(),
+                                          report.handle,
+                                          device->m_device,
+                                          memory_budget);
 
     device->setObjectName(VK_OBJECT_TYPE_INSTANCE, instance.handle(), "Instance");
     device->setObjectName(VK_OBJECT_TYPE_PHYSICAL_DEVICE, report.handle, report.info.name);

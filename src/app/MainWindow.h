@@ -13,9 +13,12 @@
 #include "core/UvCheck.h"
 #include "io/ProjectJson.h"
 #include "render/LayerThumbnails.h"
+#include "rhi/Types.h"
 #include "viewport/ViewportWidget.h"
 
 #include <QMainWindow>
+#include <QMessageBox>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
@@ -83,6 +86,8 @@ struct RenderLink
     LayerUploader uploadLayer;
     /// 作れるテクスチャの 1 辺の最大（GPU の maxImageDimension2D）。新規作成の解像度をこれに合わせる
     std::uint32_t maxTextureSize = 0;
+    /// GPU メモリの使用量・使える量・確保に失敗した回数（#102、ADR-066。待たない）
+    std::function<rhi::GpuMemoryStatus()> memoryStatus;
 };
 
 class MainWindow : public QMainWindow
@@ -241,6 +246,11 @@ private:
     [[nodiscard]] UnsavedChangesAnswer confirmUnsavedChanges(std::function<void()> after_save);
     /// 自動保存（#99、ADR-060）：settings.ini の間隔でタイマーを始める（0 なら自動保存しない）
     void setupAutosave();
+    /// GPU メモリの表示を 1 秒ごとに更新する（#102、ADR-066）
+    void setupGpuMemoryMonitor();
+    /// GPU メモリの使い方を読み、表示する。足りなくなりそうなら警告し、取り消しの履歴を捨てて空ける。
+    /// 確保に失敗していれば知らせる
+    void updateGpuMemory();
     /// settings.ini の自動保存の間隔（分）。無い・読めなければ既定値
     [[nodiscard]] int autosaveIntervalMinutes() const;
     /// 前の自動保存から変わっていれば、操作を止めずに自動保存を始める（保存などの途中なら少し後にやり直す）
@@ -347,6 +357,17 @@ private:
     core::LayerId m_opacityDragLayer{};
     float m_opacityDragStart = 1.0F;
     QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
+    /// GPU メモリの使用量（#102）と、それを更新するタイマー（親子関係で所有する）
+    QLabel* m_gpuMemoryLabel = nullptr;
+    QTimer* m_gpuMemoryTimer = nullptr;
+    /// 前に調べたときに足りなくなりそうだったか（足りなくなったときに 1 回だけ知らせる）
+    bool m_gpuMemoryLow = false;
+    /// 履歴を捨てた後、次に捨てるかを決めるまでに待つ、残りの更新の回数
+    int m_gpuMemoryReleaseWait = 0;
+    /// 知らせた、確保に失敗した回数
+    std::uint32_t m_reportedAllocationFailures = 0;
+    /// 確保に失敗したことを知らせているダイアログ（閉じるまで次は出さない。閉じたら自分で消える）
+    QPointer<QMessageBox> m_allocationFailureBox;
     viewport::ViewportWidget* m_viewport = nullptr; ///< 中央の 3D 表示（親子関係で所有する）
 };
 

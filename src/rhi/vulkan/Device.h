@@ -159,6 +159,12 @@ public:
 
     [[nodiscard]] bool waitIdle() override;
     [[nodiscard]] Format depthTargetFormat() const noexcept override;
+    [[nodiscard]] GpuMemoryStatus memoryStatus() const override;
+
+    /// GPU のメモリを確保できなかったことを数える（Texture・Buffer の作成から呼ぶ）
+    void noteAllocationFailure() const noexcept { ++m_allocationFailures; }
+    /// VK_EXT_memory_budget を有効にしたか
+    [[nodiscard]] bool memoryBudgetEnabled() const noexcept { return m_memoryBudget; }
 
     // ハンドルが指す Vulkan のオブジェクト（CommandList が使う）。無い・古いハンドルなら nullptr
 
@@ -184,6 +190,11 @@ private:
     bool m_debugUtils = false;
     bool m_frameTiming = false;
     float m_maxSamplerAnisotropy = 1.0F;
+    bool m_memoryBudget = false;
+    /// 確保できなかった回数（const の Device から作るリソースも数えるので mutable）
+    mutable std::uint32_t m_allocationFailures = 0;
+    /// memoryStatus を呼んだ回数（VMA のフレームの番号に使う）
+    mutable std::uint32_t m_budgetQueries = 0;
 
     // ハンドルで作ったリソース（#36）。allocator・device より先に、destroyResources で破棄する
     rhi::ResourcePool<Buffer, rhi::BufferTag> m_buffers;

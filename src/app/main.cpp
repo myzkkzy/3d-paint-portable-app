@@ -270,7 +270,8 @@ int run(int argc, char** argv)
                               const ppa3d::core::TextureImage& image) {
                         return vulkan.mesh->paintTextures().uploadLayer(layer, channel, image);
                     },
-                .maxTextureSize = vulkan.device->maxTextureDimension()};
+                .maxTextureSize = vulkan.device->maxTextureDimension(),
+                .memoryStatus = [&vulkan] { return vulkan.device->memoryStatus(); }};
             ppa3d::app::MainWindow window(makeGpuDisplayInfo(vulkan.device->gpu()),
                                           surface_factory,
                                           std::move(render_link));

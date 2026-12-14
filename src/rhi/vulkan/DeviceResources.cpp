@@ -6,6 +6,7 @@
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -357,6 +358,34 @@ bool Device::waitIdle()
 Format Device::depthTargetFormat() const noexcept
 {
     return fromVkFormat(m_depthFormat);
+}
+
+GpuMemoryStatus Device::memoryStatus() const
+{
+    // GPU 側のメモリ（DEVICE_LOCAL のヒープ）を合計する。オンボード GPU では、メインメモリのうち
+    // GPU が使える分が DEVICE_LOCAL のヒープになる。外部 GPU の CPU 側のヒープ（Undo のタイル）は数えない
+    GpuMemoryStatus status{.usedBytes = 0,
+                           .budgetBytes = 0,
+                           .budgetFromDriver = m_memoryBudget,
+                           .allocationFailures = m_allocationFailures};
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(m_allocator, &properties);
+    if (properties == nullptr) {
+        return status;
+    }
+    // VK_EXT_memory_budget の値は、VMA がフレームの番号を進めたときにドライバから取り直す
+    vmaSetCurrentFrameIndex(m_allocator, ++m_budgetQueries);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(m_allocator, budgets.data());
+    const auto heaps = std::span(properties->memoryHeaps).first(properties->memoryHeapCount);
+    for (std::size_t i = 0; i < heaps.size(); ++i) {
+        if ((heaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+            continue;
+        }
+        status.usedBytes += budgets.at(i).usage;
+        status.budgetBytes += budgets.at(i).budget;
+    }
+    return status;
 }
 
 const Buffer* Device::buffer(BufferHandle handle) const noexcept
