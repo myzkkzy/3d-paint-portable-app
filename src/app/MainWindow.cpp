@@ -597,7 +597,7 @@ void MainWindow::createMenus()
     m_deleteLayerAction = layer_menu->addAction(tr("&Delete Layer"));
     connect(m_deleteLayerAction, &QAction::triggered, this, &MainWindow::deleteLayer);
     // 複製・下との結合（#210）。Ctrl+E は書き出しに使っているので、結合にはショートカットを付けない
-    m_duplicateLayerAction = layer_menu->addAction(tr("D&uplicate Layer"));
+    m_duplicateLayerAction = layer_menu->addAction(tr("Du&plicate Layer"));
     m_duplicateLayerAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_J));
     connect(m_duplicateLayerAction, &QAction::triggered, this, &MainWindow::duplicateLayer);
     m_mergeLayerDownAction = layer_menu->addAction(tr("&Merge Down"));
