@@ -708,21 +708,10 @@ void MainWindow::prepareStroke()
     if (!m_document) {
         return;
     }
-    // 塗るレイヤーのベースカラーを、最初に塗るときに確保する（F-17。MVP で塗るのはベースカラーだけ）。
-    // ロックしたレイヤーには塗らない。どのレイヤーに塗るかは render が同じ条件で選ぶ（ADR-044）。
-    // 初めて確保したチャンネルは、取り消したら手放す（ADR-040）
+    // 塗る対象のテクスチャセットの塗る対象のレイヤーに、ベースカラーを確保する。
+    // render が塗るのと同じレイヤーだけを選ぶ（ADR-044、ADR-065）
     m_strokeInProgress = true;
-    m_strokeLayers.clear();
-    for (core::TextureSet& texture_set : m_document->textureSets()) {
-        core::Layer* layer = m_document->findLayer(texture_set.activeLayer);
-        if (layer != nullptr && !layer->isLocked()) {
-            core::StrokeLayer stroke_layer{.layer = layer->id(), .allocatedChannels = {}};
-            if (layer->allocate(core::Channel::BaseColor)) {
-                stroke_layer.allocatedChannels.push_back(core::Channel::BaseColor);
-            }
-            m_strokeLayers.push_back(std::move(stroke_layer));
-        }
-    }
+    m_strokeLayers = core::prepareStrokeLayers(*m_document);
     // 塗る対象のテクスチャセットの塗る対象がロックしてあって塗れない（ADR-063）。塗れない理由を知らせる
     if (const core::Layer* layer = activeLayer(); layer != nullptr && layer->isLocked()) {
         statusBar()->showMessage(tr("\"%1\" is locked and cannot be painted")

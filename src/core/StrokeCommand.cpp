@@ -12,6 +12,26 @@
 
 namespace ppa3d::core {
 
+std::vector<StrokeLayer> prepareStrokeLayers(Document& document)
+{
+    std::vector<StrokeLayer> layers;
+    const std::size_t index = document.activeTextureSet();
+    if (index >= document.textureSets().size()) {
+        return layers;
+    }
+    Layer* layer = document.findLayer(document.textureSets()[index].activeLayer);
+    if (layer == nullptr || layer->isLocked()) {
+        return layers;
+    }
+    StrokeLayer stroke_layer{.layer = layer->id(), .allocatedChannels = {}};
+    // 初めて確保したチャンネルは、取り消したら手放す（ADR-040）
+    if (layer->allocate(Channel::BaseColor)) {
+        stroke_layer.allocatedChannels.push_back(Channel::BaseColor);
+    }
+    layers.push_back(std::move(stroke_layer));
+    return layers;
+}
+
 StrokeCommand::StrokeCommand(std::vector<StrokeLayer> layers, std::unique_ptr<PixelChange> pixels)
     : m_layers(std::move(layers))
     , m_pixels(std::move(pixels))
