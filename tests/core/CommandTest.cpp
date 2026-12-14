@@ -30,6 +30,7 @@ using ppa3d::core::Layer;
 using ppa3d::core::LayerId;
 using ppa3d::core::NewDocumentPlan;
 using ppa3d::core::PixelChange;
+using ppa3d::core::prepareStrokeLayers;
 using ppa3d::core::StrokeCommand;
 using ppa3d::core::StrokeLayer;
 using ppa3d::core::TextureResolution;
@@ -376,6 +377,43 @@ TEST(StrokeCommandTest, KeepsChannelsAllocatedBefore)
     stroke.undo(document);
     EXPECT_TRUE(activeLayer(document).isAllocated(Channel::BaseColor));
     EXPECT_EQ(stroke.memoryBytes(), 0U);
+}
+
+// 塗る対象のテクスチャセットのレイヤーだけに確保する。ほかのテクスチャセットのレイヤーに確保すると、
+// render がテクスチャを作らないまま確保済みになり、保存で読めなくなる（#94 の後の不具合）
+TEST(StrokeCommandTest, PrepareAllocatesOnlyTheTargetTextureSet)
+{
+    const NewDocumentPlan plan{.resolution = TextureResolution::Size256,
+                               .textureSets = {{.materialIndex = 0,
+                                                .name = "Body",
+                                                .initialBaseColor = glm::vec4(1.0F)},
+                                               {.materialIndex = 1,
+                                                .name = "Head",
+                                                .initialBaseColor = glm::vec4(1.0F)}}};
+    Document document = Document::create(plan, "Layer 1");
+    ASSERT_TRUE(document.setActiveTextureSet(1));
+    const LayerId body = document.textureSets()[0].activeLayer;
+    const LayerId head = document.textureSets()[1].activeLayer;
+
+    const std::vector<StrokeLayer> first = prepareStrokeLayers(document);
+    ASSERT_EQ(first.size(), 1U);
+    EXPECT_EQ(first[0].layer, head);
+    EXPECT_EQ(first[0].allocatedChannels, std::vector<Channel>{Channel::BaseColor});
+    EXPECT_TRUE(document.findLayer(head)->isAllocated(Channel::BaseColor));
+    EXPECT_FALSE(document.findLayer(body)->isAllocated(Channel::BaseColor));
+
+    // 2 回目は確保済みなので、新しく確保したチャンネルは無い
+    const std::vector<StrokeLayer> second = prepareStrokeLayers(document);
+    ASSERT_EQ(second.size(), 1U);
+    EXPECT_TRUE(second[0].allocatedChannels.empty());
+}
+
+TEST(StrokeCommandTest, PrepareSkipsALockedLayer)
+{
+    Document document = makeDocument();
+    activeLayer(document).setLocked(true);
+    EXPECT_TRUE(prepareStrokeLayers(document).empty());
+    EXPECT_FALSE(activeLayer(document).isAllocated(Channel::BaseColor));
 }
 
 TEST(StrokeCommandTest, MultipleChannels)
