@@ -171,6 +171,12 @@ public:
     [[nodiscard]] Layer* findLayer(LayerId layer_id) noexcept;
     [[nodiscard]] const Layer* findLayer(LayerId layer_id) const noexcept;
 
+    /// 塗る対象のテクスチャセットの番号（#94、F-18、ADR-065）。ストロークはこのテクスチャセットの
+    /// 塗る対象のレイヤーにだけ塗る。作った直後・開いた直後は 0（保存した値があればそれ）
+    [[nodiscard]] std::size_t activeTextureSet() const noexcept { return m_activeTextureSet; }
+    /// 塗る対象のテクスチャセットを変える。範囲外なら false で何もしない
+    bool setActiveTextureSet(std::size_t texture_set) noexcept;
+
     /// 次に出すレイヤーの ID（プロジェクトファイルに保存し、ID を使い回さないようにする。ADR-057）
     [[nodiscard]] std::uint32_t nextLayerId() const noexcept { return m_nextLayerId; }
 
@@ -186,6 +192,7 @@ private:
     TextureResolution m_resolution;
     std::vector<TextureSet> m_textureSets;
     std::uint32_t m_nextLayerId = 1;
+    std::size_t m_activeTextureSet = 0;
 };
 
 } // namespace ppa3d::core

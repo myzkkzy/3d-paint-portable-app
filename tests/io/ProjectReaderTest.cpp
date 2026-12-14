@@ -113,6 +113,7 @@ Document makeDocument()
     layer->allocate(Channel::Normal);
     layer->setEnabled(Channel::Roughness, false);
     document.textureSets()[1].activeLayer = LayerId{2}; // 一番上ではないレイヤーを塗る対象にする
+    document.setActiveTextureSet(1); // 1 つ目ではないテクスチャセットに塗る（#94）
     return document;
 }
 
@@ -211,9 +212,10 @@ std::string describe(const ppa3d::core::Layer& layer)
 /// 比べるために、ドキュメントの構造と設定を 1 つの文字列にする
 std::string describe(const Document& document)
 {
-    std::string text = std::format("resolution {} next {}\n",
+    std::string text = std::format("resolution {} next {} active set {}\n",
                                    ppa3d::core::textureSize(document.resolution()),
-                                   document.nextLayerId());
+                                   document.nextLayerId(),
+                                   document.activeTextureSet());
     for (const ppa3d::core::TextureSet& set : document.textureSets()) {
         text += std::format("set {} name {} active {}\n",
                             set.materialIndex,
@@ -417,6 +419,28 @@ TEST_F(ProjectReaderTest, UsesDefaultsAndSkipsWhatItDoesNotKnow)
     EXPECT_EQ(describe(contents.document), describe(expected.value()));
     EXPECT_TRUE(contents.model.absolutePath.empty());
     EXPECT_FALSE(contents.model.uvBounds.has_value());
+}
+
+TEST_F(ProjectReaderTest, FallsBackToTheFirstTextureSetWhenTheActiveOneIsMissing)
+{
+    // 塗る対象のテクスチャセット（#94）が範囲外なら、1 つ目にする（無いときは UsesDefaults... で確かめる）
+    const std::filesystem::path path = folder() / "active-set.3dppa";
+    writeZip(path,
+             {{"project.json",
+               minimalJson(R"("resolution":256,"activeTextureSet":5,"textureSets":[)"
+                           R"({"materialIndex":0,"layers":[{"id":1}]},)"
+                           R"({"materialIndex":1,"layers":[{"id":2}]}])")}});
+    ProjectReader reader;
+    ASSERT_TRUE(reader.open(path).ok());
+    const std::optional<ProjectContents> taken = reader.takeContents();
+    if (!taken) {
+        FAIL() << "taken is empty";
+    }
+    EXPECT_EQ(taken.value().document.activeTextureSet(), 0U);
+    EXPECT_EQ(openJson("negative-active-set.3dppa",
+                       minimalJson(R"("resolution":256,"activeTextureSet":-1,)"
+                                   R"("textureSets":[{"layers":[{"id":1}]}])")),
+              ProjectReadErrorCode::InvalidContent);
 }
 
 TEST_F(ProjectReaderTest, ChecksTheLayerImagesBeforeDecoding)

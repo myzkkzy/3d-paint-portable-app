@@ -61,6 +61,7 @@ Document makeDocument()
     layer->allocate(Channel::BaseColor);
     layer->allocate(Channel::Roughness);
     layer->setEnabled(Channel::Roughness, false);
+    document.setActiveTextureSet(1); // 1 つ目ではないテクスチャセットに塗る（#94）
     return document;
 }
 
@@ -119,6 +120,7 @@ TEST(ProjectJsonTest, WritesTheDocumentStructureAndSettings)
     const json& content = project.at("document");
     EXPECT_EQ(content.at("resolution"), 1024); // enum の番号ではなく画素数
     EXPECT_EQ(content.at("nextLayerId"), document.nextLayerId());
+    EXPECT_EQ(content.at("activeTextureSet"), 1);
 
     const json& sets = content.at("textureSets");
     ASSERT_EQ(sets.size(), 2U);

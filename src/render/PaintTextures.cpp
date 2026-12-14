@@ -696,23 +696,27 @@ bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
         return false;
     }
     m_stroke = glm::vec4(color, opacity);
+    // 塗るのは、塗る対象のテクスチャセット（#94、ADR-065）の、塗る対象のレイヤーだけ。
+    // ほかのテクスチャセットの面にブラシを当てても塗らない
     const auto& sets = m_document->textureSets();
-    for (std::size_t i = 0; i < sets.size(); ++i) {
-        const core::Layer* layer = m_document->findLayer(sets[i].activeLayer);
-        if (layer == nullptr || layer->isLocked() || !layer->isAllocated(kPaintChannel)) {
-            continue;
-        }
-        const StrokeTextures* stroke = ensureStrokeTextures(i);
-        if (stroke == nullptr || !ensureLayerTexture(layer->id(), kPaintChannel).valid()
-            || !ensureStrokeGroup(i, layer->id(), stroke->mask).valid()) {
-            continue; // 理由はログに出ている
-        }
-        m_strokeTargets.push_back(StrokeTarget{.textureSet = i,
-                                               .materialIndex = sets[i].materialIndex,
-                                               .layer = layer->id(),
-                                               .mask = stroke->mask});
+    const std::size_t index = m_document->activeTextureSet();
+    if (index >= sets.size()) {
+        return false;
     }
-    return isStroking();
+    const core::Layer* layer = m_document->findLayer(sets[index].activeLayer);
+    if (layer == nullptr || layer->isLocked() || !layer->isAllocated(kPaintChannel)) {
+        return false;
+    }
+    const StrokeTextures* stroke = ensureStrokeTextures(index);
+    if (stroke == nullptr || !ensureLayerTexture(layer->id(), kPaintChannel).valid()
+        || !ensureStrokeGroup(index, layer->id(), stroke->mask).valid()) {
+        return false; // 理由はログに出ている
+    }
+    m_strokeTargets.push_back(StrokeTarget{.textureSet = index,
+                                           .materialIndex = sets[index].materialIndex,
+                                           .layer = layer->id(),
+                                           .mask = stroke->mask});
+    return true;
 }
 
 void PaintTextures::recordClearMasks(rhi::CommandList& commands)

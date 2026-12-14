@@ -437,6 +437,21 @@ TEST(DocumentTest, RestoreRejectsBrokenLayers)
     EXPECT_FALSE(canRestore({restoredSet(0, {1, 2})}, 2));                   // 次の ID が小さい
 }
 
+TEST(DocumentTest, ActiveTextureSetStartsAtTheFirstAndStaysInRange)
+{
+    // 塗る対象のテクスチャセット（#94、ADR-065）
+    std::optional<Document> restored = Document::restore(TextureResolution::Size256,
+                                                         {restoredSet(0, {1}), restoredSet(1, {2})},
+                                                         3);
+    ASSERT_TRUE(restored.has_value());
+    Document& document = *restored;
+    EXPECT_EQ(document.activeTextureSet(), 0U);
+    EXPECT_TRUE(document.setActiveTextureSet(1));
+    EXPECT_EQ(document.activeTextureSet(), 1U);
+    EXPECT_FALSE(document.setActiveTextureSet(2)); // 範囲外は受け付けない
+    EXPECT_EQ(document.activeTextureSet(), 1U);
+}
+
 TEST(DocumentTest, RestoreChecksTheActiveLayer)
 {
     std::vector<ppa3d::core::TextureSet> missing_active{restoredSet(0, {1}), restoredSet(1, {2})};

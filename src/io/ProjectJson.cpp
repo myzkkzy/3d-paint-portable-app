@@ -397,6 +397,8 @@ ProjectParseResult parseRoot(json& root)
         throw ContentError("the layers are invalid (no texture sets, duplicate IDs or materials, "
                            "or an invalid next layer ID or active layer)");
     }
+    // 塗る対象のテクスチャセット（#94。無い古いファイル・範囲外なら 1 つ目）
+    restored->setActiveTextureSet(*indexOr(document, "activeTextureSet", 0));
     return {.error = {},
             .contents = ProjectContents{.formatVersion = format_version,
                                         .model = parseModel(root),
@@ -419,6 +421,7 @@ std::string makeProjectJson(const ProjectDescription& description)
                             {"document",
                              ordered_json{{"resolution", core::textureSize(document.resolution())},
                                           {"nextLayerId", document.nextLayerId()},
+                                          {"activeTextureSet", document.activeTextureSet()},
                                           {"textureSets", texture_sets}}}};
     // モデルのマテリアルの名前などに、UTF-8 として正しくないバイトがあっても書けるようにする
     return json.dump(kIndent, ' ', false, ordered_json::error_handler_t::replace) + "\n";

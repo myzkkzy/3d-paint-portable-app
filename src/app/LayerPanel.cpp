@@ -26,6 +26,7 @@
 #include <QSizePolicy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStringList>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVariant>
@@ -110,6 +111,7 @@ core::LayerId layerOf(const QListWidgetItem* item)
 
 LayerPanel::LayerPanel(QWidget* parent)
     : QWidget(parent)
+    , m_textureSet(new QComboBox(this))
     , m_list(new QListWidget(this))
     , m_blendMode(new QComboBox(this))
     , m_lock(new QCheckBox(tr("Lock"), this))
@@ -121,6 +123,16 @@ LayerPanel::LayerPanel(QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     // 余った高さは一覧に回す（右のドックで Brush パネルと並ぶとき。#201）
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+
+    // 塗る対象のテクスチャセット（#94）。一覧はここで選んだテクスチャセットのレイヤー
+    auto* texture_set_row = new QHBoxLayout;
+    auto* texture_set_label = new QLabel(tr("Texture Set"), this);
+    m_textureSet->setObjectName("layerTextureSet");
+    m_textureSet->setToolTip(tr("Only the faces of the selected material are painted"));
+    texture_set_label->setBuddy(m_textureSet);
+    texture_set_row->addWidget(texture_set_label);
+    texture_set_row->addWidget(m_textureSet, 1);
+    layout->addLayout(texture_set_row);
 
     m_list->setObjectName("layerList");
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -166,6 +178,11 @@ LayerPanel::LayerPanel(QWidget* parent)
     button_row->addStretch(1);
     layout->addLayout(button_row);
 
+    connect(m_textureSet, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+        if (index >= 0) {
+            emit textureSetSelected(static_cast<std::size_t>(index));
+        }
+    });
     connect(m_list, &QListWidget::currentItemChanged, this, &LayerPanel::handleCurrentItemChanged);
     connect(m_list, &QListWidget::itemChanged, this, &LayerPanel::handleItemChanged);
     connect(m_opacitySlider, &QSlider::sliderMoved, this, &LayerPanel::handleSliderMoved);
@@ -182,7 +199,31 @@ LayerPanel::LayerPanel(QWidget* parent)
     connect(m_lock, &QCheckBox::toggled, this, &LayerPanel::handleLockToggled);
     connect(m_list->model(), &QAbstractItemModel::rowsMoved, this, &LayerPanel::handleRowsMoved);
 
+    setTextureSets({}, 0);
     setLayers({}, core::LayerId{});
+}
+
+void LayerPanel::setTextureSets(const QStringList& names, std::size_t current)
+{
+    const QSignalBlocker blocker(m_textureSet);
+    // 名前が同じなら項目は作り直さない（開いている一覧を閉じないように）
+    QStringList shown;
+    for (int i = 0; i < m_textureSet->count(); ++i) {
+        shown << m_textureSet->itemText(i);
+    }
+    if (shown != names) {
+        m_textureSet->clear();
+        m_textureSet->addItems(names);
+    }
+    const auto count = static_cast<std::size_t>(names.size());
+    m_textureSet->setCurrentIndex(current < count ? static_cast<int>(current) : -1);
+    m_textureSet->setEnabled(names.size() > 1);
+}
+
+std::size_t LayerPanel::selectedTextureSet() const
+{
+    const int index = m_textureSet->currentIndex();
+    return index >= 0 ? static_cast<std::size_t>(index) : 0;
 }
 
 void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId active)
