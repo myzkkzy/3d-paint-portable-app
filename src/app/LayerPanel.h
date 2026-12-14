@@ -1,7 +1,8 @@
 #pragma once
 
 // レイヤーパネル（#91、F-11、ADR-055）：一覧・サムネイル・選択・表示切替・不透明度・ブレンドモード（#92、F-39）・
-//   名前の変更・並べ替え・ロック（#93、F-40、ADR-063）
+//   名前の変更・並べ替え・ロック（#93、F-40、ADR-063）・塗る対象のテクスチャセットの切り替え（#94、F-18、ADR-065）
+//   一番上のコンボボックスでテクスチャセット（マテリアル）を選ぶと、一覧はそのテクスチャセットのレイヤーになる。
 //   一覧は上が一番上のレイヤー（合成で上に重なる順）。各行はチェック（表示）・サムネイル・名前。
 //   名前はダブルクリック（F2）で書き換え、行はドラッグで並べ替える。ロックした行はサムネイルに錠の印を出す。
 //   ドキュメントは持たず、MainWindow が setLayers で表示する内容を渡し、操作はシグナルで返す。
@@ -14,6 +15,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 #include <cstddef>
@@ -54,6 +56,12 @@ class LayerPanel : public QWidget
 public:
     explicit LayerPanel(QWidget* parent = nullptr);
 
+    /// テクスチャセットの名前（Model::materials の順）を出し、current を選ぶ。シグナルは出さない。
+    /// 1 つしか無ければ選べないようにする（出したままにして、テクスチャセットがあることは見せる）
+    void setTextureSets(const QStringList& names, std::size_t current);
+    /// 選んでいるテクスチャセットの番号
+    [[nodiscard]] std::size_t selectedTextureSet() const;
+
     /// rows（先頭が一番下）を一覧に出し、active を選ぶ。シグナルは出さない
     void setLayers(const std::vector<LayerRow>& rows, core::LayerId active);
     /// layer のサムネイル（RGB は sRGB）を出す。setLayers をまたいで覚えておく
@@ -69,6 +77,8 @@ public:
     void editSelectedName();
 
 signals:
+    /// 利用者がテクスチャセットを選んだ（塗る対象のテクスチャセットにする）
+    void textureSetSelected(std::size_t texture_set);
     /// 利用者がレイヤーを選んだ（塗る対象にする）
     void layerSelected(core::LayerId layer);
     /// 利用者が表示を切り替えた
@@ -107,6 +117,7 @@ private:
     /// 読み戻したサムネイル（市松模様と重ねる前）
     std::map<core::LayerId, QImage> m_thumbnails;
     // 部品は親子関係で所有する
+    QComboBox* m_textureSet = nullptr;
     QListWidget* m_list = nullptr;
     QComboBox* m_blendMode = nullptr;
     QCheckBox* m_lock = nullptr;

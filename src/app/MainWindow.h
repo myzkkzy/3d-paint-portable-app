@@ -123,6 +123,8 @@ private:
     void refreshLayerPanel();
     /// レイヤーパネルの操作（#91、F-11）。選択は Undo の履歴に入れない（ADR-055）
     void selectLayer(core::LayerId layer);
+    /// 塗る対象のテクスチャセットを替える（#94、F-18、ADR-065）。履歴には入れない
+    void selectTextureSet(std::size_t texture_set);
     void setLayerVisible(core::LayerId layer, bool visible);
     /// スライダーのドラッグの間は、ドキュメントの値を直接変えて表示だけを変える
     void previewLayerOpacity(core::LayerId layer, float opacity);
@@ -136,6 +138,10 @@ private:
     void moveLayer(core::LayerId layer, std::size_t position);
     /// 塗る対象のレイヤーを 1 つ上（steps が正）・下へ動かす（Layer > Move Layer Up / Down）
     void moveActiveLayer(int steps);
+    /// テクスチャセットの表示名（マテリアルの名前。無ければ「Material 番号」）。範囲外なら空
+    [[nodiscard]] QString textureSetName(std::size_t texture_set) const;
+    /// 塗る対象のテクスチャセットの番号（ドキュメントが無ければ 0）
+    [[nodiscard]] std::size_t currentTextureSetIndex() const;
     /// 表示しているテクスチャセット（無ければ nullptr）
     [[nodiscard]] const core::TextureSet* currentTextureSet() const;
     /// 塗る対象のレイヤー（無ければ nullptr）

@@ -119,6 +119,15 @@ std::optional<Document> Document::restore(TextureResolution resolution,
     return document;
 }
 
+bool Document::setActiveTextureSet(std::size_t texture_set) noexcept
+{
+    if (texture_set >= m_textureSets.size()) {
+        return false;
+    }
+    m_activeTextureSet = texture_set;
+    return true;
+}
+
 LayerId Document::addLayer(std::size_t texture_set, std::string name, std::size_t position)
 {
     TextureSet& set = m_textureSets.at(texture_set);

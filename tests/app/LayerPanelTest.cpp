@@ -20,6 +20,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QString>
+#include <QStringList>
 
 #include <cstddef>
 #include <cstdint>
@@ -387,4 +388,68 @@ TEST(LayerPanelTest, LayersGetTheSpareHeightBelowTheBrushPanel)
     ASSERT_GT(row_height, 0);
     EXPECT_GE(list.viewport()->height(), row_height * kVisibleRows)
         << "list " << list.viewport()->height() << " px, row " << row_height << " px";
+}
+
+namespace {
+
+QComboBox& textureSetOf(LayerPanel& panel)
+{
+    auto* combo = panel.findChild<QComboBox*>("layerTextureSet");
+    EXPECT_NE(combo, nullptr);
+    return *combo;
+}
+
+} // namespace
+
+TEST(LayerPanelTest, TextureSetComboIsDisabledWithOneOrNoMaterial)
+{
+    // 1 つだけなら出したまま選べない（#94、ADR-065）
+    LayerPanel panel;
+    QComboBox& combo = textureSetOf(panel);
+    panel.setTextureSets({"Body"}, 0);
+    EXPECT_EQ(combo.count(), 1);
+    EXPECT_FALSE(combo.isEnabled());
+    panel.setTextureSets({}, 0);
+    EXPECT_EQ(combo.count(), 0);
+    EXPECT_FALSE(combo.isEnabled());
+    EXPECT_EQ(panel.selectedTextureSet(), 0U);
+}
+
+TEST(LayerPanelTest, TextureSetComboListsTheMaterialsAndReportsTheChoice)
+{
+    // 塗る対象のテクスチャセット（#94、ADR-065）。選んだときだけシグナルを出す
+    LayerPanel panel;
+    QComboBox* combo = &textureSetOf(panel);
+    std::vector<std::size_t> chosen;
+    QObject::connect(&panel, &LayerPanel::textureSetSelected, [&chosen](std::size_t texture_set) {
+        chosen.push_back(texture_set);
+    });
+
+    panel.setTextureSets({"Body", "Head", "Material 3"}, 2);
+    EXPECT_EQ(combo->count(), 3);
+    EXPECT_TRUE(combo->isEnabled());
+    EXPECT_EQ(combo->currentText(), "Material 3");
+    EXPECT_EQ(panel.selectedTextureSet(), 2U);
+    EXPECT_TRUE(chosen.empty());
+
+    // 利用者が選ぶ（activated は利用者の操作でだけ出る）
+    combo->setCurrentIndex(1);
+    emit combo->activated(1);
+    EXPECT_EQ(chosen, std::vector<std::size_t>{1});
+}
+
+TEST(LayerPanelTest, TextureSetComboFollowsTheDocumentWithoutSignals)
+{
+    // 同じ名前で選び直しても、シグナルは出さずに選択だけ変える
+    LayerPanel panel;
+    QComboBox& combo = textureSetOf(panel);
+    std::size_t signals_count = 0;
+    QObject::connect(&panel, &LayerPanel::textureSetSelected, [&signals_count](std::size_t) {
+        ++signals_count;
+    });
+    panel.setTextureSets({"Body", "Head"}, 1);
+    panel.setTextureSets({"Body", "Head"}, 0);
+    EXPECT_EQ(combo.currentIndex(), 0);
+    EXPECT_EQ(combo.count(), 2);
+    EXPECT_EQ(signals_count, 0U);
 }

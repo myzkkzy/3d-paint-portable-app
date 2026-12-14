@@ -350,6 +350,21 @@ private:
     Document m_document;
 };
 
+/// frames（1 回のストローク）を、テクスチャセットを 1 つずつ塗る対象にして繰り返し塗る。
+/// ストロークは塗る対象のテクスチャセットにしか塗らない（#94、ADR-065）ので、面ごとにマテリアルが違う
+/// モデルの全体に塗るときに使う。テクスチャセットごとにテクスチャは別なので、結果は順に依らない
+void paintEveryTextureSet(StrokeScene& scene,
+                          const Camera& camera,
+                          const std::vector<StrokeFrame>& frames)
+{
+    for (std::size_t i = 0; i < scene.document().textureSets().size(); ++i) {
+        ASSERT_TRUE(scene.document().setActiveTextureSet(i));
+        for (const StrokeFrame& frame : frames) {
+            static_cast<void>(scene.render(camera, frame));
+        }
+    }
+}
+
 /// 立方体の上をジグザグに動く、小さなブラシの count 個のスタンプ（一部は立方体の外）
 std::vector<BrushStamp> zigzagStamps(std::size_t count)
 {
@@ -383,6 +398,7 @@ std::vector<std::uint8_t> paintCube(const std::vector<BrushStamp>& stamps, std::
     allocateBaseColor(scene.document());
     const Camera camera = obliqueCamera();
     const std::span<const BrushStamp> all(stamps);
+    std::vector<StrokeFrame> frames;
     for (std::size_t first = 0; first < all.size(); first += per_frame) {
         const auto part = all.subspan(first, std::min(per_frame, all.size() - first));
         StrokeFrame frame = singleFrameStroke(std::vector<BrushStamp>(part.begin(), part.end()),
@@ -391,8 +407,9 @@ std::vector<std::uint8_t> paintCube(const std::vector<BrushStamp>& stamps, std::
         frame.color = glm::vec3(kHalf);
         frame.begins = first == 0;
         frame.ends = first + part.size() == all.size();
-        static_cast<void>(scene.render(camera, frame));
+        frames.push_back(std::move(frame));
     }
+    paintEveryTextureSet(scene, camera, frames);
     std::vector<std::uint8_t> pixels;
     for (std::size_t i = 0; i < scene.document().textureSets().size(); ++i) {
         const CompositeRead read = scene.readComposite(i);
@@ -537,7 +554,7 @@ TEST(PaintStrokeTest, StrokeAcrossTheCubeMatchesReferenceImage)
         stamps.push_back(
             BrushStamp{.center = from + (step * static_cast<float>(i)), .radius = kRadius});
     }
-    static_cast<void>(scene.render(camera, singleFrameStroke(std::move(stamps), 1.0F, kHardness)));
+    paintEveryTextureSet(scene, camera, {singleFrameStroke(std::move(stamps), 1.0F, kHardness)});
     const Image actual = scene.render(camera);
     const std::string gpu_name = scene.gpuName();
     EXPECT_TRUE(scene.finish());
@@ -671,12 +688,12 @@ TEST(PaintStrokeTest, HiddenSurfacesAreNotPainted)
     ASSERT_TRUE(scene.bindDocument());
     allocateBaseColor(scene.document());
     const Camera front;
-    static_cast<void>(
-        scene.render(front,
-                     singleFrameStroke({BrushStamp{.center = project(front, glm::vec3(0.0F)),
-                                                   .radius = kHugeRadius}},
-                                       1.0F,
-                                       1.0F)));
+    paintEveryTextureSet(scene,
+                         front,
+                         {singleFrameStroke({BrushStamp{.center = project(front, glm::vec3(0.0F)),
+                                                        .radius = kHugeRadius}},
+                                            1.0F,
+                                            1.0F)});
 
     // 右手前から見ると、隠れていた所（x = −0.25）が手前の正方形の左に見える
     Camera side;
@@ -1129,5 +1146,38 @@ TEST(PaintStrokeTest, DuplicatingFollowsUndoInRequestOrder)
     static_cast<void>(scene.render(camera));
     EXPECT_EQ(read(after), painted.image.pixels);
     EXPECT_EQ(read(layer), unpainted);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, StrokePaintsOnlyTheActiveTextureSet)
+{
+    // 塗るのは、塗る対象のテクスチャセット（#94、ADR-065）の面だけ。
+    // 手前の小さな正方形（テクスチャセット 1）を選んで正面から大きなスタンプで塗ると、後ろの正方形
+    // （テクスチャセット 0）は白のまま。後ろを選び直して塗ると、後ろの見えている所も赤くなる
+    StrokeScene scene(makeOccludedQuad());
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera front;
+    const StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(front,
+                                                                               glm::vec3(0.0F)),
+                                                             .radius = kHugeRadius}},
+                                                 1.0F,
+                                                 1.0F);
+    const glm::vec3 back_visible{-0.9F, 0.6F, 0.0F};
+
+    ASSERT_TRUE(scene.document().setActiveTextureSet(1));
+    static_cast<void>(scene.render(front, stroke));
+    Image image = scene.render(front);
+    EXPECT_GT(redToGreen(image, project(front, kOccluderCenter)), kPaintedRatio)
+        << "the selected texture set is not painted";
+    EXPECT_LT(redToGreen(image, project(front, back_visible)), kUnpaintedRatio)
+        << "a texture set that is not selected is painted";
+    EXPECT_EQ(scene.paintTextures().takeStrokeChanges().size(), 1U);
+
+    ASSERT_TRUE(scene.document().setActiveTextureSet(0));
+    static_cast<void>(scene.render(front, stroke));
+    image = scene.render(front);
+    EXPECT_GT(redToGreen(image, project(front, back_visible)), kPaintedRatio)
+        << "the texture set selected next is not painted";
     EXPECT_TRUE(scene.finish());
 }

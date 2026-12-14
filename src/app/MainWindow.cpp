@@ -371,6 +371,7 @@ void MainWindow::createLayerDock()
             this,
             &MainWindow::selectLayer,
             Qt::QueuedConnection);
+    connect(m_layerPanel, &LayerPanel::textureSetSelected, this, &MainWindow::selectTextureSet);
     connect(m_layerPanel,
             &LayerPanel::visibilityChanged,
             this,
@@ -412,10 +413,19 @@ void MainWindow::refreshLayerPanel()
     if (m_layerPanel == nullptr) {
         return;
     }
+    // テクスチャセット（マテリアル）の名前。モデルに名前が無ければ番号で出す
+    QStringList texture_sets;
+    if (m_document) {
+        for (std::size_t i = 0; i < m_document->textureSets().size(); ++i) {
+            texture_sets << textureSetName(i);
+        }
+    }
+    m_layerPanel->setTextureSets(texture_sets, currentTextureSetIndex());
+
     std::vector<LayerRow> rows;
     core::LayerId active{};
-    if (m_document && m_currentTextureSet < m_document->textureSets().size()) {
-        const core::TextureSet& texture_set = m_document->textureSets()[m_currentTextureSet];
+    if (m_document && currentTextureSetIndex() < m_document->textureSets().size()) {
+        const core::TextureSet& texture_set = m_document->textureSets()[currentTextureSetIndex()];
         rows.reserve(texture_set.layers.size());
         for (const core::Layer& layer : texture_set.layers) {
             rows.push_back(LayerRow{.id = layer.id(),
@@ -436,10 +446,21 @@ void MainWindow::selectLayer(core::LayerId layer)
 {
     // 塗る対象を替えるだけで、画素も見た目も変えないので、履歴には入れない（ADR-055）
     if (m_document && !m_strokeInProgress
-        && m_document->textureSetOf(layer) == std::optional<std::size_t>{m_currentTextureSet}) {
-        m_document->textureSets()[m_currentTextureSet].activeLayer = layer;
+        && m_document->textureSetOf(layer) == std::optional<std::size_t>{currentTextureSetIndex()}) {
+        m_document->textureSets()[currentTextureSetIndex()].activeLayer = layer;
     }
     updateUndoActions(); // 塗っている最中なら、パネルの選択を元に戻す
+}
+
+void MainWindow::selectTextureSet(std::size_t texture_set)
+{
+    // 塗っている最中は替えない（ストロークの対象がそろわなくなる）。パネルの選択は updateUndoActions で戻す
+    if (m_document && !m_strokeInProgress && m_document->setActiveTextureSet(texture_set)) {
+        statusBar()
+            ->showMessage(tr("Painting on texture set \"%1\"").arg(textureSetName(texture_set)),
+                          kTransientMessageMs);
+    }
+    updateUndoActions();
 }
 
 void MainWindow::setLayerVisible(core::LayerId layer, bool visible)
@@ -511,12 +532,27 @@ void MainWindow::moveActiveLayer(int steps)
     moveLayer(layer->id(), steps > 0 ? position + 1 : position - 1);
 }
 
+QString MainWindow::textureSetName(std::size_t texture_set) const
+{
+    if (!m_document || texture_set >= m_document->textureSets().size()) {
+        return {};
+    }
+    const std::string& name = m_document->textureSets()[texture_set].name;
+    return name.empty() ? tr("Material %1").arg(static_cast<qulonglong>(texture_set + 1))
+                        : QString::fromStdString(name);
+}
+
+std::size_t MainWindow::currentTextureSetIndex() const
+{
+    return m_document ? m_document->activeTextureSet() : 0;
+}
+
 const core::TextureSet* MainWindow::currentTextureSet() const
 {
-    if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
+    if (!m_document || currentTextureSetIndex() >= m_document->textureSets().size()) {
         return nullptr;
     }
-    return &m_document->textureSets()[m_currentTextureSet];
+    return &m_document->textureSets()[currentTextureSetIndex()];
 }
 
 const core::Layer* MainWindow::activeLayer() const
@@ -682,7 +718,7 @@ void MainWindow::prepareStroke()
             m_strokeLayers.push_back(std::move(stroke_layer));
         }
     }
-    // 表示しているテクスチャセットの塗る対象がロックしてあって塗れない（ADR-063）。塗れない理由を知らせる
+    // 塗る対象のテクスチャセットの塗る対象がロックしてあって塗れない（ADR-063）。塗れない理由を知らせる
     if (const core::Layer* layer = activeLayer(); layer != nullptr && layer->isLocked()) {
         statusBar()->showMessage(tr("\"%1\" is locked and cannot be painted")
                                      .arg(QString::fromStdString(layer->name())),
@@ -763,11 +799,12 @@ void MainWindow::updateUndoActions()
     m_redoAction->setEnabled(editable && next_redo != nullptr);
 
     if (m_addLayerAction != nullptr && m_deleteLayerAction != nullptr) {
-        const bool has_set = editable && m_currentTextureSet < m_document->textureSets().size();
+        const bool has_set = editable
+                             && currentTextureSetIndex() < m_document->textureSets().size();
         m_addLayerAction->setEnabled(has_set);
         // テクスチャセットの最後の 1 枚は消さない（DeleteLayerCommand）
         m_deleteLayerAction->setEnabled(
-            has_set && m_document->textureSets()[m_currentTextureSet].layers.size() > 1);
+            has_set && m_document->textureSets()[currentTextureSetIndex()].layers.size() > 1);
         // 塗る対象のレイヤーへの操作（#93）
         const core::TextureSet* texture_set = editable ? currentTextureSet() : nullptr;
         const core::Layer* layer = texture_set != nullptr ? activeLayer() : nullptr;
@@ -811,25 +848,23 @@ void MainWindow::notifyDocumentChanged()
 
 void MainWindow::addLayer()
 {
-    if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
+    if (!m_document || currentTextureSetIndex() >= m_document->textureSets().size()) {
         return;
     }
-    const std::size_t count = m_document->textureSets()[m_currentTextureSet].layers.size();
+    const std::size_t count = m_document->textureSets()[currentTextureSetIndex()].layers.size();
     const QString name = tr("Layer %1").arg(static_cast<qulonglong>(count + 1));
-    executeCommand(std::make_unique<core::AddLayerCommand>(m_currentTextureSet,
+    executeCommand(std::make_unique<core::AddLayerCommand>(currentTextureSetIndex(),
                                                            name.toStdString(),
                                                            layerReleaser()));
 }
 
 void MainWindow::deleteLayer()
 {
-    if (!m_document || m_currentTextureSet >= m_document->textureSets().size()) {
+    if (!m_document || currentTextureSetIndex() >= m_document->textureSets().size()) {
         return;
     }
-    executeCommand(
-        std::make_unique<core::DeleteLayerCommand>(m_document->textureSets()[m_currentTextureSet]
-                                                       .activeLayer,
-                                                   layerReleaser()));
+    executeCommand(std::make_unique<core::DeleteLayerCommand>(
+        m_document->textureSets()[currentTextureSetIndex()].activeLayer, layerReleaser()));
 }
 
 void MainWindow::duplicateLayer()
@@ -1085,7 +1120,6 @@ bool MainWindow::showModel(const core::Model& model, const QString& path, const 
     m_viewport->setPaintEnabled(false);
     // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
     m_history.clear();
-    m_currentTextureSet = 0;
     m_opacityDragLayer = core::LayerId{};
     m_layerPanel->clearThumbnails(); // 前のドキュメントのレイヤー（新しいドキュメントの ID も 1 から）
     m_strokeLayers.clear();
