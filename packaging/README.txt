@@ -45,13 +45,14 @@
   Ctrl + Shift + N                 新しいレイヤー（消すのは Layer > Delete Layer）
   F2                               レイヤーの名前を変える
   Ctrl + ]、Ctrl + [               レイヤーを上・下へ動かす
+  Ctrl + J                         レイヤーを複製する（下と結合は Layer > Merge Down）
 
 ■ 今の版の制限
   - 元に戻す履歴は、プロジェクトファイルに保存しません。
   - モデルに付いているテクスチャは読み込みません。
   - 塗れるのはベースカラーだけです。
-  - レイヤーの複製と結合はまだできません。マテリアルが複数ある
-    モデルでは、レイヤーを操作できるのは 1 つ目のマテリアルだけです。
+  - マテリアルが複数あるモデルでは、レイヤーを操作できるのは
+    1 つ目のマテリアルだけです。
 
 ■ 利用条件
   無料で使えます。作った画像の使い道に制限はありません。
@@ -104,13 +105,14 @@ How to use
   Ctrl + Shift + N                 New layer (Layer > Delete Layer deletes it)
   F2                               Rename the layer
   Ctrl + ], Ctrl + [               Move the layer up / down
+  Ctrl + J                         Duplicate the layer (Layer > Merge Down merges)
 
 Limitations of this version
   - The undo history is not saved in project files.
   - Textures that come with the model are not loaded.
   - Only the base color can be painted.
-  - Layers cannot be duplicated or merged yet. In a model with several
-    materials, only the layers of the first material can be edited.
+  - In a model with several materials, only the layers of the first
+    material can be edited.
 
 Terms of use
   Free to use. There are no restrictions on the images you create.
