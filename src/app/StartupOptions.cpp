@@ -25,6 +25,12 @@ StartupOptions parseStartupOptions(const QStringList& arguments, const QString& 
                                     "Measure the latency of brush strokes and write it to the "
                                     "log."));
     parser.addOption(measure_option);
+    const QCommandLineOption memory_option(
+        QStringLiteral("gpu-memory-limit"),
+        QCoreApplication::translate("Startup",
+                                    "Use at most this much GPU memory, in MiB (for testing)."),
+        QStringLiteral("MiB"));
+    parser.addOption(memory_option);
     parser.addPositionalArgument(QStringLiteral("file"),
                                  QCoreApplication::translate("Startup",
                                                              "Model or project file to open."),
@@ -43,6 +49,17 @@ StartupOptions parseStartupOptions(const QStringList& arguments, const QString& 
         }
     }
     options.measureStrokes = parser.isSet(measure_option);
+    if (parser.isSet(memory_option)) {
+        bool is_number = false;
+        const qulonglong mebibytes = parser.value(memory_option).toULongLong(&is_number);
+        if (is_number && mebibytes > 0) {
+            options.gpuMemoryLimitMiB = mebibytes;
+        } else {
+            core::log::warning("app",
+                               "Ignoring --gpu-memory-limit {}: not a size in MiB",
+                               parser.value(memory_option).toStdString());
+        }
+    }
     if (!parser.isSet(gpu_option)) {
         return options;
     }

@@ -12,6 +12,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,9 +45,27 @@ struct PhysicalDeviceReport
 VmaAllocator createAllocator(VkInstance instance,
                              VkPhysicalDevice physical_device,
                              VkDevice device,
-                             bool memory_budget)
+                             bool memory_budget,
+                             std::uint64_t memory_limit)
 {
     VmaAllocatorCreateInfo create_info{};
+    // GPU 側のヒープの大きさを制限する（確認用。#102）。VMA はヒープがその大きさだとみなし、budget も抑える。
+    // 外部 GPU では、超えた分を CPU 側のメモリに置くことがある
+    std::array<VkDeviceSize, VK_MAX_MEMORY_HEAPS> heap_limits{};
+    if (memory_limit > 0) {
+        VkPhysicalDeviceMemoryProperties properties{};
+        vkGetPhysicalDeviceMemoryProperties(physical_device, &properties);
+        const auto heaps = std::span(properties.memoryHeaps).first(properties.memoryHeapCount);
+        for (std::size_t i = 0; i < heaps.size(); ++i) {
+            heap_limits.at(i) = (heaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0
+                                    ? std::min<VkDeviceSize>(memory_limit, heaps[i].size)
+                                    : VK_WHOLE_SIZE;
+        }
+        create_info.pHeapSizeLimit = heap_limits.data();
+        log::info(kLogCategory,
+                  "GPU memory is limited to {} bytes per heap (--gpu-memory-limit)",
+                  memory_limit);
+    }
     // 使える量をドライバから取る（#102、ADR-066）。無ければ VMA がヒープの大きさから見積もる
     if (memory_budget) {
         create_info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
@@ -409,7 +428,8 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     device->m_allocator = createAllocator(instance.handle(),
                                           report.handle,
                                           device->m_device,
-                                          memory_budget);
+                                          memory_budget,
+                                          desc.memoryLimitBytes);
 
     device->setObjectName(VK_OBJECT_TYPE_INSTANCE, instance.handle(), "Instance");
     device->setObjectName(VK_OBJECT_TYPE_PHYSICAL_DEVICE, report.handle, report.info.name);

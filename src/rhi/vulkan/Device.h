@@ -57,6 +57,9 @@ struct DeviceDesc
     std::optional<std::uint32_t> gpuIndex;
     /// フレームの GPU の処理を測れるようにする（#87）。GPU が対応していなければ、Warning を出して測らない
     bool frameTiming = false;
+    /// GPU 側のメモリ（DEVICE_LOCAL のヒープ）を、ヒープごとにこの大きさ（バイト）までしか使わない。0 なら制限しない。
+    /// GPU メモリが少ない GPU での動きを確かめるためのもの（--gpu-memory-limit。#102、ADR-066）
+    std::uint64_t memoryLimitBytes = 0;
 };
 
 /// VkDevice と描画・表示用の queue、GPU メモリの allocator（VMA）を持つ（RAII）。

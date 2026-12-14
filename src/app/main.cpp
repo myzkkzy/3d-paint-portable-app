@@ -131,6 +131,8 @@ bool createVulkan(VulkanContext& context, const ppa3d::app::StartupOptions& opti
         ppa3d::rhi::vk::DeviceDesc device_desc;
         device_desc.gpuIndex = options.gpuIndex;
         device_desc.frameTiming = options.measureStrokes;
+        constexpr std::uint64_t kBytesPerMebibyte = std::uint64_t{1} << 20U;
+        device_desc.memoryLimitBytes = options.gpuMemoryLimitMiB.value_or(0) * kBytesPerMebibyte;
         context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
         const ppa3d::core::Model model = ppa3d::core::makeCubeModel();
         context.mesh = ppa3d::render::MeshRenderer::create(*context.device,

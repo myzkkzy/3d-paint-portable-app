@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -176,6 +177,54 @@ TEST(VulkanRhiDeviceTest, ReportsGpuMemoryUsageAndBudget)
         EXPECT_EQ(after.allocationFailures, 0U);
     }
     const std::vector<LogEntry> problems = unexpectedProblems(capture);
+    EXPECT_TRUE(problems.empty()) << describe(problems);
+}
+
+TEST(VulkanRhiDeviceTest, LimitedGpuMemoryFailsWithoutCrashing)
+{
+    // GPU 側のメモリを 64 MiB に制限する（--gpu-memory-limit。#102、ADR-066）。
+    // 256 MiB のテクスチャは作れず、無効なハンドルと失敗の回数になる。
+    // 外部 GPU では、CPU 側のメモリに置いて作れることがある
+    LogCapture capture;
+    {
+        const LogSession session(capture.config());
+        const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
+        constexpr std::uint64_t kLimit = std::uint64_t{64} << 20U;
+        const auto device = Device::create(*instance,
+                                           DeviceDesc{.gpuIndex = std::nullopt,
+                                                      .frameTiming = false,
+                                                      .memoryLimitBytes = kLimit});
+        ppa3d::rhi::Device& rhi = *device;
+        EXPECT_LE(rhi.memoryStatus().budgetBytes, kLimit * 2); // ヒープごとの制限の合計
+
+        constexpr std::uint32_t kLargeSize = 8192;
+        const auto texture = rhi.createTexture(TextureDesc{.width = kLargeSize,
+                                                           .height = kLargeSize,
+                                                           .format = Format::R8G8B8A8Unorm,
+                                                           .usage = TextureUsage::Sampled,
+                                                           .name = "Too large texture"});
+        const GpuMemoryStatus status = rhi.memoryStatus();
+        EXPECT_EQ(status.allocationFailures, texture.valid() ? 0U : 1U);
+        if (texture.valid()) {
+            rhi.destroyTexture(texture);
+        } else {
+            EXPECT_FALSE(capture.find("Failed to create texture Too large texture").empty());
+        }
+
+        // 小さいものは作れる
+        constexpr std::uint32_t kSmallSize = 256;
+        const auto small = rhi.createTexture(TextureDesc{.width = kSmallSize,
+                                                         .height = kSmallSize,
+                                                         .format = Format::R8G8B8A8Unorm,
+                                                         .usage = TextureUsage::Sampled,
+                                                         .name = "Small texture"});
+        EXPECT_TRUE(small.valid());
+    }
+    std::vector<LogEntry> problems = unexpectedProblems(capture);
+    std::erase_if(problems, [](const LogEntry& entry) {
+        return entry.message.find("Failed to create texture Too large texture")
+               != std::string::npos;
+    });
     EXPECT_TRUE(problems.empty()) << describe(problems);
 }
 
