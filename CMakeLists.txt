@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(3DPPA
-    VERSION 0.5.1
+    VERSION 0.6.0
     DESCRIPTION "Portable 3D texture painting application"
     LANGUAGES C CXX)  # C は stb の実装だけ（src/io・tests）
 
