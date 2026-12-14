@@ -2118,6 +2118,12 @@ void MainWindow::setupGpuMemoryMonitor()
     m_gpuMemoryTimer->setInterval(kIntervalMs);
     connect(m_gpuMemoryTimer, &QTimer::timeout, this, &MainWindow::updateGpuMemory);
     m_gpuMemoryTimer->start();
+    const rhi::GpuMemoryStatus status = m_renderLink.memoryStatus();
+    core::log::info("app",
+                    "GPU memory: {} of {} bytes used (budget {})",
+                    status.usedBytes,
+                    status.budgetBytes,
+                    status.budgetFromDriver ? "reported by the driver" : "estimated");
     updateGpuMemory();
 }
 
@@ -2162,6 +2168,12 @@ void MainWindow::updateGpuMemory()
                                         "or delete layers you do not need"),
                                      kLowMemoryMessageMs);
         }
+    }
+    if (m_gpuMemoryLow && !low) {
+        core::log::info("app",
+                        "GPU memory is no longer low ({} of {} bytes)",
+                        status.usedBytes,
+                        status.budgetBytes);
     }
     m_gpuMemoryLow = low;
 
