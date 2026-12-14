@@ -173,9 +173,12 @@ TEST(LayerCommandsTest, DeleteKeepsSettingsAndUndoRestoresThem)
     EXPECT_FLOAT_EQ(restored->opacity(), kHalf);
     EXPECT_FALSE(restored->isVisible());
     EXPECT_TRUE(restored->isAllocated(Channel::BaseColor));
+    // 取り消している間はレイヤーが戻っていて、履歴は何も持たない
+    EXPECT_EQ(history.memoryBytes(), 0U);
 
     ASSERT_TRUE(history.redo(document));
     EXPECT_EQ(document.findLayer(second), nullptr);
+    EXPECT_EQ(history.memoryBytes(), textureBytes(TextureResolution::Size256, 4, false));
 }
 
 TEST(LayerCommandsTest, TheLastLayerIsNotDeleted)
@@ -468,8 +471,12 @@ TEST(LayerCommandsTest, DuplicatePlacesACopyAboveAndAsksToCopyThePixels)
     EXPECT_TRUE(layer.isLocked());
     EXPECT_TRUE(layer.isAllocated(Channel::BaseColor));
     EXPECT_EQ(history.nextUndo()->type(), CommandType::DuplicateLayer);
-    EXPECT_EQ(history.nextUndo()->memoryBytes(),
-              textureBytes(document.resolution(), 4, false)); // ベースカラーは RGBA8
+    // 複製している間、新しいレイヤーはドキュメントにあり、履歴は何も持たない
+    EXPECT_EQ(history.memoryBytes(), 0U);
+    ASSERT_TRUE(history.undo(document));
+    // 取り消している間は新しいレイヤーのテクスチャを持つ（ベースカラーは RGBA8）
+    EXPECT_EQ(history.memoryBytes(), textureBytes(document.resolution(), 4, false));
+    ASSERT_TRUE(history.redo(document));
     ASSERT_EQ(writes.copies.size(), 1U);
     EXPECT_EQ(writes.copies[0].textureSet, 0U);
     EXPECT_EQ(writes.copies[0].source, source);
