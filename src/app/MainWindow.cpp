@@ -2158,7 +2158,9 @@ void MainWindow::updateGpuMemory()
                 ->showMessage(tr("GPU memory is low: discarded old undo steps to free memory"),
                               kLowMemoryMessageMs);
             updateUndoActions();
-        } else if (!m_gpuMemoryLow) {
+        } else if (!m_gpuMemoryAdvised) {
+            // 履歴を捨て切っても足りないときも含めて、足りなくなくなるまでに 1 回だけ知らせる
+            m_gpuMemoryAdvised = true;
             core::log::warning(
                 "app",
                 "GPU memory is low ({} of {} bytes) and no undo history can be discarded",
@@ -2176,9 +2178,14 @@ void MainWindow::updateGpuMemory()
                         status.budgetBytes);
     }
     m_gpuMemoryLow = low;
+    if (!low) {
+        m_gpuMemoryAdvised = false;
+    }
 
-    // 確保に失敗した（その操作はできなかった）。開いている知らせがあれば、閉じるまで次は出さない
-    if (status.allocationFailures > m_reportedAllocationFailures) {
+    // 確保に失敗した（その操作はできなかった）。開いている知らせがあれば、閉じるまで次は出さない。
+    // 塗っている途中には出さない（ダイアログに前面を取られると、マウスを放したことが届かない）。
+    // 塗り終わった後の更新で出す
+    if (status.allocationFailures > m_reportedAllocationFailures && !m_strokeInProgress) {
         m_reportedAllocationFailures = status.allocationFailures;
         if (m_allocationFailureBox.isNull()) {
             m_allocationFailureBox = new QMessageBox(
@@ -2190,7 +2197,9 @@ void MainWindow::updateGpuMemory()
                 QMessageBox::Ok,
                 this);
             m_allocationFailureBox->setAttribute(Qt::WA_DeleteOnClose);
-            m_allocationFailureBox->open();
+            // QMessageBox は既定でアプリケーションモーダル。モーダルにせず、閉じなくても操作を続けられるようにする
+            m_allocationFailureBox->setWindowModality(Qt::NonModal);
+            m_allocationFailureBox->show();
         }
     }
 }

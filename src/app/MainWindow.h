@@ -360,8 +360,10 @@ private:
     /// GPU メモリの使用量（#102）と、それを更新するタイマー（親子関係で所有する）
     QLabel* m_gpuMemoryLabel = nullptr;
     QTimer* m_gpuMemoryTimer = nullptr;
-    /// 前に調べたときに足りなくなりそうだったか（足りなくなったときに 1 回だけ知らせる）
+    /// 前に調べたときに足りなくなりそうだったか（足りなくなくなったときにログに出す）
     bool m_gpuMemoryLow = false;
+    /// 足りなくなりそうで捨てる履歴も無いことを、もう知らせたか（足りなくなくなるまで 1 回だけ知らせる）
+    bool m_gpuMemoryAdvised = false;
     /// 履歴を捨てた後、次に捨てるかを決めるまでに待つ、残りの更新の回数
     int m_gpuMemoryReleaseWait = 0;
     /// 知らせた、確保に失敗した回数
