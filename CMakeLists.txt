@@ -1,9 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(3DPPA
-    VERSION 0.6.0
-    DESCRIPTION "Portable 3D texture painting application"
-    LANGUAGES C CXX)  # C は stb の実装だけ（src/io・tests）
+# LANGUAGES の C は stb の実装だけ（src/io・tests）
+project(3DPPA VERSION 0.6.0 DESCRIPTION "Portable 3D texture painting application" LANGUAGES C CXX)
 
 # プレリリースの接尾辞（例：rc.1）。正式リリースでは空にする（ADR-015）
 #   project(VERSION) と vcpkg.json の version には X.Y.Z だけを書き、接尾辞はここで持つ。
@@ -37,12 +35,15 @@ if(MSVC AND NOT MSVC_TOOLSET_VERSION EQUAL 143)
     set(_ppa3d_toolset_msg
         "MSVC ツールセットが v${MSVC_TOOLSET_VERSION}（${CMAKE_CXX_COMPILER_VERSION}）です。"
         "このプロジェクトは v143（VS 2022）でビルドします。"
-        "VS 2026 などを使う場合は VsDevCmd.bat に -vcvars_ver=14.44 を付けてください。")
+        "VS 2026 などを使う場合は VsDevCmd.bat に -vcvars_ver=14.44 を付けてください。"
+    )
     if(PPA3D_ALLOW_OTHER_MSVC_TOOLSET)
         message(WARNING ${_ppa3d_toolset_msg})
     else()
-        message(FATAL_ERROR ${_ppa3d_toolset_msg}
-            " 承知の上で続ける場合は -DPPA3D_ALLOW_OTHER_MSVC_TOOLSET=ON を指定してください。")
+        message(
+            FATAL_ERROR
+                ${_ppa3d_toolset_msg} " 承知の上で続ける場合は -DPPA3D_ALLOW_OTHER_MSVC_TOOLSET=ON を指定してください。"
+        )
     endif()
 endif()
 message(STATUS "MSVC toolset: v${MSVC_TOOLSET_VERSION} (${CMAKE_CXX_COMPILER_VERSION})")
@@ -52,10 +53,14 @@ message(STATUS "MSVC toolset: v${MSVC_TOOLSET_VERSION} (${CMAKE_CXX_COMPILER_VER
 # ---------------------------------------------------------------------------
 add_library(ppa3d_compile_options INTERFACE)
 if(MSVC)
-    target_compile_options(ppa3d_compile_options INTERFACE
-        /W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc)
-    target_compile_definitions(ppa3d_compile_options INTERFACE
-        NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_compile_options(
+        ppa3d_compile_options
+        INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc
+    )
+    target_compile_definitions(
+        ppa3d_compile_options
+        INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE
+    )
 else()
     target_compile_options(ppa3d_compile_options INTERFACE -Wall -Wextra -Wpedantic)
 endif()
@@ -83,13 +88,13 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
 
 find_package(glm CONFIG REQUIRED)
-find_package(spdlog CONFIG REQUIRED)  # core/Log.cpp だけが使う（ADR-016）
-find_package(mikktspace CONFIG REQUIRED)  # core/Tangents.cpp だけが使う（ADR-034）
+find_package(spdlog CONFIG REQUIRED) # core/Log.cpp だけが使う（ADR-016）
+find_package(mikktspace CONFIG REQUIRED) # core/Tangents.cpp だけが使う（ADR-034）
 # volk の設定ファイルは既定で find_package(Vulkan) を呼び、見つからないと $ENV{VULKAN_SDK}/include を
 # インクルードパスに足す。CI で入れる Vulkan SDK には include/ が無く configure が失敗するうえ、
 # Vulkan のヘッダは vcpkg の vulkan-headers にそろえたいので、SDK を見に行かせない（#26）
 set(VOLK_PULL_IN_VULKAN OFF)
-find_package(volk CONFIG REQUIRED)    # rhi/vulkan だけが使う
+find_package(volk CONFIG REQUIRED) # rhi/vulkan だけが使う
 # VMA（GPU メモリの確保）。rhi/vulkan だけが使う。Vulkan のヘッダは volk と同じ vcpkg のものを使う（#28）
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 

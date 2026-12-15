@@ -16,11 +16,13 @@
 #   CI で入れる SDK では vulkan-1.lib が見つからず失敗するため、glslc だけを直接探す
 #   （vulkan-1.lib にはもともとリンクしない。CLAUDE.md「Vulkan の規約」）
 if(NOT TARGET ppa3d::glslc)
-    find_program(PPA3D_GLSLC_EXECUTABLE
+    find_program(
+        PPA3D_GLSLC_EXECUTABLE
         NAMES glslc
         HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
         DOC "glslc (Vulkan SDK)"
-        REQUIRED)
+        REQUIRED
+    )
     add_executable(ppa3d::glslc IMPORTED GLOBAL)
     set_target_properties(ppa3d::glslc PROPERTIES IMPORTED_LOCATION "${PPA3D_GLSLC_EXECUTABLE}")
     message(STATUS "glslc: ${PPA3D_GLSLC_EXECUTABLE}")
@@ -54,7 +56,8 @@ function(ppa3d_add_shaders target)
             DEPFILE "${_depfile}"
             COMMENT "glslc ${_name}"
             COMMAND_EXPAND_LISTS
-            VERBATIM)
+            VERBATIM
+        )
         list(APPEND _outputs "${_output}")
     endforeach()
 
