@@ -34,13 +34,11 @@ public:
     /// HostVisible のバッファに CPU で書き込む（毎フレームの UBO など）。GPU が使っている間に呼ばないこと
     [[nodiscard]] virtual bool writeBuffer(BufferHandle buffer,
                                            std::span<const std::byte> data,
-                                           std::uint64_t offset)
-        = 0;
+                                           std::uint64_t offset) = 0;
     /// GPU のメモリのバッファに送り、GPU の完了を待つ（モデルの読み込みなど。毎フレームには使わない）
     [[nodiscard]] virtual bool uploadBuffer(BufferHandle buffer,
                                             std::span<const std::byte> data,
-                                            std::uint64_t offset)
-        = 0;
+                                            std::uint64_t offset) = 0;
 
     // テクスチャ
 
@@ -48,8 +46,8 @@ public:
     virtual void destroyTexture(TextureHandle texture) = 0;
     /// 0 段目の全体（行の隙間なし）を送り、GPU の完了を待つ。送った後はシェーダーから読める。
     /// ミップマップの 1 段目以降は更新しない（必要なら CommandList::generateMipmaps で作る）
-    [[nodiscard]] virtual bool uploadTexture(TextureHandle texture, std::span<const std::byte> data)
-        = 0;
+    [[nodiscard]] virtual bool uploadTexture(TextureHandle texture,
+                                             std::span<const std::byte> data) = 0;
     /// 作れるテクスチャの幅・高さの最大（maxImageDimension2D。Vulkan 1.3 が保証するのは 4096 以上）
     [[nodiscard]] virtual std::uint32_t maxTextureDimension() const noexcept = 0;
     /// 深度のテクスチャ・深度バッファの形式（深度の描画先にでき、シェーダーから読める。#82）
@@ -76,8 +74,7 @@ public:
     // シェーダー（SPIR-V）
 
     [[nodiscard]] virtual ShaderHandle createShader(std::span<const std::uint32_t> spirv,
-                                                    std::string_view name)
-        = 0;
+                                                    std::string_view name) = 0;
     /// .spv のファイルを読んで作る
     [[nodiscard]] virtual ShaderHandle loadShader(const std::filesystem::path& path) = 0;
     virtual void destroyShader(ShaderHandle shader) = 0;
@@ -85,13 +82,11 @@ public:
     // BindGroup（シェーダーに渡すリソースのまとまり）
 
     [[nodiscard]] virtual BindGroupLayoutHandle createBindGroupLayout(
-        std::span<const BindGroupLayoutEntry> entries, std::string_view name)
-        = 0;
+        std::span<const BindGroupLayoutEntry> entries, std::string_view name) = 0;
     virtual void destroyBindGroupLayout(BindGroupLayoutHandle layout) = 0;
     [[nodiscard]] virtual BindGroupHandle createBindGroup(BindGroupLayoutHandle layout,
                                                           std::span<const BindGroupEntry> entries,
-                                                          std::string_view name)
-        = 0;
+                                                          std::string_view name) = 0;
     virtual void destroyBindGroup(BindGroupHandle group) = 0;
 
     // パイプライン
