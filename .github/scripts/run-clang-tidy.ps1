@@ -1,10 +1,11 @@
-# clang-tidy を自前のソース（Git 管理下の src/・tests/ の .cpp）に実行する
-#   ヘッダは .clang-tidy の HeaderFilterRegex（src/ 配下）で、.cpp からインクルードされた分が解析される。
+# clang-tidy を自前のソース（Git 管理下の src/・tests/ の .cpp と src/ の .c）に実行する
+#   ヘッダは .clang-tidy の HeaderFilterRegex（src/ 配下）で、ソースからインクルードされた分が解析される。
+#   C のファイルでは、C++ 専用のチェックを clang-tidy が外す。
 #   警告が1件でもあれば失敗する（--warnings-as-errors=*）。
 #
 # 警告の無かったファイルは覚えておき、入力が同じなら次から解析を飛ばす（ADR-037）。
 #   入力：clang-tidy の版、Windows SDK の版、Git 管理下の .clang-tidy、このスクリプト、
-#         compile_commands.json のコマンド、.cpp と、インクルードしたファイル（ninja -t deps の一覧）の中身
+#         compile_commands.json のコマンド、ソースと、インクルードしたファイル（ninja -t deps の一覧）の中身
 #   覚えるのは警告が無かったときだけ。-NoCache で全部を解析する。
 #
 # 並列数と優先度（ADR-037）：
@@ -44,7 +45,7 @@ if (-not (Test-Path $compileCommandsPath)) {
 $tidyVersion = (& $ClangTidy --version) -join "`n"
 $tidyVersion -split "`n" | Select-Object -First 2 | Write-Output
 
-$files = @(git ls-files 'src/*.cpp' 'tests/*.cpp')
+$files = @(git ls-files 'src/*.cpp' 'src/*.c' 'tests/*.cpp')
 if ($files.Count -eq 0) { Write-Output '対象のファイルがありません'; exit 0 }
 
 # ---- キャッシュのキー ---------------------------------------------------------------------------
@@ -57,7 +58,7 @@ function Get-TextHash([string]$text) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
 }
 
-# 同じファイルは 1 回だけ読む（Qt などのヘッダは多くの .cpp がインクルードする）
+# 同じファイルは 1 回だけ読む（Qt などのヘッダは多くのソースがインクルードする）
 $fileHashes = @{}
 function Get-FileHashCached([string]$path) {
     if (-not $fileHashes.ContainsKey($path)) {
@@ -68,7 +69,7 @@ function Get-FileHashCached([string]$path) {
 }
 
 # ninja -t deps の一覧：出力ファイル（フルパス）→ インクルードしたファイル（フルパス）。
-#   一覧が VALID でない（ビルドが古い）ものは入れない（その .cpp はキャッシュを使わない）
+#   一覧が VALID でない（ビルドが古い）ものは入れない（そのソースはキャッシュを使わない）
 function Read-NinjaDeps {
     $deps = @{}
     $lines = & $Ninja -C $fullBuildDir -t deps 2>$null
@@ -88,7 +89,7 @@ function Read-NinjaDeps {
     return $deps
 }
 
-# .cpp（フルパス）→ キャッシュのキー。キーを作れないファイル（一覧が無いなど）は入れない
+# ソース（フルパス）→ キャッシュのキー。キーを作れないファイル（一覧が無いなど）は入れない
 function Get-CacheKeys {
     $deps = Read-NinjaDeps
     if ($null -eq $deps) {

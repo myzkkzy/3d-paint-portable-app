@@ -1,12 +1,15 @@
 /*
  * libpng による 16bit の PNG の書き出し（#112、ADR-068）。8bit は stb_image_write（StbImageWrite.c）のまま。
  *   libpng はエラーのときに longjmp で戻るので、libpng を呼ぶのはこの C のファイルの中だけにする（LibPngWrite.h）。
- *   C のファイルは clang-tidy の対象（src/・tests/ の .cpp）に入らない。
+ *   C のファイルも clang-tidy の対象（C++ 専用のチェックは clang-tidy が外す）。
  *   ファイルには PngWriter.cpp が書く（libpng にパスを渡さない。Windows で日本語のパスを扱うため）。
  */
 #include "io/LibPngWrite.h"
 
 #include <png.h>
+
+/* 1 つの値のビット数（C には constexpr が無いので、列挙の定数にする） */
+enum { kBitDepth = 16 };
 
 typedef struct Ppa3dPngSink
 {
@@ -40,6 +43,8 @@ static void onWarning(png_structp png, png_const_charp message)
     (void) message;
 }
 
+/* 大きさ・値の数・sRGB は、どれも整数で隣り合う（libpng と同じ並び） */
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) */
 int ppa3dWritePng16(const uint16_t* pixels,
                     uint32_t width,
                     uint32_t height,
@@ -47,6 +52,7 @@ int ppa3dWritePng16(const uint16_t* pixels,
                     int srgb,
                     int (*write)(void* context, const unsigned char* data, size_t size),
                     void* context)
+/* NOLINTEND(bugprone-easily-swappable-parameters) */
 {
     if (pixels == NULL || write == NULL || width == 0 || height == 0
         || (components != 1 && components != 4)) {
@@ -73,7 +79,7 @@ int ppa3dWritePng16(const uint16_t* pixels,
                  info,
                  width,
                  height,
-                 16,
+                 kBitDepth,
                  components == 4 ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_GRAY,
                  PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_DEFAULT,
@@ -86,8 +92,8 @@ int ppa3dWritePng16(const uint16_t* pixels,
     png_set_swap(png);
 
     const size_t row_values = (size_t) width * components;
-    for (uint32_t y = 0; y < height; ++y) {
-        png_write_row(png, (png_const_bytep) (pixels + row_values * y));
+    for (uint32_t row = 0; row < height; ++row) {
+        png_write_row(png, (png_const_bytep) (pixels + (row_values * row)));
     }
     png_write_end(png, NULL);
     png_destroy_write_struct(&png, &info);

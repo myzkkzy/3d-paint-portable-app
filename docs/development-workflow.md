@@ -141,7 +141,7 @@ CI でも同じ確認をする（clang-format・cmakefmt はビルドの前、cl
 | ツール | 版 | 対象 |
 |---|---|---|
 | clang-format | 22（CI は 22.1.8） | Git 管理下の `.h`・`.hpp`・`.cpp`（`.clang-format`） |
-| clang-tidy | 22（CI は 22.1.8） | Git 管理下の `src/`・`tests/` の `.cpp`（`.clang-tidy`） |
+| clang-tidy | 22（CI は 22.1.8） | Git 管理下の `src/`・`tests/` の `.cpp` と `src/` の `.c`（`.clang-tidy`） |
 | cmakefmt | 2.4.0 | Git 管理下の `CMakeLists.txt`・`*.cmake`（`.cmakefmt.yaml`） |
 
 - 版が違うと整形が変わる（clang-format 21 と 22 でも違う）。CI と同じ版を使う
@@ -164,9 +164,9 @@ CI でも同じ確認をする（clang-format・cmakefmt はビルドの前、cl
 pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug -ClangTidy <clang-tidy>
 ```
 
-- 対象は Git 管理下の `src/`・`tests/` の `.cpp` と、そこからインクルードされる `src/` のヘッダ（`.clang-tidy` の `HeaderFilterRegex`）
+- 対象は Git 管理下の `src/`・`tests/` の `.cpp` と `src/` の `.c`、そこからインクルードされる `src/` のヘッダ（`.clang-tidy` の `HeaderFilterRegex`）。C のファイルでは、C++ 専用のチェックを clang-tidy が外す
 - 警告の無かったファイルは `<BuildDir>/clang-tidy-cache/` に覚え、次からは入力が同じなら解析を飛ばす（ADR-037）
-  - 入力は、`.cpp` とインクルードしたすべてのファイル（`ninja -t deps` の一覧）の中身、コンパイルのコマンド、`.clang-tidy`、clang-tidy と Windows SDK の版、スクリプト自身
+  - 入力は、ソースとインクルードしたすべてのファイル（`ninja -t deps` の一覧）の中身、コンパイルのコマンド、`.clang-tidy`、clang-tidy と Windows SDK の版、スクリプト自身
   - 2 回目からは、変えたファイルと、変えたヘッダをインクルードするファイルだけを解析する（出力の「キャッシュで省略」が飛ばした数）
   - Ninja と、ビルドの後の `.ninja_deps` が要る（`-Ninja <ninja.exe のパス>` でも指定できる）。インクルードの一覧が取れないときは、キャッシュを使わずに全部を解析する
   - キャッシュを使わずに全部を確かめるときは `-NoCache` を付ける

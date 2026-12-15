@@ -42,7 +42,7 @@
 - 良い点：16bit の値を落とさずに書き出せる。libpng は更新が続いているので、不具合が直る見込みがある。C++ 側は今の `PngWriter` と同じく、例外を出さずエラーコードで返す
 - 悪い点
   - PNG を書くライブラリが 2 つになる（8bit は stb、16bit は libpng）。8bit も libpng にそろえるかは、速さとファイルの大きさを測ってから決める（今は測っていない）
-  - 自前の C のファイルは clang-tidy の対象（`.cpp`）に入らない。小さく保ち、コンパイラの警告（`/W4`）とテストで確かめる
+  - 自前の C のファイルができる。clang-tidy の対象に `src/` の `.c` を足し（C++ 専用のチェックは clang-tidy が外す）、コンパイラの警告（`/W4`）とテストでも確かめる
 - 配布物には、`cmake --install` が vcpkg の copyright から `licenses/third-party/libpng.txt` を置く
 
 ### 確かめ方
