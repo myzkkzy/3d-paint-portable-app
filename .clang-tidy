@@ -56,3 +56,12 @@ CheckOptions:
 
   # C++20向け
   modernize-use-nullptr.NullMacros: "NULL"
+
+  # operator[] を .at() などの範囲を確かめる形にする（clang-tidy 22。#220）。次のクラスは除く
+  #   std::map・std::unordered_map・std::flat_map（既定）、nlohmann::json：operator[] は無いキーを作るので、.at() とは意味が違う
+  #   glm：.at() など範囲を確かめる方法が無い。添字は 0〜3 の定数か、軸の番号（0〜2）
+  cppcoreguidelines-pro-bounds-avoid-unchecked-container-access.ExcludeClasses: "::std::map;::std::unordered_map;::std::flat_map;::nlohmann::.*;::glm::.*"
+
+  # Vulkan の構造体は {} で 0 にしてから必要な所を設定するのが決まった書き方で、0 は「指定なし」の意味で使われる
+  #   （VkSampleCountFlagBits などのフラグ、出力用の構造体の VkDriverId など）。Vulkan の列挙型は除く（clang-tidy 22。#220）
+  bugprone-invalid-enum-default-initialization.IgnoredEnums: "::std::errc;::Vk.*"

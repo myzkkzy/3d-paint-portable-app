@@ -36,6 +36,7 @@ add_library(ppa3d_core STATIC
     Primitives.cpp
     Ray.h
     Ray.cpp
+    SpanAt.h
     StrokeCommand.h
     StrokeCommand.cpp
     StrokeInterpolator.h

@@ -64,8 +64,8 @@ TEST(VulkanInstanceTest, RoutesDebugUtilsMessagesToLog)
 
     const std::vector<LogEntry> problems = capture.vulkanProblems();
     ASSERT_EQ(problems.size(), 1U) << describe(problems);
-    EXPECT_EQ(problems[0].level, LogLevel::Warning);
-    EXPECT_EQ(problems[0].message, "[validation] ppa3d-test-id: injected message");
+    EXPECT_EQ(problems.at(0).level, LogLevel::Warning);
+    EXPECT_EQ(problems.at(0).message, "[validation] ppa3d-test-id: injected message");
 }
 
 TEST(VulkanInstanceTest, CreatesInstanceWithoutValidation)

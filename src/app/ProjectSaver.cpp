@@ -98,7 +98,7 @@ void ProjectSaver::step()
 
 void ProjectSaver::readImage()
 {
-    const LayerImageRef target = m_images[m_current];
+    const LayerImageRef target = m_images.at(m_current);
     try {
         render::LayerRead read = m_reader.poll(target.layer, target.channel);
         if (read.status == rhi::ReadbackStatus::Pending) {

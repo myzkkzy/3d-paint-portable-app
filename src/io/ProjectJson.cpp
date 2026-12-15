@@ -239,7 +239,7 @@ core::ChannelValues parseBaseValues(const json& set)
     const std::string base_color(core::channelName(core::Channel::BaseColor));
     if (base.contains(base_color)) {
         const std::vector<float> rgba = numbers(base.at(base_color), 4, base_color);
-        value(core::Channel::BaseColor) = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
+        value(core::Channel::BaseColor) = glm::vec4(rgba.at(0), rgba.at(1), rgba.at(2), rgba.at(3));
     }
     for (const core::Channel channel :
          {core::Channel::Roughness, core::Channel::Metallic, core::Channel::Height}) {
@@ -251,7 +251,7 @@ core::ChannelValues parseBaseValues(const json& set)
     const std::string normal(core::channelName(core::Channel::Normal));
     if (base.contains(normal)) {
         const std::vector<float> rgb = numbers(base.at(normal), 3, normal);
-        value(core::Channel::Normal) = glm::vec4(rgb[0], rgb[1], rgb[2], 1.0F);
+        value(core::Channel::Normal) = glm::vec4(rgb.at(0), rgb.at(1), rgb.at(2), 1.0F);
     }
     return values;
 }
@@ -336,8 +336,8 @@ SavedModelReference parseModel(const json& root)
     model.vertexCount = *indexOr(object, "vertexCount", 0);
     if (const auto bounds = object.find("uvBounds"); bounds != object.end() && !bounds->is_null()) {
         const std::vector<float> values = numbers(*bounds, 4, "uvBounds");
-        model.uvBounds = core::UvBounds{.min = {values[0], values[1]},
-                                        .max = {values[2], values[3]}};
+        model.uvBounds = core::UvBounds{.min = {values.at(0), values.at(1)},
+                                        .max = {values.at(2), values.at(3)}};
     }
     return model;
 }
@@ -462,7 +462,10 @@ std::optional<core::BlendMode> parseBlendMode(std::string_view name) noexcept
     return std::nullopt;
 }
 
-ProjectParseResult parseProjectJson(std::string_view text) noexcept
+namespace {
+
+/// 読めない内容は、説明を付けた失敗にする。説明の文字列の確保（メモリ不足）では例外が出る
+ProjectParseResult parseProjectJsonWithDetail(std::string_view text)
 {
     try {
         json root;
@@ -477,8 +480,19 @@ ProjectParseResult parseProjectJson(std::string_view text) noexcept
     } catch (const json::exception& e) {
         // 型が違う（数のはずの所に文字列がある）など
         return failure(ProjectReadErrorCode::InvalidContent, e.what());
+    }
+}
+
+} // namespace
+
+ProjectParseResult parseProjectJson(std::string_view text) noexcept
+{
+    try {
+        return parseProjectJsonWithDetail(text);
     } catch (...) {
-        return failure(ProjectReadErrorCode::InvalidContent, {});
+        // メモリ不足など。説明の文字列も確保しない
+        return {.error = {.code = ProjectReadErrorCode::InvalidContent, .detail = {}},
+                .contents = std::nullopt};
     }
 }
 

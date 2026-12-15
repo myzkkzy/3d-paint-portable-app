@@ -235,7 +235,7 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
         // 押している項目が消えて、そのままのドラッグ（並べ替え）が止まるため（#93）
         bool same_order = std::cmp_equal(m_list->count(), m_rows.size());
         for (int i = 0; same_order && i < m_list->count(); ++i) {
-            same_order = layerOf(m_list->item(i)) == m_rows[m_rows.size() - 1 - i].id;
+            same_order = layerOf(m_list->item(i)) == m_rows.at(m_rows.size() - 1 - i).id;
         }
         if (!same_order) {
             m_list->clear();
@@ -249,7 +249,7 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
         }
         for (int i = 0; i < m_list->count(); ++i) {
             QListWidgetItem* item = m_list->item(i);
-            const LayerRow& row = m_rows[m_rows.size() - 1 - i];
+            const LayerRow& row = m_rows.at(m_rows.size() - 1 - i);
             item->setIcon(QIcon(thumbnailFor(row)));
             item->setText(row.name);
             item->setCheckState(row.visible ? Qt::Checked : Qt::Unchecked);

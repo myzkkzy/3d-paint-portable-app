@@ -109,9 +109,9 @@ TEST(BrushPanelTest, SizeChangesOnlyTheRadius)
     constexpr int kDiameter = 101;
     const auto changes = enterValue(panel, "brushSize", kDiameter);
     ASSERT_EQ(changes.size(), 1U);
-    EXPECT_FLOAT_EQ(changes[0].radius, 50.5F);
-    EXPECT_EQ(changes[0].opacity, brush.opacity); // 33% に丸めない
-    EXPECT_EQ(changes[0].color, brush.color);
+    EXPECT_FLOAT_EQ(changes.at(0).radius, 50.5F);
+    EXPECT_EQ(changes.at(0).opacity, brush.opacity); // 33% に丸めない
+    EXPECT_EQ(changes.at(0).color, brush.color);
 }
 
 TEST(BrushPanelTest, OpacityAndHardnessArePercentages)
@@ -121,10 +121,10 @@ TEST(BrushPanelTest, OpacityAndHardnessArePercentages)
     constexpr int kHardnessPercent = 100;
     const auto opacity = enterValue(panel, "brushOpacity", kOpacityPercent);
     ASSERT_EQ(opacity.size(), 1U);
-    EXPECT_FLOAT_EQ(opacity[0].opacity, 0.2F);
+    EXPECT_FLOAT_EQ(opacity.at(0).opacity, 0.2F);
     const auto hardness = enterValue(panel, "brushHardness", kHardnessPercent);
     ASSERT_EQ(hardness.size(), 1U);
-    EXPECT_FLOAT_EQ(hardness[0].hardness, 1.0F);
+    EXPECT_FLOAT_EQ(hardness.at(0).hardness, 1.0F);
 }
 
 TEST(BrushPanelTest, HexColorIsConvertedToLinear)
@@ -133,9 +133,9 @@ TEST(BrushPanelTest, HexColorIsConvertedToLinear)
     const auto changes = enterHex(panel, " ff8000 ");
     ASSERT_EQ(changes.size(), 1U);
     constexpr float kOrangeGreen = 128.0F / 255.0F;
-    EXPECT_NEAR(changes[0].color.r, 1.0F, kTolerance);
-    EXPECT_NEAR(changes[0].color.g, ppa3d::core::srgbToLinear(kOrangeGreen), kTolerance);
-    EXPECT_NEAR(changes[0].color.b, 0.0F, kTolerance);
+    EXPECT_NEAR(changes.at(0).color.r, 1.0F, kTolerance);
+    EXPECT_NEAR(changes.at(0).color.g, ppa3d::core::srgbToLinear(kOrangeGreen), kTolerance);
+    EXPECT_NEAR(changes.at(0).color.b, 0.0F, kTolerance);
     EXPECT_EQ(panel.findChild<ColorPicker*>()->color().name(), "#ff8000");
 }
 
@@ -156,8 +156,8 @@ TEST(BrushPanelTest, PickingAColorChangesTheBrush)
     const auto changes = collectChanges(panel,
                                         [&] { click(*picker, picker->squareRect().topRight()); });
     ASSERT_EQ(changes.size(), 1U);
-    EXPECT_NEAR(changes[0].color.r, 1.0F, kTolerance);
-    EXPECT_NEAR(changes[0].color.g, 0.0F, kTolerance);
+    EXPECT_NEAR(changes.at(0).color.r, 1.0F, kTolerance);
+    EXPECT_NEAR(changes.at(0).color.g, 0.0F, kTolerance);
     EXPECT_EQ(hexText(panel), "#FF0000");
 }
 

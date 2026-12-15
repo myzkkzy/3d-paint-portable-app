@@ -1,5 +1,7 @@
 #include "render/Image.h"
 
+#include "core/SpanAt.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -38,7 +40,8 @@ void appendBytes(void* context, void* data, int size) // NOLINT(bugprone-easily-
 std::uint8_t dimmedGray(std::span<const std::uint8_t> pixel)
 {
     constexpr int kDim = 3; // 赤の印が目立つよう、明るさを 1/3 にする
-    const int sum = pixel[0] + pixel[1] + pixel[2];
+    const int sum = ppa3d::core::spanAt(pixel, 0) + ppa3d::core::spanAt(pixel, 1)
+                    + ppa3d::core::spanAt(pixel, 2);
     return static_cast<std::uint8_t>(sum / 3 / kDim);
 }
 
@@ -150,23 +153,25 @@ ImageComparison compareImages(const Image& expected,
         const auto got = actual_bytes.subspan(offset, kChannels);
         int pixel_diff = 0;
         for (std::size_t channel = 0; channel < kChannels; ++channel) {
-            pixel_diff = std::max(pixel_diff, std::abs(int{want[channel]} - int{got[channel]}));
+            pixel_diff = std::max(pixel_diff,
+                                  std::abs(int{ppa3d::core::spanAt(want, channel)}
+                                           - int{ppa3d::core::spanAt(got, channel)}));
         }
         result.maxChannelDiff = std::max(result.maxChannelDiff, pixel_diff);
 
         const auto out = diff_bytes.subspan(offset, kChannels);
         if (pixel_diff > tolerance.channel) {
             ++result.mismatchedPixels;
-            out[0] = std::numeric_limits<std::uint8_t>::max();
-            out[1] = 0;
-            out[2] = 0;
+            ppa3d::core::spanAt(out, 0) = std::numeric_limits<std::uint8_t>::max();
+            ppa3d::core::spanAt(out, 1) = 0;
+            ppa3d::core::spanAt(out, 2) = 0;
         } else {
             const std::uint8_t gray = dimmedGray(want);
-            out[0] = gray;
-            out[1] = gray;
-            out[2] = gray;
+            ppa3d::core::spanAt(out, 0) = gray;
+            ppa3d::core::spanAt(out, 1) = gray;
+            ppa3d::core::spanAt(out, 2) = gray;
         }
-        out[3] = std::numeric_limits<std::uint8_t>::max();
+        ppa3d::core::spanAt(out, 3) = std::numeric_limits<std::uint8_t>::max();
     }
     const double allowed = tolerance.mismatchRatio * static_cast<double>(result.totalPixels);
     result.matches = static_cast<double>(result.mismatchedPixels) <= allowed;

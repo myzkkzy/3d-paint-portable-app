@@ -60,7 +60,7 @@ std::vector<std::byte> pattern(std::size_t size, std::uint8_t seed)
 {
     std::vector<std::byte> bytes(size);
     for (std::size_t i = 0; i < size; ++i) {
-        bytes[i] = static_cast<std::byte>(static_cast<std::uint8_t>((i * kPatternStep) + seed));
+        bytes.at(i) = static_cast<std::byte>(static_cast<std::uint8_t>((i * kPatternStep) + seed));
     }
     return bytes;
 }
@@ -362,7 +362,7 @@ TEST(VulkanUploadTest, UploadsBufferThroughStaging)
             ASSERT_TRUE(uploader.upload(buffer, expected));
             const std::vector<std::byte> part = pattern(kPartBytes, 4);
             ASSERT_TRUE(uploader.upload(buffer, part, kPartOffset));
-            std::memcpy(&expected[kPartOffset], part.data(), part.size());
+            std::memcpy(&expected.at(kPartOffset), part.data(), part.size());
             EXPECT_EQ(readback.read(buffer), expected);
             EXPECT_EQ(capture.find("via staging").size(), 2U);
         }
@@ -395,7 +395,7 @@ TEST(VulkanUploadTest, WritesHostVisibleBufferDirectly)
             ASSERT_TRUE(buffer.write(expected));
             const std::vector<std::byte> part = pattern(kPartBytes, 2);
             ASSERT_TRUE(buffer.write(part, kPartOffset));
-            std::memcpy(&expected[kPartOffset], part.data(), part.size());
+            std::memcpy(&expected.at(kPartOffset), part.data(), part.size());
             EXPECT_EQ(readback.read(buffer), expected);
 
             // 範囲外は書かない

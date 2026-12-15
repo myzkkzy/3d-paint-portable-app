@@ -378,10 +378,10 @@ constexpr std::uint32_t kSavedNextId = 7;
 std::optional<Document> restoreTwoSets()
 {
     std::vector<ppa3d::core::TextureSet> sets{restoredSet(0, {1, 4}), restoredSet(2, {})};
-    sets[0].layers[0].allocate(Channel::BaseColor);
-    sets[0].layers[0].setEnabled(Channel::BaseColor, false);
-    sets[0].layers[1].setBlendMode(BlendMode::Screen);
-    sets[0].activeLayer = LayerId{1};
+    sets.at(0).layers.at(0).allocate(Channel::BaseColor);
+    sets.at(0).layers.at(0).setEnabled(Channel::BaseColor, false);
+    sets.at(0).layers.at(1).setBlendMode(BlendMode::Screen);
+    sets.at(0).activeLayer = LayerId{1};
     return Document::restore(TextureResolution::Size1K, std::move(sets), kSavedNextId);
 }
 
@@ -396,9 +396,9 @@ TEST(DocumentTest, RestoreKeepsTheSavedStructure)
     EXPECT_EQ(restored->resolution(), TextureResolution::Size1K);
     EXPECT_EQ(restored->nextLayerId(), kSavedNextId);
     ASSERT_EQ(restored->textureSets().size(), 2U);
-    EXPECT_EQ(restored->textureSets()[1].materialIndex, 2U);
-    EXPECT_TRUE(restored->textureSets()[1].layers.empty());
-    EXPECT_EQ(restored->textureSets()[0].activeLayer, LayerId{1});
+    EXPECT_EQ(restored->textureSets().at(1).materialIndex, 2U);
+    EXPECT_TRUE(restored->textureSets().at(1).layers.empty());
+    EXPECT_EQ(restored->textureSets().at(0).activeLayer, LayerId{1});
 }
 
 TEST(DocumentTest, RestoreKeepsTheLayerSettings)
@@ -455,9 +455,9 @@ TEST(DocumentTest, ActiveTextureSetStartsAtTheFirstAndStaysInRange)
 TEST(DocumentTest, RestoreChecksTheActiveLayer)
 {
     std::vector<ppa3d::core::TextureSet> missing_active{restoredSet(0, {1}), restoredSet(1, {2})};
-    missing_active[0].activeLayer = LayerId{2}; // 別のテクスチャセットのレイヤー
+    missing_active.at(0).activeLayer = LayerId{2}; // 別のテクスチャセットのレイヤー
     EXPECT_FALSE(canRestore(std::move(missing_active), 3));
     std::vector<ppa3d::core::TextureSet> no_active{restoredSet(0, {1})};
-    no_active[0].activeLayer = LayerId{}; // 「無し」は受け付ける
+    no_active.at(0).activeLayer = LayerId{}; // 「無し」は受け付ける
     EXPECT_TRUE(canRestore(std::move(no_active), 2));
 }

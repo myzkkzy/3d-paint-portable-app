@@ -1,5 +1,7 @@
 #include "rhi/vulkan/GpuSelection.h"
 
+#include "core/SpanAt.h"
+
 namespace ppa3d::rhi::vk {
 
 namespace {
@@ -40,7 +42,8 @@ std::optional<std::size_t> chooseGpu(std::span<const GpuCandidate> candidates,
 {
     if (requested_index) {
         for (std::size_t i = 0; i < candidates.size(); ++i) {
-            if (candidates[i].index == *requested_index && candidates[i].suitable()) {
+            if (core::spanAt(candidates, i).index == *requested_index
+                && core::spanAt(candidates, i).suitable()) {
                 return i;
             }
         }
@@ -49,10 +52,10 @@ std::optional<std::size_t> chooseGpu(std::span<const GpuCandidate> candidates,
     std::optional<std::size_t> best;
     int best_priority = kPriorityUnsupported;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
-        const int priority = gpuPriority(candidates[i]);
+        const int priority = gpuPriority(core::spanAt(candidates, i));
         if (priority > best_priority
             || (priority > kPriorityUnsupported && priority == best_priority
-                && candidates[i].index < candidates[*best].index)) {
+                && core::spanAt(candidates, i).index < core::spanAt(candidates, *best).index)) {
             best = i;
             best_priority = priority;
         }

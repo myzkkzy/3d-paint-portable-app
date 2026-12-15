@@ -194,9 +194,10 @@ void expectOrthonormal(const Mesh& mesh)
 {
     ASSERT_EQ(mesh.tangents.size(), mesh.positions.size());
     for (std::size_t vertex = 0; vertex < mesh.tangents.size(); ++vertex) {
-        const glm::vec4& tangent = mesh.tangents[vertex];
+        const glm::vec4& tangent = mesh.tangents.at(vertex);
         EXPECT_NEAR(glm::length(glm::vec3(tangent)), 1.0F, kTolerance) << vertex;
-        EXPECT_NEAR(glm::dot(glm::vec3(tangent), mesh.normals[vertex]), 0.0F, kTolerance) << vertex;
+        EXPECT_NEAR(glm::dot(glm::vec3(tangent), mesh.normals.at(vertex)), 0.0F, kTolerance)
+            << vertex;
         EXPECT_EQ(std::abs(tangent.w), 1.0F) << vertex;
     }
 }
@@ -245,7 +246,7 @@ TEST(TangentsTest, SplitsVerticesOnMirroredUvSeam)
     for (std::size_t corner = 0; corner < mesh.indices.size(); ++corner) {
         const bool left = corner < kSeamIndices.size() / 2;
         EXPECT_TRUE(hasFrame(mesh,
-                             mesh.indices[corner],
+                             mesh.indices.at(corner),
                              {left ? 1.0F : -1.0F, 0.0F, 0.0F},
                              left ? 1.0F : -1.0F,
                              texture_up))
@@ -253,9 +254,9 @@ TEST(TangentsTest, SplitsVerticesOnMirroredUvSeam)
     }
     // 分けた頂点も、位置・法線・UV は元のまま（辺の上）
     for (std::size_t vertex = kSeamPositions.size(); vertex < mesh.vertexCount(); ++vertex) {
-        EXPECT_EQ(mesh.positions[vertex].x, kSeamX) << vertex;
-        EXPECT_EQ(mesh.uvs[vertex].x, kSeamX) << vertex;
-        EXPECT_EQ(mesh.normals[vertex], kUp) << vertex;
+        EXPECT_EQ(mesh.positions.at(vertex).x, kSeamX) << vertex;
+        EXPECT_EQ(mesh.uvs.at(vertex).x, kSeamX) << vertex;
+        EXPECT_EQ(mesh.normals.at(vertex), kUp) << vertex;
     }
 }
 
@@ -270,7 +271,7 @@ TEST(TangentsTest, MatchesEastAndNorthOnSphere)
         for (int segment = 1; segment < kSegments; ++segment) {
             const std::uint32_t vertex = sphereVertex(ring, segment);
             const glm::vec3 east = eastAt(segment);
-            const glm::vec3 north = glm::cross(mesh.normals[vertex], east);
+            const glm::vec3 north = glm::cross(mesh.normals.at(vertex), east);
             EXPECT_TRUE(hasFrame(mesh, vertex, east, 1.0F, north)) << ring << ", " << segment;
         }
     }

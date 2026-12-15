@@ -1,6 +1,7 @@
 #include "core/Tangents.h"
 
 #include "core/Mesh.h"
+#include "core/SpanAt.h"
 
 #include <mikktspace.h>
 
@@ -50,7 +51,7 @@ std::size_t cornerOf(int face, int corner)
 
 std::uint32_t vertexOf(const SMikkTSpaceContext* context, int face, int corner)
 {
-    return contextOf(context).mesh->indices[cornerOf(face, corner)];
+    return contextOf(context).mesh->indices.at(cornerOf(face, corner));
 }
 
 int getNumFaces(const SMikkTSpaceContext* context)
@@ -66,42 +67,45 @@ int getNumVerticesOfFace(const SMikkTSpaceContext* /*context*/, const int /*face
 void writeVec3(float* out, const glm::vec3& value)
 {
     const std::span<float, 3> values(out, 3);
-    values[0] = value.x;
-    values[1] = value.y;
-    values[2] = value.z;
+    core::spanAt(values, 0) = value.x;
+    core::spanAt(values, 1) = value.y;
+    core::spanAt(values, 2) = value.z;
 }
 
 void getPosition(const SMikkTSpaceContext* context, float* out, const int face, const int corner)
 {
-    writeVec3(out, contextOf(context).mesh->positions[vertexOf(context, face, corner)]);
+    writeVec3(out, contextOf(context).mesh->positions.at(vertexOf(context, face, corner)));
 }
 
 void getNormal(const SMikkTSpaceContext* context, float* out, const int face, const int corner)
 {
-    writeVec3(out, contextOf(context).mesh->normals[vertexOf(context, face, corner)]);
+    writeVec3(out, contextOf(context).mesh->normals.at(vertexOf(context, face, corner)));
 }
 
 /// MikkTSpace は UV を左下原点（OpenGL・Blender）で扱う。Mesh の UV は左上原点なので v を反転して渡す。
 /// 反転しないと w の符号が逆になり、法線マップの緑（上向き）が下を向く
 void getTexCoord(const SMikkTSpaceContext* context, float* out, const int face, const int corner)
 {
-    const glm::vec2 tex_coord = contextOf(context).mesh->uvs[vertexOf(context, face, corner)];
+    const glm::vec2 tex_coord = contextOf(context).mesh->uvs.at(vertexOf(context, face, corner));
     const std::span<float, 2> values(out, 2);
-    values[0] = tex_coord.x;
-    values[1] = 1.0F - tex_coord.y;
+    core::spanAt(values, 0) = tex_coord.x;
+    core::spanAt(values, 1) = 1.0F - tex_coord.y;
 }
 
-void setTSpaceBasic(const SMikkTSpaceContext* context,
-                    const float* tangent,
-                    const float sign,
-                    const int face,
-                    const int corner)
+void setTSpaceBasic(
+    const SMikkTSpaceContext* context,
+    const float* tangent,
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): MikkTSpace のコールバックの形で決まっている
+    const float sign,
+    const int face,
+    const int corner)
 {
     const std::span<const float, 3> values(tangent, 3);
-    contextOf(context).cornerTangents[cornerOf(face, corner)] = glm::vec4(values[0],
-                                                                          values[1],
-                                                                          values[2],
-                                                                          sign);
+    glm::vec4& corner_tangent = contextOf(context).cornerTangents.at(cornerOf(face, corner));
+    corner_tangent = glm::vec4(core::spanAt(values, 0),
+                               core::spanAt(values, 1),
+                               core::spanAt(values, 2),
+                               sign);
 }
 
 /// 法線に直交する、適当な向きのタンジェント（タンジェントが決まらない頂点に使う）
@@ -124,9 +128,9 @@ bool isUsable(const glm::vec4& tangent)
 std::uint32_t duplicateVertex(Mesh& mesh, std::uint32_t vertex, const glm::vec4& tangent)
 {
     const auto index = static_cast<std::uint32_t>(mesh.positions.size());
-    const glm::vec3 position = mesh.positions[vertex];
-    const glm::vec3 normal = mesh.normals[vertex];
-    const glm::vec2 tex_coord = mesh.uvs[vertex];
+    const glm::vec3 position = mesh.positions.at(vertex);
+    const glm::vec3 normal = mesh.normals.at(vertex);
+    const glm::vec2 tex_coord = mesh.uvs.at(vertex);
     mesh.positions.push_back(position);
     mesh.normals.push_back(normal);
     mesh.uvs.push_back(tex_coord);
@@ -142,30 +146,30 @@ void assignTangents(Mesh& mesh, const std::vector<glm::vec4>& corner_tangents)
     // 頂点ごとに、これまでに使ったタンジェントと、それを持つ頂点の番号
     std::vector<std::vector<std::pair<glm::vec4, std::uint32_t>>> variants(vertex_count);
     for (std::size_t corner = 0; corner < mesh.indices.size(); ++corner) {
-        const std::uint32_t vertex = mesh.indices[corner];
-        const glm::vec4 tangent = isUsable(corner_tangents[corner])
-                                      ? corner_tangents[corner]
-                                      : fallbackTangent(mesh.normals[vertex]);
-        auto& used = variants[vertex];
+        const std::uint32_t vertex = mesh.indices.at(corner);
+        const glm::vec4 tangent = isUsable(corner_tangents.at(corner))
+                                      ? corner_tangents.at(corner)
+                                      : fallbackTangent(mesh.normals.at(vertex));
+        auto& used = variants.at(vertex);
         // MikkTSpace は同じ頂点・同じグループの角に同じ値を書くので、そのまま比べてよい
         const auto found = std::ranges::find_if(used, [&](const auto& variant) {
             return variant.first == tangent;
         });
         if (found != used.end()) {
-            mesh.indices[corner] = found->second;
+            mesh.indices.at(corner) = found->second;
         } else if (used.empty()) {
-            mesh.tangents[vertex] = tangent;
+            mesh.tangents.at(vertex) = tangent;
             used.emplace_back(tangent, vertex);
         } else {
             const std::uint32_t copy = duplicateVertex(mesh, vertex, tangent);
             used.emplace_back(tangent, copy);
-            mesh.indices[corner] = copy;
+            mesh.indices.at(corner) = copy;
         }
     }
     // どの三角形にも使われない頂点
     for (std::size_t vertex = 0; vertex < vertex_count; ++vertex) {
-        if (variants[vertex].empty()) {
-            mesh.tangents[vertex] = fallbackTangent(mesh.normals[vertex]);
+        if (variants.at(vertex).empty()) {
+            mesh.tangents.at(vertex) = fallbackTangent(mesh.normals.at(vertex));
         }
     }
 }

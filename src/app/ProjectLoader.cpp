@@ -67,7 +67,7 @@ void ProjectLoader::step()
         finish(Outcome::Loaded);
         return;
     }
-    const LayerImageRef target = m_images[m_current];
+    const LayerImageRef target = m_images.at(m_current);
     try {
         m_decoding = std::async(std::launch::async, [reader = m_reader.get(), target] {
             Decoded decoded;
@@ -84,7 +84,7 @@ void ProjectLoader::step()
 
 void ProjectLoader::upload()
 {
-    const LayerImageRef target = m_images[m_current];
+    const LayerImageRef target = m_images.at(m_current);
     try {
         const Decoded decoded = m_decoding.get();
         if (!decoded.error.ok()) {

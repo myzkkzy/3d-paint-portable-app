@@ -162,7 +162,7 @@ TEST(LayerPanelTest, CheckingARowTogglesVisibility)
     Signals events(panel);
     listOf(panel).item(0)->setCheckState(Qt::Checked);
     ASSERT_EQ(events.visibility.size(), 1U);
-    EXPECT_EQ(events.visibility[0], std::make_pair(kTop, true));
+    EXPECT_EQ(events.visibility.at(0), std::make_pair(kTop, true));
     // 名前やアイコンを変えただけでは出さない
     listOf(panel).item(0)->setText("Renamed");
     EXPECT_EQ(events.visibility.size(), 1U);
@@ -179,7 +179,7 @@ TEST(LayerPanelTest, EditingANameRenamesTheLayer)
     // 前後の空白は除く
     top->setText("  Skin  ");
     ASSERT_EQ(events.renamed.size(), 1U);
-    EXPECT_EQ(events.renamed[0], std::make_pair(kTop, QString("Skin")));
+    EXPECT_EQ(events.renamed.at(0), std::make_pair(kTop, QString("Skin")));
     EXPECT_EQ(top->text(), "Skin");
     // 空の名前・同じ名前にはしない（元の名前に戻す）
     top->setText("   ");
@@ -196,8 +196,8 @@ TEST(LayerPanelTest, UpdatingTheSameLayersKeepsTheRows)
     panel.setLayers(twoRows(), kBottom);
     const QListWidgetItem* top = listOf(panel).item(0);
     std::vector<LayerRow> rows = twoRows();
-    rows[1].name = "Skin";
-    rows[1].visible = true;
+    rows.at(1).name = "Skin";
+    rows.at(1).visible = true;
     panel.setLayers(rows, kTop);
     EXPECT_EQ(listOf(panel).item(0), top);
     EXPECT_EQ(top->text(), "Skin");
@@ -205,7 +205,7 @@ TEST(LayerPanelTest, UpdatingTheSameLayersKeepsTheRows)
     EXPECT_EQ(panel.selectedLayer(), kTop);
 
     // 並びが変われば作り直す
-    std::swap(rows[0], rows[1]);
+    std::swap(rows.at(0), rows.at(1));
     panel.setLayers(rows, kTop);
     EXPECT_EQ(listOf(panel).item(0)->text(), "Bottom");
     EXPECT_EQ(listOf(panel).item(1)->text(), "Skin");
@@ -222,18 +222,18 @@ TEST(LayerPanelTest, DraggingARowMovesTheLayer)
     // 一番上の行（Top）を一番下へ：ドキュメントの位置は 0（一番下）
     ASSERT_TRUE(model->moveRow(QModelIndex(), 0, QModelIndex(), 2));
     ASSERT_EQ(events.moved.size(), 1U);
-    EXPECT_EQ(events.moved[0], std::make_pair(kTop, std::size_t{0}));
+    EXPECT_EQ(events.moved.at(0), std::make_pair(kTop, std::size_t{0}));
     // 一番下の行（Top）を一番上へ：位置は 1（一番上）
     ASSERT_TRUE(model->moveRow(QModelIndex(), 1, QModelIndex(), 0));
     ASSERT_EQ(events.moved.size(), 2U);
-    EXPECT_EQ(events.moved[1], std::make_pair(kTop, std::size_t{1}));
+    EXPECT_EQ(events.moved.at(1), std::make_pair(kTop, std::size_t{1}));
 }
 
 TEST(LayerPanelTest, LockFollowsTheSelectionAndCommitsOnChange)
 {
     LayerPanel panel;
     std::vector<LayerRow> rows = twoRows();
-    rows[1].locked = true; // Top
+    rows.at(1).locked = true; // Top
     panel.setLayers(rows, kTop);
     Signals events(panel);
     auto& lock = *panel.findChild<QCheckBox*>("layerLock");
@@ -245,7 +245,7 @@ TEST(LayerPanelTest, LockFollowsTheSelectionAndCommitsOnChange)
     EXPECT_TRUE(events.locks.empty());
     lock.setChecked(true);
     ASSERT_EQ(events.locks.size(), 1U);
-    EXPECT_EQ(events.locks[0], std::make_pair(kBottom, true));
+    EXPECT_EQ(events.locks.at(0), std::make_pair(kBottom, true));
 
     panel.setLayers({}, LayerId{});
     EXPECT_FALSE(lock.isEnabled());
@@ -266,12 +266,12 @@ TEST(LayerPanelTest, DraggingTheSliderCommitsOnce)
     slider.setSliderDown(false); // 離す
 
     ASSERT_EQ(events.previewed.size(), 2U);
-    EXPECT_EQ(events.previewed[0].first, kBottom);
-    EXPECT_FLOAT_EQ(events.previewed[1].second, 0.3F);
+    EXPECT_EQ(events.previewed.at(0).first, kBottom);
+    EXPECT_FLOAT_EQ(events.previewed.at(1).second, 0.3F);
     // 履歴に入れるのは離したときの 1 回だけ
     ASSERT_EQ(events.changed.size(), 1U);
-    EXPECT_EQ(events.changed[0].first, kBottom);
-    EXPECT_FLOAT_EQ(events.changed[0].second, 0.3F);
+    EXPECT_EQ(events.changed.at(0).first, kBottom);
+    EXPECT_FLOAT_EQ(events.changed.at(0).second, 0.3F);
     EXPECT_EQ(spinOf(panel).value(), 30);
 }
 
@@ -286,8 +286,8 @@ TEST(LayerPanelTest, KeyboardAndSpinBoxChangesCommitEachTime)
     spinOf(panel).setValue(kSpinPercent);
     EXPECT_TRUE(events.previewed.empty());
     ASSERT_EQ(events.changed.size(), 2U);
-    EXPECT_FLOAT_EQ(events.changed[0].second, 0.6F);
-    EXPECT_FLOAT_EQ(events.changed[1].second, 0.25F);
+    EXPECT_FLOAT_EQ(events.changed.at(0).second, 0.6F);
+    EXPECT_FLOAT_EQ(events.changed.at(1).second, 0.25F);
     EXPECT_EQ(sliderOf(panel).value(), 25);
 }
 
@@ -329,7 +329,7 @@ TEST(LayerPanelTest, BlendModeFollowsTheSelectionAndCommitsOnChange)
     // #92、ADR-056。並びは core::BlendMode の順
     using ppa3d::core::BlendMode;
     std::vector<LayerRow> rows = twoRows();
-    rows[1].blendMode = BlendMode::Screen;
+    rows.at(1).blendMode = BlendMode::Screen;
     LayerPanel panel;
     Signals events(panel);
     panel.setLayers(rows, kBottom);
@@ -345,7 +345,7 @@ TEST(LayerPanelTest, BlendModeFollowsTheSelectionAndCommitsOnChange)
 
     blend.setCurrentIndex(static_cast<int>(BlendMode::Overlay));
     ASSERT_EQ(events.modes.size(), 1U);
-    EXPECT_EQ(events.modes[0], std::make_pair(kTop, BlendMode::Overlay));
+    EXPECT_EQ(events.modes.at(0), std::make_pair(kTop, BlendMode::Overlay));
 
     panel.setLayers({}, LayerId{});
     EXPECT_FALSE(blend.isEnabled());

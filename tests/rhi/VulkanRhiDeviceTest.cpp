@@ -249,7 +249,7 @@ TEST(VulkanRhiDeviceTest, ReadsBackATextureWithoutWaiting)
         ASSERT_TRUE(texture.valid());
         std::vector<std::byte> sent(std::size_t{kWidth} * kHeight * 4);
         for (std::size_t i = 0; i < sent.size(); ++i) {
-            sent[i] = static_cast<std::byte>(i);
+            sent.at(i) = static_cast<std::byte>(i);
         }
         ASSERT_TRUE(rhi.uploadTexture(texture, sent));
 

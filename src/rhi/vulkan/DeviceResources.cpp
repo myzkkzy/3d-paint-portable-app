@@ -2,6 +2,7 @@
 //   リソースは既存の RAII の型（Buffer・Texture など）で作り、種類ごとのプールに入れてハンドルを返す。
 
 #include "core/Log.h"
+#include "core/SpanAt.h"
 #include "rhi/InitError.h"
 #include "rhi/vulkan/Convert.h"
 #include "rhi/vulkan/Device.h"
@@ -379,7 +380,7 @@ GpuMemoryStatus Device::memoryStatus() const
     vmaGetHeapBudgets(m_allocator, budgets.data());
     const auto heaps = std::span(properties->memoryHeaps).first(properties->memoryHeapCount);
     for (std::size_t i = 0; i < heaps.size(); ++i) {
-        if ((heaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+        if ((core::spanAt(heaps, i).flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
             continue;
         }
         status.usedBytes += budgets.at(i).usage;

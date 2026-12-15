@@ -217,8 +217,8 @@ TEST(UvCheckTest, ReportsMirroredHalvesAsOverlap)
     addQuad(mesh, rect({0.0F, 0.0F}, {kHalf, 1.0F}));
     addQuad(mesh, rect({0.0F, 0.0F}, {kHalf, 1.0F}));
     for (std::size_t vertex = 4; vertex < mesh.uvs.size(); ++vertex) {
-        mesh.uvs[vertex].x = kHalf - mesh.uvs[vertex].x; // 右半分は U が逆向き
-        mesh.positions[vertex].x += 1.0F;
+        mesh.uvs.at(vertex).x = kHalf - mesh.uvs.at(vertex).x; // 右半分は U が逆向き
+        mesh.positions.at(vertex).x += 1.0F;
     }
     finish(mesh);
 

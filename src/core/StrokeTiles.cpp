@@ -92,16 +92,16 @@ std::vector<ScreenVertex> projectVertices(const Mesh& mesh,
     const glm::vec2 size(extent);
     std::vector<ScreenVertex> vertices(mesh.positions.size());
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-        const glm::vec4 clip = view_projection * glm::vec4(mesh.positions[i], 1.0F);
+        const glm::vec4 clip = view_projection * glm::vec4(mesh.positions.at(i), 1.0F);
         if (!(clip.w > kMinClipW)) { // NaN も後ろとみなす
-            vertices[i].behind = true;
+            vertices.at(i).behind = true;
             continue;
         }
         // shaders/paint.frag と同じ式（NDC の y は下向き）
         const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-        vertices[i].pixel = ((ndc * kHalf) + kHalf) * size;
-        vertices[i].behind = !std::isfinite(vertices[i].pixel.x)
-                             || !std::isfinite(vertices[i].pixel.y);
+        vertices.at(i).pixel = ((ndc * kHalf) + kHalf) * size;
+        vertices.at(i).behind = !std::isfinite(vertices.at(i).pixel.x)
+                                || !std::isfinite(vertices.at(i).pixel.y);
     }
     return vertices;
 }
@@ -132,14 +132,14 @@ bool touchesCoverage(const Corners& corners,
                      const CoverageSums& sums)
 {
     if (std::ranges::any_of(corners,
-                            [&](std::uint32_t vertex) { return vertices[vertex].behind; })) {
+                            [&](std::uint32_t vertex) { return vertices.at(vertex).behind; })) {
         return true;
     }
-    glm::vec2 min = vertices[corners[0]].pixel;
+    glm::vec2 min = vertices.at(corners.at(0)).pixel;
     glm::vec2 max = min;
     for (const std::uint32_t vertex : corners) {
-        min = glm::min(min, vertices[vertex].pixel);
-        max = glm::max(max, vertices[vertex].pixel);
+        min = glm::min(min, vertices.at(vertex).pixel);
+        max = glm::max(max, vertices.at(vertex).pixel);
     }
     return sums.any(min, max);
 }
@@ -150,11 +150,11 @@ void markUvTiles(const Corners& corners,
                  const TileGrid& grid,
                  std::vector<std::uint8_t>& touched)
 {
-    glm::vec2 uv_min = uvs[corners[0]];
+    glm::vec2 uv_min = uvs.at(corners.at(0));
     glm::vec2 uv_max = uv_min;
     for (const std::uint32_t vertex : corners) {
-        uv_min = glm::min(uv_min, uvs[vertex]);
-        uv_max = glm::max(uv_max, uvs[vertex]);
+        uv_min = glm::min(uv_min, uvs.at(vertex));
+        uv_max = glm::max(uv_max, uvs.at(vertex));
     }
     const auto size = static_cast<float>(grid.textureSize);
     const glm::vec2 texel_min = (uv_min * size) - kUvMarginTexels;
@@ -168,7 +168,7 @@ void markUvTiles(const Corners& corners,
     const glm::uvec2 last = grid.tileOf(texel_max);
     for (std::uint32_t row = first.y; row <= last.y; ++row) {
         for (std::uint32_t column = first.x; column <= last.x; ++column) {
-            touched[(static_cast<std::size_t>(row) * grid.perSide) + column] = 1;
+            touched.at((static_cast<std::size_t>(row) * grid.perSide) + column) = 1;
         }
     }
 }
@@ -237,7 +237,7 @@ bool ScreenCoverage::marked(glm::uvec2 cell) const noexcept
     if (cell.x >= m_cells.x || cell.y >= m_cells.y) {
         return false;
     }
-    return m_flags[(static_cast<std::size_t>(cell.y) * m_cells.x) + cell.x] != 0;
+    return m_flags.at((static_cast<std::size_t>(cell.y) * m_cells.x) + cell.x) != 0;
 }
 
 std::vector<std::uint32_t> strokeTiles(const Mesh& mesh,
@@ -266,7 +266,9 @@ std::vector<std::uint32_t> strokeTiles(const Mesh& mesh,
         const std::size_t end = std::min<std::size_t>(submesh.firstIndex + submesh.indexCount,
                                                       mesh.indices.size());
         for (std::size_t i = submesh.firstIndex; i + 2 < end; i += 3) {
-            const Corners corners{mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]};
+            const Corners corners{mesh.indices.at(i),
+                                  mesh.indices.at(i + 1),
+                                  mesh.indices.at(i + 2)};
             const bool valid = std::ranges::none_of(corners, [&](std::uint32_t vertex) {
                 return vertex >= vertices.size();
             });
@@ -277,7 +279,7 @@ std::vector<std::uint32_t> strokeTiles(const Mesh& mesh,
     }
     std::vector<std::uint32_t> tiles;
     for (std::size_t tile = 0; tile < touched.size(); ++tile) {
-        if (touched[tile] != 0) {
+        if (touched.at(tile) != 0) {
             tiles.push_back(static_cast<std::uint32_t>(tile));
         }
     }

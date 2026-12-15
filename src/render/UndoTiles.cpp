@@ -114,7 +114,7 @@ void UndoTiles::recordAfter(rhi::CommandList& commands, std::size_t slot, rhi::T
     if (slot >= m_open.size()) {
         return;
     }
-    const TileSet& set = m_open[slot];
+    const TileSet& set = m_open.at(slot);
     commands.copyTextureToBuffer(source, set.after, set.regions);
 }
 

@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/PathText.h"
+#include "core/SpanAt.h"
 #include "core/Tangents.h"
 #include "io/IImporter.h"
 
@@ -181,7 +182,7 @@ std::vector<MeshInstance> collectInstances(const aiScene& scene, const glm::mat4
         const auto [node, transform] = pending.back();
         pending.pop_back();
         for (const unsigned int index : view(node->mMeshes, node->mNumMeshes)) {
-            const aiMesh* mesh = index < meshes.size() ? meshes[index] : nullptr;
+            const aiMesh* mesh = index < meshes.size() ? core::spanAt(meshes, index) : nullptr;
             if (mesh != nullptr && hasTriangles(*mesh)) {
                 instances.push_back({.mesh = mesh, .transform = transform});
             }
@@ -213,15 +214,19 @@ void appendInstance(const MeshInstance& instance, bool with_uvs, core::Mesh& mes
     const auto uvs = view(source.mTextureCoords[0],
                           source.mTextureCoords[0] != nullptr ? source.mNumVertices : 0);
     for (std::size_t i = 0; i < positions.size(); ++i) {
-        const aiVector3D& position = positions[i];
+        const aiVector3D& position = core::spanAt(positions, i);
         mesh.positions.emplace_back(instance.transform
                                     * glm::vec4(position.x, position.y, position.z, 1.0F));
-        mesh.normals.push_back(
-            normals.empty()
-                ? kFallbackNormal
-                : unitNormal(normal_matrix * glm::vec3(normals[i].x, normals[i].y, normals[i].z)));
+        mesh.normals.push_back(normals.empty()
+                                   ? kFallbackNormal
+                                   : unitNormal(normal_matrix
+                                                * glm::vec3(core::spanAt(normals, i).x,
+                                                            core::spanAt(normals, i).y,
+                                                            core::spanAt(normals, i).z)));
         if (with_uvs) {
-            mesh.uvs.push_back(uvs.empty() ? glm::vec2(0.0F) : glm::vec2(uvs[i].x, uvs[i].y));
+            mesh.uvs.push_back(uvs.empty()
+                                   ? glm::vec2(0.0F)
+                                   : glm::vec2(core::spanAt(uvs, i).x, core::spanAt(uvs, i).y));
         }
     }
     for (const aiFace& face : view(source.mFaces, source.mNumFaces)) {
@@ -229,9 +234,9 @@ void appendInstance(const MeshInstance& instance, bool with_uvs, core::Mesh& mes
             continue; // SortByPType で三角形と点・線は別のメッシュに分けてある
         }
         const auto corners = view(face.mIndices, face.mNumIndices);
-        mesh.indices.push_back(base + corners[0]);
-        mesh.indices.push_back(base + corners[mirrored ? 2 : 1]);
-        mesh.indices.push_back(base + corners[mirrored ? 1 : 2]);
+        mesh.indices.push_back(base + core::spanAt(corners, 0));
+        mesh.indices.push_back(base + core::spanAt(corners, mirrored ? 2 : 1));
+        mesh.indices.push_back(base + core::spanAt(corners, mirrored ? 1 : 2));
     }
 }
 
@@ -301,7 +306,7 @@ ImportResult convertScene(const aiScene& scene, float meters_per_unit)
             continue;
         }
         const aiMaterial* source_material = material < source_materials.size()
-                                                ? source_materials[material]
+                                                ? core::spanAt(source_materials, material)
                                                 : nullptr;
         model.materials.push_back(source_material != nullptr ? convertMaterial(*source_material)
                                                              : defaultMaterial());

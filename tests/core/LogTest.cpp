@@ -63,8 +63,12 @@ public:
     }
     ~TempDir()
     {
-        std::error_code error;
-        std::filesystem::remove_all(m_path, error);
+        try {
+            std::error_code error;
+            std::filesystem::remove_all(m_path, error);
+            // NOLINTNEXTLINE(bugprone-empty-catch): デストラクタから例外を出さない。消せなくてもテストは続ける
+        } catch (...) {
+        }
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
@@ -108,10 +112,10 @@ TEST(Log, FiltersByLevel)
     corelog::critical("test", "critical");
 
     ASSERT_EQ(entries.size(), 4U);
-    EXPECT_EQ(entries[0].level, LogLevel::Info);
-    EXPECT_EQ(entries[1].level, LogLevel::Warning);
-    EXPECT_EQ(entries[2].level, LogLevel::Error);
-    EXPECT_EQ(entries[3].level, LogLevel::Critical);
+    EXPECT_EQ(entries.at(0).level, LogLevel::Info);
+    EXPECT_EQ(entries.at(1).level, LogLevel::Warning);
+    EXPECT_EQ(entries.at(2).level, LogLevel::Error);
+    EXPECT_EQ(entries.at(3).level, LogLevel::Critical);
 }
 
 TEST(Log, OffDisablesEverything)
@@ -130,8 +134,8 @@ TEST(Log, FormatsMessageAndKeepsCategory)
     corelog::info("vulkan", "API {}.{} on {}", 1, 3, "GPU");
 
     ASSERT_EQ(entries.size(), 1U);
-    EXPECT_EQ(entries[0].category, "vulkan");
-    EXPECT_EQ(entries[0].message, "API 1.3 on GPU");
+    EXPECT_EQ(entries.at(0).category, "vulkan");
+    EXPECT_EQ(entries.at(0).message, "API 1.3 on GPU");
 }
 
 TEST(Log, StopsAfterSessionEnds)
@@ -144,7 +148,7 @@ TEST(Log, StopsAfterSessionEnds)
     corelog::info("test", "outside");
     EXPECT_FALSE(ppa3d::core::shouldLog(LogLevel::Critical));
     ASSERT_EQ(entries.size(), 1U);
-    EXPECT_EQ(entries[0].message, "inside");
+    EXPECT_EQ(entries.at(0).message, "inside");
 }
 
 TEST(Log, OnlyOneSessionAtATime)
@@ -188,6 +192,6 @@ TEST(Log, ContinuesWhenFileCannotBeOpened)
 
     EXPECT_FALSE(session.fileEnabled());
     ASSERT_EQ(entries.size(), 1U);
-    EXPECT_EQ(entries[0].level, LogLevel::Warning);
-    EXPECT_EQ(entries[0].category, "log");
+    EXPECT_EQ(entries.at(0).level, LogLevel::Warning);
+    EXPECT_EQ(entries.at(0).category, "log");
 }
