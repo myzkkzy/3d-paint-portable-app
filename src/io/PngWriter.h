@@ -41,7 +41,7 @@ struct PngSource
 {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    /// 1 画素の値の数。1（グレー）か 4（RGBA）
+    /// 1 画素の値の数。1（グレー）、2（グレーとアルファ）、4（RGBA）のどれか
     std::uint32_t components = 4;
     std::span<const std::uint8_t> pixels;
     /// 色が sRGB であることをファイルに記録する（sRGB チャンク）
@@ -57,7 +57,7 @@ struct PngSource16
 {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    /// 1 画素の値の数。1（グレー）か 4（RGBA）
+    /// 1 画素の値の数。1（グレー）、2（グレーとアルファ）、4（RGBA）のどれか
     std::uint32_t components = 4;
     std::span<const std::uint16_t> pixels;
     /// 色が sRGB であることをファイルに記録する（sRGB チャンク）。高さなど色でない値では付けない

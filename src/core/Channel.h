@@ -40,13 +40,16 @@ inline constexpr std::array<Channel, kChannelCount> kChannels{
     return static_cast<std::size_t>(channel);
 }
 
-/// テクスチャの形式（ADR-012）
+/// テクスチャの形式（ADR-012、ADR-069）。どの形式も、塗っていない所を表す不透明度を持つ
 enum class ChannelFormat : std::uint8_t {
-    Rgba8Srgb,  ///< ベースカラー。サンプリングでリニアに、書き込みで sRGB に変わる
-    R8Unorm,    ///< ラフネス・メタリック
-    R16Unorm,   ///< 高さ（8bit では段差が出るため）
-    Rgba8Unorm, ///< 法線（タンジェント空間。0〜1 に詰めた値。ADR-013）
+    Rgba8Srgb,  ///< ベースカラー。サンプリングでリニアに、書き込みで sRGB に変わる。A は不透明度
+    Rg8Unorm,   ///< ラフネス・メタリック。R は値、G は不透明度
+    Rg16Unorm,  ///< 高さ（8bit では段差が出るため）。R は値、G は不透明度
+    Rgba8Unorm, ///< 法線（タンジェント空間。0〜1 に詰めた値。ADR-013）。A は不透明度
 };
+
+/// 形式の数
+inline constexpr std::size_t kChannelFormatCount = 4;
 
 /// チャンネルのテクスチャの形式
 [[nodiscard]] ChannelFormat channelFormat(Channel channel) noexcept;

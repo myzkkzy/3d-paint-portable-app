@@ -102,13 +102,13 @@ testing::AssertionResult hasOneEmptyActiveLayer(const TextureSet& set)
 TEST(ChannelTest, FormatsFollowAdr012)
 {
     EXPECT_EQ(channelFormat(Channel::BaseColor), ChannelFormat::Rgba8Srgb);
-    EXPECT_EQ(channelFormat(Channel::Roughness), ChannelFormat::R8Unorm);
-    EXPECT_EQ(channelFormat(Channel::Metallic), ChannelFormat::R8Unorm);
-    EXPECT_EQ(channelFormat(Channel::Height), ChannelFormat::R16Unorm);
+    EXPECT_EQ(channelFormat(Channel::Roughness), ChannelFormat::Rg8Unorm);
+    EXPECT_EQ(channelFormat(Channel::Metallic), ChannelFormat::Rg8Unorm);
+    EXPECT_EQ(channelFormat(Channel::Height), ChannelFormat::Rg16Unorm);
     EXPECT_EQ(channelFormat(Channel::Normal), ChannelFormat::Rgba8Unorm);
     EXPECT_EQ(bytesPerTexel(ChannelFormat::Rgba8Srgb), 4U);
-    EXPECT_EQ(bytesPerTexel(ChannelFormat::R8Unorm), 1U);
-    EXPECT_EQ(bytesPerTexel(ChannelFormat::R16Unorm), 2U);
+    EXPECT_EQ(bytesPerTexel(ChannelFormat::Rg8Unorm), 2U);
+    EXPECT_EQ(bytesPerTexel(ChannelFormat::Rg16Unorm), 4U);
     EXPECT_EQ(bytesPerTexel(ChannelFormat::Rgba8Unorm), 4U);
 }
 
@@ -305,13 +305,13 @@ TEST(DocumentTest, AllocateOnlyUsedChannels)
     // 1K の RGBA8 は 4MiB
     EXPECT_EQ(document.allocatedTextureBytes(), 4 * kMebibyte);
 
-    // ラフネス（R8）を足すと 1MiB 増える
+    // ラフネス（RG8。値と不透明度）を足すと 2MiB 増える
     layer.allocate(Channel::Roughness);
-    EXPECT_EQ(document.allocatedTextureBytes(), (4 * kMebibyte) + kMebibyte);
+    EXPECT_EQ(document.allocatedTextureBytes(), (4 * kMebibyte) + (2 * kMebibyte));
 
     layer.release(Channel::BaseColor);
     EXPECT_FALSE(layer.isAllocated(Channel::BaseColor));
-    EXPECT_EQ(document.allocatedTextureBytes(), textureBytes(TextureResolution::Size1K, 1, false));
+    EXPECT_EQ(document.allocatedTextureBytes(), textureBytes(TextureResolution::Size1K, 2, false));
 }
 
 TEST(DocumentTest, ChannelCanBeDisabled)

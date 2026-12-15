@@ -31,6 +31,7 @@ enum class Format : std::uint8_t {
     R8Unorm,
     R8G8Unorm,
     R16Unorm,
+    R16G16Unorm,
     R8G8B8A8Unorm,
     R8G8B8A8Srgb,
     B8G8R8A8Unorm,

@@ -970,6 +970,7 @@ TEST(PaintStrokeTest, OpeningUploadsTheLayerTextureAsItIs)
     const ppa3d::core::LayerId layer = scene.document().textureSets().at(0).activeLayer;
     scene.document().findLayer(layer)->allocate(Channel::BaseColor);
     scene.document().findLayer(layer)->allocate(Channel::Roughness);
+    scene.document().findLayer(layer)->allocate(Channel::Height);
     const std::uint32_t size = scene.paintTextures().documentTextureSize();
     const auto make_image = [size](Channel channel, std::uint8_t red) {
         ppa3d::core::TextureImage image{.format = ppa3d::core::channelFormat(channel),
@@ -991,8 +992,15 @@ TEST(PaintStrokeTest, OpeningUploadsTheLayerTextureAsItIs)
     constexpr std::uint8_t kRoughness = 77;
     const ppa3d::core::TextureImage base_color = make_image(Channel::BaseColor, kSrgbHalf);
     const ppa3d::core::TextureImage roughness = make_image(Channel::Roughness, kRoughness);
+    // 高さ（RG16。ADR-069）はバイトごとに値を変え、16bit の値と不透明度がそのまま残るか確かめる
+    ppa3d::core::TextureImage height = make_image(Channel::Height, 0);
+    constexpr std::size_t kByteStep = 7;
+    for (std::size_t i = 0; i < height.pixels.size(); ++i) {
+        height.pixels.at(i) = static_cast<std::uint8_t>(i * kByteStep);
+    }
     ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, Channel::BaseColor, base_color));
     ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, Channel::Roughness, roughness));
+    ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, Channel::Height, height));
     // 形式・大きさが違う画像、ドキュメントに無いレイヤーは送らない
     EXPECT_FALSE(scene.paintTextures().uploadLayer(layer, Channel::BaseColor, roughness));
     ppa3d::core::TextureImage small = base_color;
@@ -1008,6 +1016,9 @@ TEST(PaintStrokeTest, OpeningUploadsTheLayerTextureAsItIs)
     const ppa3d::render::LayerRead read_roughness = scene.readLayer(layer, Channel::Roughness);
     ASSERT_EQ(read_roughness.status, ReadbackStatus::Ready);
     EXPECT_EQ(read_roughness.image.pixels, roughness.pixels);
+    const ppa3d::render::LayerRead read_height = scene.readLayer(layer, Channel::Height);
+    ASSERT_EQ(read_height.status, ReadbackStatus::Ready);
+    EXPECT_EQ(read_height.image.pixels, height.pixels);
 
     // 合成のテクスチャ（ベースカラー）にも、送った色が出る
     const CompositeRead composite = scene.readComposite(0);

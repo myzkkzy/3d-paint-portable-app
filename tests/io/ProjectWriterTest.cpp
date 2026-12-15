@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -111,6 +112,30 @@ std::vector<std::uint8_t> decodePng(const std::string& png, int components, int&
     return result;
 }
 
+/// 16bit の PNG を、テクスチャと同じリトルエンディアンのバイト列に戻す。読めなければ空
+std::vector<std::uint8_t> decodePng16(const std::string& png, int components)
+{
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): stb はバイト列を受け取る
+    const auto* bytes = reinterpret_cast<const stbi_uc*>(png.data());
+    stbi_us* values = stbi_load_16_from_memory(bytes,
+                                               static_cast<int>(png.size()),
+                                               &width,
+                                               &height,
+                                               &channels,
+                                               components);
+    if (values == nullptr) {
+        return {};
+    }
+    std::vector<std::uint8_t> result(static_cast<std::size_t>(width) * height * components
+                                     * sizeof(stbi_us));
+    std::memcpy(result.data(), values, result.size());
+    stbi_image_free(values);
+    return result;
+}
+
 /// テストごとの空のフォルダ（日本語を含む名前）。終わったら消す
 class ProjectWriterTest : public testing::Test
 {
@@ -168,12 +193,14 @@ TEST_F(ProjectWriterTest, KeepsEveryFormatsValues)
     const std::filesystem::path path = folder() / "formats.3dppa";
     const TextureImage color = makeImage(ChannelFormat::Rgba8Srgb, 1);
     const TextureImage normal = makeImage(ChannelFormat::Rgba8Unorm, 2);
-    const TextureImage roughness = makeImage(ChannelFormat::R8Unorm, 3);
+    const TextureImage roughness = makeImage(ChannelFormat::Rg8Unorm, 3);
+    const TextureImage height_map = makeImage(ChannelFormat::Rg16Unorm, 4);
     ProjectWriter writer(path);
     ASSERT_TRUE(writer.open().ok());
     ASSERT_TRUE(writer.addImage("color.png", color).ok());
     ASSERT_TRUE(writer.addImage("normal.png", normal).ok());
     ASSERT_TRUE(writer.addImage("roughness.png", roughness).ok());
+    ASSERT_TRUE(writer.addImage("height.png", height_map).ok());
     ASSERT_TRUE(writer.commit().ok());
 
     const auto entries = readZip(path);
@@ -184,21 +211,24 @@ TEST_F(ProjectWriterTest, KeepsEveryFormatsValues)
     EXPECT_EQ(width, static_cast<int>(kWidth));
     EXPECT_EQ(height, static_cast<int>(kHeight));
     EXPECT_EQ(decodePng(entries.at("normal.png").bytes, 4, width, height), normal.pixels);
-    EXPECT_EQ(decodePng(entries.at("roughness.png").bytes, 1, width, height), roughness.pixels);
+    // RG の形式は、値と不透明度をグレーとアルファで入れる（ADR-069）
+    EXPECT_EQ(decodePng(entries.at("roughness.png").bytes, 2, width, height), roughness.pixels);
+    EXPECT_EQ(decodePng16(entries.at("height.png").bytes, 2), height_map.pixels); // 16bit のまま
     // ベースカラーだけが sRGB の印を持つ
     EXPECT_NE(entries.at("color.png").bytes.find("sRGB"), std::string::npos);
     EXPECT_EQ(entries.at("normal.png").bytes.find("sRGB"), std::string::npos);
 }
 
-TEST_F(ProjectWriterTest, RejectsSixteenBitAndBrokenImages)
+TEST_F(ProjectWriterTest, RejectsBrokenImages)
 {
     ProjectWriter writer(folder() / "rejected.3dppa");
     ASSERT_TRUE(writer.open().ok());
-    EXPECT_EQ(writer.addImage("height.png", makeImage(ChannelFormat::R16Unorm)).code,
-              ProjectErrorCode::UnsupportedFormat);
     TextureImage broken = makeImage(ChannelFormat::Rgba8Srgb);
     broken.pixels.pop_back();
     EXPECT_EQ(writer.addImage("broken.png", broken).code, ProjectErrorCode::InvalidImage);
+    TextureImage broken16 = makeImage(ChannelFormat::Rg16Unorm);
+    broken16.pixels.resize(broken16.pixels.size() - 4); // 1 画素足りない
+    EXPECT_EQ(writer.addImage("broken16.png", broken16).code, ProjectErrorCode::InvalidImage);
 }
 
 TEST_F(ProjectWriterTest, ReplacesAnExistingFileOnlyWhenCommitted)

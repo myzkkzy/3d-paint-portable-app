@@ -71,8 +71,8 @@ int appendBytes16(void* context, const unsigned char* data, std::size_t size) no
 bool isValid(const PngSource16& source) noexcept
 {
     const std::uint64_t pixels = std::uint64_t{source.width} * source.height;
-    return (source.components == 1 || source.components == kRgbaComponents) && pixels > 0
-           && pixels <= std::numeric_limits<std::size_t>::max() / source.components
+    return (source.components == 1 || source.components == 2 || source.components == kRgbaComponents)
+           && pixels > 0 && pixels <= std::numeric_limits<std::size_t>::max() / source.components
            && source.pixels.size() == pixels * source.components;
 }
 
@@ -102,8 +102,8 @@ bool isValid(const PngSource& source) noexcept
     // stb は大きさを int で扱う
     constexpr std::uint64_t kMaxBytes = std::numeric_limits<int>::max();
     const std::uint64_t pixels = std::uint64_t{source.width} * source.height;
-    return (source.components == 1 || source.components == kRgbaComponents) && pixels > 0
-           && pixels <= kMaxBytes / source.components
+    return (source.components == 1 || source.components == 2 || source.components == kRgbaComponents)
+           && pixels > 0 && pixels <= kMaxBytes / source.components
            && source.pixels.size() == pixels * source.components;
 }
 
