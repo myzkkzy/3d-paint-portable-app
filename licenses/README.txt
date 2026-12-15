@@ -48,6 +48,7 @@ header-only). Their license texts are in third-party/<name>.txt.
     utfcpp                 BSL-1.0
     zlib                   Zlib
   glm                      MIT (or Happy Bunny License)
+  libpng                   libpng-2.0    (16-bit PNG export; uses zlib above)
   mikktspace               Zlib-style    (license text in the header)
   nlohmann-json            MIT
   spdlog                   MIT

@@ -34,7 +34,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
 | モジュール | 依存してよいもの | 依存してはいけないもの |
 |---|---|---|
 | core | 標準ライブラリ、glm（ログの窓口の実装 `Log.cpp` だけ spdlog、タンジェントの計算 `Tangents.cpp` だけ mikktspace） | Qt、Vulkan、その他すべて |
-| io | core、assimp、stb_image(_write)、kubazip、nlohmann-json（プロジェクトファイル。ADR-057） | Qt、Vulkan |
+| io | core、assimp、stb_image(_write)、libpng（16bit の PNG。ADR-068）、kubazip、nlohmann-json（プロジェクトファイル。ADR-057） | Qt、Vulkan |
 | rhi | core（数学型のみ） | Qt、Vulkan のヘッダ |
 | rhi/vulkan | rhi、volk、VMA、Vulkan ヘッダ | Qt |
 | render | rhi、core | Vulkan のヘッダ、Qt |
@@ -258,7 +258,8 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 | VulkanMemoryAllocator | GPU メモリ管理 | MIT | vcpkg |
 | glm | 数学 | MIT | vcpkg |
 | assimp 6.x | glTF / OBJ / FBX 読込 | BSD-3（依存含め BSD / MIT / ISC） | vcpkg |
-| stb (image / image_write) | 画像入出力 | MIT / Public Domain | vcpkg |
+| stb (image / image_write) | 画像入出力（PNG の読み込み、8bit の PNG の書き出し） | MIT / Public Domain | vcpkg |
+| libpng | 16bit の PNG の書き出し（`io/LibPngWrite.c` の中だけ。ADR-068） | libpng-2.0 | vcpkg |
 | kubazip | プロジェクトファイルの zip（`io/` の中だけ。ADR-057）。assimp の依存でもある | MIT | vcpkg |
 | nlohmann-json | プロジェクトファイルの JSON（`io/` の中だけ。ADR-057） | MIT | vcpkg |
 | spdlog | ログ（`core/Log.cpp` の中だけ。ADR-016） | MIT | vcpkg |
@@ -268,4 +269,4 @@ struct Model { Mesh mesh; std::vector<Material> materials; };
 vcpkg の依存は triplet `x64-windows-static-md` で**静的リンク**する（CRT は動的）。
 配布物に追加 DLL が増えず、ポータブル配布が簡単になる。Qt だけは LGPL のため動的リンクを維持する。
 
-今後追加を検討しているもの（追加時にこの表と ADR を更新する）：16bit PNG の書き出し（libpng / libspng など）。
+ライブラリを追加するときは、この表と ADR を更新する。

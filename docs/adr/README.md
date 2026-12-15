@@ -75,6 +75,7 @@
 | [065](065-active-texture-set.md) | 塗る対象のテクスチャセットをドキュメントに 1 つ持ち、ストロークはそのテクスチャセットにだけ塗る | 承認 |
 | [066](066-gpu-memory-budget.md) | GPU メモリの使用量を VMA の budget で表示し、足りなくなりそうなら取り消しの履歴を捨てて空ける | 承認 |
 | [067](067-format-and-lint-tools.md) | 整形・静的解析は LLVM 22 と cmakefmt で行い、ツールのパスは CLAUDE.local.md に持つ | 承認 |
+| [068](068-png16-libpng.md) | 16bit の PNG は libpng で書き、libpng を呼ぶのは C のファイルの中だけにする | 承認 |
 
 ## テンプレート
 

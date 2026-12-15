@@ -200,9 +200,9 @@ ID は追加順に振り、フェーズを移しても番号は変えない。
 | プロジェクトファイルの詳細（拡張子 `.3dppa`、`project.json` のスキーマ、zip は kubazip・JSON は nlohmann-json） | ADR-057 |
 | 新規作成の流れと既定のテクスチャ解像度（2K） | ADR-038 |
 | ストロークの遅延の測り方と目標値 | ADR-049 |
+| 16bit PNG の書き出しのライブラリ（libpng。8bit は stb_image_write のまま） | ADR-068 |
 
 ## 7. 未決事項
 
 - 最低動作環境の最終確定（基準マシンの選定）→ #149（M9）
 - アプリ自体のライセンス。リポジトリは公開しているが、`LICENSE` は置いていない。v0.5.0 では決めず、README に「未定」と書く（#88）
-- 16bit PNG の書き出しに使うライブラリ（stb_image_write は 16bit PNG に非対応のため、vcpkg の libpng / libspng などを追加する）→ #112（M6）
