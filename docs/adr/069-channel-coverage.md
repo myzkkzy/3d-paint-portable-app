@@ -46,4 +46,5 @@ ADR-012 では、ラフネス・メタリックを `R8`、高さを `R16` にし
 - `tests/core/DocumentTest.cpp`：形式とメモリの見積もり。`tests/core/LayerCommandsTest.cpp`：結合で、どちらかが持つチャンネルをすべて確保する
 - `tests/io/ProjectWriterTest.cpp`・`ProjectReaderTest.cpp`：すべてのチャンネル（RG8・RG16 を含む）を保存して読み直すと値が同じ。`tests/app/ProjectSaverTest.cpp`：高さを保存できる
 - `tests/render/PaintCompositeTest.cpp`（gpu）：RG8・RG16 の結合が source-over と重ね方の式になる。上だけが持つチャンネルは上の不透明度を掛けて残る
-- `tests/render/PaintStrokeTest.cpp`（gpu）：高さ（RG16）を送って読み戻すと、値と不透明度がそのまま
+- `tests/render/PaintStrokeTest.cpp`（gpu）：高さ（RG16）を送って読み戻すと、値と不透明度がそのまま。すべてのチャンネルを、保存と同じ読み戻し（`pollLayer`）でファイルに書き、読み直して GPU に送り直しても、画素が 1 段も変わらない
+- `tests/render/UndoTilesTest.cpp`（gpu）：ラフネス（RG8）と高さ（RG16）のレイヤーで、Undo のタイル（ADR-053）の取り消し・やり直しが画素をそのまま戻す。今のストロークはベースカラーにしか塗らないので、`UndoTiles` を直接使う

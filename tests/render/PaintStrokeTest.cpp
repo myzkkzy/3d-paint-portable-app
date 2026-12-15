@@ -13,6 +13,9 @@
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
 #include "core/Primitives.h"
+#include "io/ProjectJson.h"
+#include "io/ProjectReader.h"
+#include "io/ProjectWriter.h"
 #include "render/Image.h"
 #include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
@@ -1025,6 +1028,80 @@ TEST(PaintStrokeTest, OpeningUploadsTheLayerTextureAsItIs)
     ASSERT_EQ(composite.status, ReadbackStatus::Ready);
     constexpr std::size_t kInside = (std::size_t{128} * 256) + 64; // 左のアイランドの中
     EXPECT_NEAR(composite.image.pixels.at(kInside * kBytesPerTexel), kSrgbHalf, 1);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, SavedChannelsReopenWithTheSamePixels)
+{
+    // 保存して開き直す（#96、#97、ADR-069）：どのチャンネルも、GPU から読んだ画素をファイルに書き、
+    // 読み直して GPU に送ると、値と不透明度が 1 段も変わらない。保存の読み戻しは app と同じ pollLayer
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    const ppa3d::core::LayerId layer = scene.document().textureSets().at(0).activeLayer;
+    const std::uint32_t size = scene.paintTextures().documentTextureSize();
+    std::vector<ppa3d::core::TextureImage> sent;
+    for (const Channel channel : ppa3d::core::kChannels) {
+        scene.document().findLayer(layer)->allocate(channel);
+        ppa3d::core::TextureImage image{.format = ppa3d::core::channelFormat(channel),
+                                        .width = size,
+                                        .height = size,
+                                        .pixels = {}};
+        image.pixels.resize(std::size_t{size} * size * ppa3d::core::bytesPerTexel(image.format));
+        // チャンネルごと・バイトごとに違う値にする
+        constexpr std::size_t kByteStep = 7;
+        const std::size_t offset = ppa3d::core::channelIndex(channel);
+        for (std::size_t i = 0; i < image.pixels.size(); ++i) {
+            image.pixels.at(i) = static_cast<std::uint8_t>((i * kByteStep) + offset);
+        }
+        ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, channel, image));
+        sent.push_back(std::move(image));
+    }
+    static_cast<void>(scene.render(Camera{}));
+
+    // 保存（ProjectSaver と同じく、1 枚ずつ GPU から読んで書く）
+    const std::filesystem::path folder = std::filesystem::path(PPA3D_TEST_OUTPUT_DIR) / "project";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "every-channel.3dppa";
+    const std::string json = ppa3d::io::makeProjectJson(
+        ppa3d::io::ProjectDescription{.document = &scene.document(),
+                                      .model = {},
+                                      .projectPath = path,
+                                      .appVersion = "test"});
+    ppa3d::io::ProjectWriter writer(path);
+    ASSERT_TRUE(writer.open().ok());
+    ASSERT_TRUE(writer.addEntry(ppa3d::io::kProjectJsonEntry, json).ok());
+    for (const Channel channel : ppa3d::core::kChannels) {
+        const ppa3d::render::LayerRead read = scene.readLayer(layer, channel);
+        ASSERT_EQ(read.status, ReadbackStatus::Ready);
+        ASSERT_TRUE(writer.addImage(ppa3d::io::layerImageEntry(layer, channel), read.image).ok());
+    }
+    ASSERT_TRUE(writer.commit().ok());
+
+    // 開き直す（ProjectLoader と同じく、読み直した画像をレイヤーのテクスチャに送る）
+    ppa3d::io::ProjectReader reader;
+    ASSERT_TRUE(reader.open(path).ok());
+    const std::optional<ppa3d::io::ProjectContents> contents = reader.takeContents();
+    if (!contents) {
+        FAIL() << "the project has no contents";
+    }
+    const ppa3d::core::Layer* reopened = contents.value().document.findLayer(layer);
+    ASSERT_NE(reopened, nullptr);
+    for (const Channel channel : ppa3d::core::kChannels) {
+        SCOPED_TRACE(std::string(ppa3d::core::channelName(channel)));
+        EXPECT_TRUE(reopened->isAllocated(channel));
+        ppa3d::core::TextureImage image;
+        ASSERT_TRUE(reader.readImage(layer, channel, image).ok());
+        EXPECT_EQ(image.pixels, sent.at(ppa3d::core::channelIndex(channel)).pixels);
+        ASSERT_TRUE(scene.paintTextures().uploadLayer(layer, channel, image));
+    }
+    reader.close();
+    static_cast<void>(scene.render(Camera{}));
+    for (const Channel channel : ppa3d::core::kChannels) {
+        SCOPED_TRACE(std::string(ppa3d::core::channelName(channel)));
+        const ppa3d::render::LayerRead read = scene.readLayer(layer, channel);
+        ASSERT_EQ(read.status, ReadbackStatus::Ready);
+        EXPECT_EQ(read.image.pixels, sent.at(ppa3d::core::channelIndex(channel)).pixels);
+    }
     EXPECT_TRUE(scene.finish());
 }
 
