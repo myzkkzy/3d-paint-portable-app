@@ -74,6 +74,7 @@
 | [064](064-layer-duplicate-and-merge-down.md) | レイヤーの複製と下との結合は、新しいレイヤーを作るコマンドにし、画素は次のフレームで Undo のタイルと頼まれた順に GPU で作る | 承認 |
 | [065](065-active-texture-set.md) | 塗る対象のテクスチャセットをドキュメントに 1 つ持ち、ストロークはそのテクスチャセットにだけ塗る | 承認 |
 | [066](066-gpu-memory-budget.md) | GPU メモリの使用量を VMA の budget で表示し、足りなくなりそうなら取り消しの履歴を捨てて空ける | 承認 |
+| [067](067-format-and-lint-tools.md) | 整形・静的解析は LLVM 22 と cmakefmt で行い、ツールのパスは CLAUDE.local.md に持つ | 承認 |
 
 ## テンプレート
 

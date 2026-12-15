@@ -32,9 +32,13 @@ jobs:
       - name: Check formatting
         shell: pwsh
         run: |
-          pip install "clang-format==21.*"   # .clang-format は clang-format 20 以降が必要
+          # 版はローカル（CLAUDE.local.md の開発ツール）とそろえる。版が違うと整形が変わる（ADR-067）
+          pip install "clang-format==22.1.8" "cmakefmt==2.4.0"
           $files = git ls-files '*.h' '*.hpp' '*.cpp'
           if ($files) { clang-format --dry-run --Werror $files }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $cmakeFiles = git ls-files 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake'
+          if ($cmakeFiles) { cmakefmt --check --required-version 2.4.0 $cmakeFiles }
 
       # CMakeLists.txt と vcpkg.json のバージョンが一致しているか（ADR-015）
       - name: Check version
@@ -93,7 +97,7 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         shell: pwsh
         run: |
-          pip install "clang-tidy==21.*"   # .clang-tidy の設定は clang-tidy 20 以降を前提にする
+          pip install "clang-tidy==22.1.8"   # ローカルと同じ 22（ADR-067）
           ./.github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-ci
 
   package:

@@ -1,0 +1,64 @@
+# CMake のファイルの整形（cmakefmt 2.4.0。ADR-067）
+# 確かめる：cmakefmt --check --required-version 2.4.0 <ファイル>
+# 直す：    cmakefmt -i --required-version 2.4.0 <ファイル>
+format:
+  line_width: 100 # .clang-format と同じ
+  tab_size: 4
+  line_ending: auto
+  max_empty_lines: 1
+  dangle_parens: true
+  command_case: lower
+  keyword_case: upper
+
+# コメントは書いたまま残す（折り返し直さない）
+markup:
+  enable_markup: false
+
+# コマンドの引数（COMMAND の後の 1 行）が長くても、100 桁に収まれば 1 行にする
+per_command_overrides:
+  add_custom_command:
+    max_hanging_wrap_positional_args: 12
+
+# cmakefmt が知らないコマンドの引数の形（cmakefmt --list-unknown-commands で確かめる）
+commands:
+  # cmake/Ppa3dShaders.cmake
+  ppa3d_add_shaders:
+    pargs: 1
+    kwargs:
+      OUTPUT_DIR:
+        nargs: 1
+      INCLUDE_DIRS:
+        nargs: "+"
+      SOURCES:
+        nargs: "+"
+  # Qt 6（Qt6CoreMacros.cmake など）
+  qt_standard_project_setup:
+    pargs: 0
+    kwargs:
+      REQUIRES:
+        nargs: 1
+      SUPPORTS_UP_TO:
+        nargs: 1
+      I18N_SOURCE_LANGUAGE:
+        nargs: 1
+      I18N_TRANSLATED_LANGUAGES:
+        nargs: "+"
+  qt_add_executable:
+    pargs: "1+"
+    flags:
+      - WIN32
+      - MACOSX_BUNDLE
+      - MANUAL_FINALIZATION
+  qt_generate_deploy_script:
+    pargs: 0
+    kwargs:
+      TARGET:
+        nargs: 1
+      OUTPUT_SCRIPT:
+        nargs: 1
+      FILENAME_VARIABLE:
+        nargs: 1
+      NAME:
+        nargs: 1
+      CONTENT:
+        nargs: "+"

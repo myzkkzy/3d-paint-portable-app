@@ -24,7 +24,10 @@
 | Qt | 6.12.1（msvc2022_64） |
 | Vulkan SDK | 1.4.357.0 |
 | vcpkg | manifest モード（`vcpkg.json`、triplet `x64-windows-static-md`。`cmake/vcpkg-triplets/` のオーバーレイで v143 に固定） |
-| clang-format | 20 以降 |
+| clang-format / clang-tidy | 22（CI は 22.1.8。ADR-067） |
+| cmakefmt | 2.4.0（CMake のファイルの整形。ADR-067） |
+
+clang-format・clang-tidy・cmakefmt は、`CLAUDE.local.md` の「開発ツール」に書いたパスで実行する（PATH に先に出る Qt Creator 付属のものは版が違う）。
 
 **端末固有の値（インストール先のパスなど）はこのファイルに書かない。**
 それらは Git 管理外の `CLAUDE.local.md` に書かれている（Claude Code が CLAUDE.md の後に自動で読み込む）。
@@ -73,7 +76,8 @@ third_party/  vcpkg にない依存（原則使わない。追加時は ADR を�
 
 ## コーディング規約
 
-- フォーマットは `.clang-format`（4 スペース、100 桁）。編集後は clang-format を適用する（**clang-format 20 以降**が必要。19 以前は設定を読めない）
+- フォーマットは `.clang-format`（4 スペース、100 桁）。編集後は clang-format を適用する（CI と同じ **clang-format 22**。版が違うと整形が変わる）
+- CMake のファイル（`CMakeLists.txt`・`*.cmake`）は `.cmakefmt.yaml` に従い、編集後は cmakefmt を適用する
 - 命名（`.clang-tidy` に準拠）
   - 型：`CamelCase`
   - 関数：`camelCase`
@@ -112,7 +116,7 @@ third_party/  vcpkg にない依存（原則使わない。追加時は ADR を�
 
 - [ ] Debug ビルドが警告なしで通る
 - [ ] `ctest` がすべて通る（GPU が必要なテストは `gpu` ラベル）
-- [ ] clang-format 適用済み、clang-tidy の新規警告なし
+- [ ] clang-format・cmakefmt 適用済み、clang-tidy の新規警告なし
 - [ ] 描画に関わる変更は、Debug 実行で Validation Layer のエラー・警告ゼロ
 - [ ] 依存方向を守っている
 - [ ] 必要に応じて docs / ADR を更新した

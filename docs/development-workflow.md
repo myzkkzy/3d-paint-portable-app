@@ -134,18 +134,36 @@ configure するまで include のエラーは消えない（Qt・vcpkg のヘ�
 
 ### 整形と静的解析の実行方法
 
-CI でも同じ確認をする（clang-format はビルドの前、clang-tidy は Debug ビルドの後）。どちらも警告が1件でもあれば CI は失敗する。
+CI でも同じ確認をする（clang-format・cmakefmt はビルドの前、clang-tidy は Debug ビルドの後）。どれも 1 件でもあれば CI は失敗する。
+
+使うツールと版（ADR-067）：
+
+| ツール | 版 | 対象 |
+|---|---|---|
+| clang-format | 22（CI は 22.1.8） | Git 管理下の `.h`・`.hpp`・`.cpp`（`.clang-format`） |
+| clang-tidy | 22（CI は 22.1.8） | Git 管理下の `src/`・`tests/` の `.cpp`（`.clang-tidy`） |
+| cmakefmt | 2.4.0 | Git 管理下の `CMakeLists.txt`・`*.cmake`（`.cmakefmt.yaml`） |
+
+- 版が違うと整形が変わる（clang-format 21 と 22 でも違う）。CI と同じ版を使う
+- ツールのパスは端末ごとに `CLAUDE.local.md` の「開発ツール」に書き（雛形は `CLAUDE.local.md.example`）、そのパスで実行する。PATH に先に出る Qt Creator 付属のものは版が違うので使わない
+- 入れ方：LLVM は [LLVM のリリース](https://github.com/llvm/llvm-project/releases)の Windows 用、cmakefmt は `cargo install cmakefmt-rust --version 2.4.0 --locked` か [cmakefmt のリリース](https://github.com/cmakefmt/cmakefmt/releases)の zip。CI は pip で入れる
+- VS Code の C/C++ 拡張は、既定では同梱の clang-format を使う。ユーザー設定（Git 管理外）の `C_Cpp.clang_format_path` に、上の clang-format のパスを書く
 
 ```powershell
-# clang-format（20 以降）：差分の確認と適用
-git clang-format --diff origin/main
-git clang-format origin/main
+# <clang-format> などは CLAUDE.local.md のパスに置き換える
 
-# clang-tidy（20 以降）：Debug ビルドの後に実行する（compile_commands.json と moc の生成ファイルを使う）
-pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug
+# clang-format：確かめる・直す
+& <clang-format> --dry-run --Werror (git ls-files '*.h' '*.hpp' '*.cpp')
+& <clang-format> -i <直すファイル>
+
+# cmakefmt：確かめる・直す
+& <cmakefmt> --check --required-version 2.4.0 (git ls-files 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake')
+& <cmakefmt> -i --required-version 2.4.0 <直すファイル>
+
+# clang-tidy：Debug ビルドの後に実行する（compile_commands.json と moc の生成ファイルを使う）
+pwsh .github/scripts/run-clang-tidy.ps1 -BuildDir build/windows-msvc-debug -ClangTidy <clang-tidy>
 ```
 
-- clang-tidy が PATH に無い場合は `-ClangTidy <clang-tidy.exe のパス>` で指定する（Qt Creator や LLVM に同梱のもの、または `pip install "clang-tidy==21.*"`）
 - 対象は Git 管理下の `src/`・`tests/` の `.cpp` と、そこからインクルードされる `src/` のヘッダ（`.clang-tidy` の `HeaderFilterRegex`）
 - 警告の無かったファイルは `<BuildDir>/clang-tidy-cache/` に覚え、次からは入力が同じなら解析を飛ばす（ADR-037）
   - 入力は、`.cpp` とインクルードしたすべてのファイル（`ninja -t deps` の一覧）の中身、コンパイルのコマンド、`.clang-tidy`、clang-tidy と Windows SDK の版、スクリプト自身
