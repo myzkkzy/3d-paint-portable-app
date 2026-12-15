@@ -1,6 +1,6 @@
 #pragma once
 
-// PNG（8bit）の書き出し（#86、ADR-048）。GPU も Qt も使わないので、別のスレッドから呼べる
+// PNG の書き出し。8bit は stb_image_write（#86、ADR-048）、16bit は libpng（#112、ADR-068）。GPU も Qt も使わないので、別のスレッドから呼べる
 
 #include "core/Image.h"
 
@@ -51,6 +51,22 @@ struct PngSource
 /// source を PNG のバイト列にして out に入れる（ファイルには書かない）。例外は投げない
 [[nodiscard]] ExportError encodePng(const PngSource& source,
                                     std::vector<std::uint8_t>& out) noexcept;
+
+/// 16bit の PNG にする画像（#112）。上の行から隙間なく並ぶ 16bit の値（0〜65535）
+struct PngSource16
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    /// 1 画素の値の数。1（グレー）か 4（RGBA）
+    std::uint32_t components = 4;
+    std::span<const std::uint16_t> pixels;
+    /// 色が sRGB であることをファイルに記録する（sRGB チャンク）。高さなど色でない値では付けない
+    bool srgb = false;
+};
+
+/// source を 16bit の PNG のバイト列にして out に入れる（ファイルには書かない）。例外は投げない
+[[nodiscard]] ExportError encodePng16(const PngSource16& source,
+                                      std::vector<std::uint8_t>& out) noexcept;
 
 /// image を RGBA 8bit の PNG で path に書く。色は sRGB であることをファイルに記録する（sRGB チャンク）。
 /// 隣の一時ファイル（path に .tmp を付けた名前）に書き終えてから置き換えるので、失敗しても今あるファイルは残る。

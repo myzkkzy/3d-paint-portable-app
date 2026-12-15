@@ -9,6 +9,7 @@
         "glm",
         "gtest",
         "kubazip",
+        "libpng",
         "mikktspace",
         "nlohmann-json",
         {

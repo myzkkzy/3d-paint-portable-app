@@ -14,6 +14,9 @@
 #include <utility>
 #include <vector>
 
+// libpng を呼ぶのは C のファイル（LibPngWrite.c）の中だけ。ADR-068
+#include "io/LibPngWrite.h"
+
 // stb の実装は StbImageWrite.c でビルドする
 #include <stb_image_write.h>
 
@@ -49,6 +52,49 @@ void appendBytes(void* context, // NOLINT(bugprone-easily-swappable-parameters)
     } catch (const std::exception&) {
         bytes->outOfMemory = true;
     }
+}
+
+/// ppa3dWritePng16 の書き出し先。C のコードから呼ばれるので例外を出さない。書けなければ 0 を返す
+int appendBytes16(void* context, const unsigned char* data, std::size_t size) noexcept
+{
+    auto* bytes = static_cast<PngBytes*>(context);
+    const std::span<const std::uint8_t> chunk(data, size);
+    try {
+        bytes->data.insert(bytes->data.end(), chunk.begin(), chunk.end());
+    } catch (const std::exception&) {
+        bytes->outOfMemory = true;
+        return 0;
+    }
+    return 1;
+}
+
+bool isValid(const PngSource16& source) noexcept
+{
+    const std::uint64_t pixels = std::uint64_t{source.width} * source.height;
+    return (source.components == 1 || source.components == kRgbaComponents) && pixels > 0
+           && pixels <= std::numeric_limits<std::size_t>::max() / source.components
+           && source.pixels.size() == pixels * source.components;
+}
+
+ExportError encode16(const PngSource16& source, std::vector<std::uint8_t>& out)
+{
+    if (!isValid(source)) {
+        return {.code = ExportErrorCode::InvalidImage,
+                .detail = "the image is empty, too large or has the wrong size"};
+    }
+    PngBytes png;
+    const int written = ppa3dWritePng16(source.pixels.data(),
+                                        source.width,
+                                        source.height,
+                                        source.components,
+                                        source.srgb ? 1 : 0,
+                                        &appendBytes16,
+                                        &png);
+    if (written == 0 || png.outOfMemory) {
+        return {.code = ExportErrorCode::EncodeFailed, .detail = "cannot encode the PNG"};
+    }
+    out = std::move(png.data);
+    return {};
 }
 
 bool isValid(const PngSource& source) noexcept
@@ -136,6 +182,15 @@ ExportError encodePng(const PngSource& source, std::vector<std::uint8_t>& out) n
 {
     try {
         return encode(source, out);
+    } catch (const std::exception&) {
+        return ExportError{.code = ExportErrorCode::EncodeFailed, .detail = {}};
+    }
+}
+
+ExportError encodePng16(const PngSource16& source, std::vector<std::uint8_t>& out) noexcept
+{
+    try {
+        return encode16(source, out);
     } catch (const std::exception&) {
         return ExportError{.code = ExportErrorCode::EncodeFailed, .detail = {}};
     }
