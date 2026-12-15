@@ -156,7 +156,11 @@ Surface::~Surface()
     // swapchain より後に surface を破棄する
     if (m_surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
-        log::debug(kLogCategory, "Window surface destroyed");
+        try {
+            log::debug(kLogCategory, "Window surface destroyed");
+            // NOLINTNEXTLINE(bugprone-empty-catch): デストラクタから例外を出さない。ログが無くても破棄は済んでいる
+        } catch (...) {
+        }
     }
 }
 
@@ -218,7 +222,8 @@ Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame,
                    "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) {
         return SwapchainStatus::Failed;
     }
-    const VkExtent2D extent = chooseExtent(caps, VkExtent2D{frame.width, frame.height});
+    const VkExtent2D extent = chooseExtent(caps,
+                                           VkExtent2D{.width = frame.width, .height = frame.height});
     if (extent.width == 0 || extent.height == 0) {
         return SwapchainStatus::ZeroSize; // 最小化中など。描かずに次の機会を待つ
     }
@@ -334,7 +339,7 @@ Surface::SwapchainStatus Surface::createSwapchain(const rhi::FrameDesc& frame,
         return SwapchainStatus::Failed;
     }
 
-    m_requestedExtent = VkExtent2D{frame.width, frame.height};
+    m_requestedExtent = VkExtent2D{.width = frame.width, .height = frame.height};
     ++m_generation;
     if (m_generation == 1) {
         log::info(kLogCategory,

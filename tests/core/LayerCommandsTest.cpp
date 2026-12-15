@@ -478,9 +478,9 @@ TEST(LayerCommandsTest, DuplicatePlacesACopyAboveAndAsksToCopyThePixels)
     EXPECT_EQ(history.memoryBytes(), textureBytes(document.resolution(), 4, false));
     ASSERT_TRUE(history.redo(document));
     ASSERT_EQ(writes.copies.size(), 1U);
-    EXPECT_EQ(writes.copies[0].textureSet, 0U);
-    EXPECT_EQ(writes.copies[0].source, source);
-    EXPECT_EQ(writes.copies[0].target, copy);
+    EXPECT_EQ(writes.copies.at(0).textureSet, 0U);
+    EXPECT_EQ(writes.copies.at(0).source, source);
+    EXPECT_EQ(writes.copies.at(0).target, copy);
 }
 
 TEST(LayerCommandsTest, DuplicateCanBeUndoneAndReleasesTheCopyWhenDroppedUndone)
@@ -576,12 +576,12 @@ TEST(LayerCommandsTest, MergeDownReplacesTheTwoLayersWithANewOne)
     EXPECT_EQ(history.nextUndo()->type(), CommandType::MergeLayerDown);
     // 上の不透明度とブレンドモードで重ねるよう頼む
     ASSERT_EQ(writes.merges.size(), 1U);
-    EXPECT_EQ(writes.merges[0].textureSet, 0U);
-    EXPECT_EQ(writes.merges[0].lower, lower);
-    EXPECT_EQ(writes.merges[0].upper, upper);
-    EXPECT_EQ(writes.merges[0].target, merged);
-    EXPECT_FLOAT_EQ(writes.merges[0].upperOpacity, kQuarter);
-    EXPECT_EQ(writes.merges[0].upperBlendMode, BlendMode::Multiply);
+    EXPECT_EQ(writes.merges.at(0).textureSet, 0U);
+    EXPECT_EQ(writes.merges.at(0).lower, lower);
+    EXPECT_EQ(writes.merges.at(0).upper, upper);
+    EXPECT_EQ(writes.merges.at(0).target, merged);
+    EXPECT_FLOAT_EQ(writes.merges.at(0).upperOpacity, kQuarter);
+    EXPECT_EQ(writes.merges.at(0).upperBlendMode, BlendMode::Multiply);
 }
 
 TEST(LayerCommandsTest, MergeDownCanBeUndoneAndRedone)
@@ -591,7 +591,7 @@ TEST(LayerCommandsTest, MergeDownCanBeUndoneAndRedone)
     const LayerId lower = firstSet(document).activeLayer;
     const LayerId upper = document.addLayer(0, "Upper", 1);
     const LayerId top = document.addLayer(0, "Top", 2);
-    document.textureSets()[0].activeLayer = top;
+    document.textureSets().at(0).activeLayer = top;
     WriteLog writes;
     auto command = std::make_unique<MergeLayerDownCommand>(upper, LayerReleaser{}, writes.writer());
     const MergeLayerDownCommand* merge = command.get();

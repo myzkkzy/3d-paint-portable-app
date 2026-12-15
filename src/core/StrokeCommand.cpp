@@ -19,7 +19,7 @@ std::vector<StrokeLayer> prepareStrokeLayers(Document& document)
     if (index >= document.textureSets().size()) {
         return layers;
     }
-    Layer* layer = document.findLayer(document.textureSets()[index].activeLayer);
+    Layer* layer = document.findLayer(document.textureSets().at(index).activeLayer);
     if (layer == nullptr || layer->isLocked()) {
         return layers;
     }

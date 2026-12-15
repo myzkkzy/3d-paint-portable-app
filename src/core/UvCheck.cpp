@@ -84,8 +84,9 @@ struct Triangle
 
     [[nodiscard]] bool contains(const Point& sample) const
     {
-        return isInside(corners[0], corners[1], sample) && isInside(corners[1], corners[2], sample)
-               && isInside(corners[2], corners[0], sample);
+        return isInside(corners.at(0), corners.at(1), sample)
+               && isInside(corners.at(1), corners.at(2), sample)
+               && isInside(corners.at(2), corners.at(0), sample);
     }
 };
 
@@ -99,9 +100,9 @@ struct Extent
 Extent extentOf(const Triangle& triangle)
 {
     const auto [min_u, max_u] = std::minmax(
-        {triangle.corners[0].u, triangle.corners[1].u, triangle.corners[2].u});
+        {triangle.corners.at(0).u, triangle.corners.at(1).u, triangle.corners.at(2).u});
     const auto [min_v, max_v] = std::minmax(
-        {triangle.corners[0].v, triangle.corners[1].v, triangle.corners[2].v});
+        {triangle.corners.at(0).v, triangle.corners.at(1).v, triangle.corners.at(2).v});
     return {.width = max_u - min_u, .height = max_v - min_v};
 }
 
@@ -121,7 +122,7 @@ struct Classified
 Classified classify(const Mesh& mesh, std::size_t index)
 {
     const auto corner_of = [&](std::size_t corner) {
-        return toPoint(mesh.uvs[mesh.indices[(index * 3) + corner]]);
+        return toPoint(mesh.uvs.at(mesh.indices.at((index * 3) + corner)));
     };
     Triangle triangle{.corners = {corner_of(0), corner_of(1), corner_of(2)}};
     for (const Point& corner : triangle.corners) {
@@ -129,12 +130,14 @@ Classified classify(const Mesh& mesh, std::size_t index)
             return {.kind = Kind::Collapsed, .triangle = triangle};
         }
     }
-    const double area = edgeValue(triangle.corners[0], triangle.corners[1], triangle.corners[2]);
+    const double area = edgeValue(triangle.corners.at(0),
+                                  triangle.corners.at(1),
+                                  triangle.corners.at(2));
     if (std::abs(area) <= kCollapsedArea) {
         return {.kind = Kind::Collapsed, .triangle = triangle};
     }
     if (area < 0.0) {
-        std::swap(triangle.corners[1], triangle.corners[2]); // 反時計回りにそろえる
+        std::swap(triangle.corners.at(1), triangle.corners.at(2)); // 反時計回りにそろえる
     }
     const Extent extent = extentOf(triangle);
     if (extent.width > kMaxExtent || extent.height > kMaxExtent) {
@@ -190,9 +193,9 @@ public:
     {
         const auto size = static_cast<double>(m_resolution);
         const auto [min_u, max_u] = std::minmax(
-            {triangle.corners[0].u, triangle.corners[1].u, triangle.corners[2].u});
+            {triangle.corners.at(0).u, triangle.corners.at(1).u, triangle.corners.at(2).u});
         const auto [min_v, max_v] = std::minmax(
-            {triangle.corners[0].v, triangle.corners[1].v, triangle.corners[2].v});
+            {triangle.corners.at(0).v, triangle.corners.at(1).v, triangle.corners.at(2).v});
         // 中心 (i + 0.5) / N が範囲に入るマスだけを調べる
         const auto first_column = static_cast<std::int64_t>(std::ceil((min_u * size) - kHalf));
         const auto last_column = static_cast<std::int64_t>(std::floor((max_u * size) - kHalf));
@@ -209,7 +212,7 @@ public:
         }
     }
 
-    void markOverlapping(std::uint32_t index) { m_overlapping[index] = 1; }
+    void markOverlapping(std::uint32_t index) { m_overlapping.at(index) = 1; }
 
     /// 1 つのテクスチャセットを調べ終えた。数を足し、次のテクスチャセットのために格子を空にする
     void finishTextureSet()
@@ -247,15 +250,15 @@ private:
 
     void use(std::size_t cell, std::uint32_t index)
     {
-        std::uint32_t& owner = m_owners[cell];
+        std::uint32_t& owner = m_owners.at(cell);
         if (owner == kNoOwner) {
             owner = index;
             return;
         }
         // すでに使われている（自分自身の折り返しも含む）
-        m_shared[cell] = 1;
-        m_overlapping[owner] = 1;
-        m_overlapping[index] = 1;
+        m_shared.at(cell) = 1;
+        m_overlapping.at(owner) = 1;
+        m_overlapping.at(index) = 1;
     }
 
     int m_resolution;

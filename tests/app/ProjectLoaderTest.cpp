@@ -140,13 +140,14 @@ void writeProject(const std::filesystem::path& path, bool broken = false)
                                                                       .appVersion = "0.6.0"}))
                           .ok();
     for (std::size_t i = 0; i < images.size(); ++i) {
-        const std::string entry = ppa3d::io::layerImageEntry(images[i].layer, images[i].channel);
+        const std::string entry = ppa3d::io::layerImageEntry(images.at(i).layer,
+                                                             images.at(i).channel);
         const bool last = i + 1 == images.size();
-        written
-            = written
-              && (broken && last
-                      ? writer.addEntry(entry, truncatedPng(images[i].channel)).ok()
-                      : writer.addImage(entry, filledImage(images[i].channel, imageValue(i))).ok());
+        written = written
+                  && (broken && last
+                          ? writer.addEntry(entry, truncatedPng(images.at(i).channel)).ok()
+                          : writer.addImage(entry, filledImage(images.at(i).channel, imageValue(i)))
+                                .ok());
     }
     EXPECT_TRUE(written && writer.commit().ok());
 }
@@ -195,9 +196,10 @@ TEST(ProjectLoaderTest, UploadsEveryLayerImageInOrder)
     std::vector<Uploaded> expected;
     expected.reserve(images.size());
     for (std::size_t i = 0; i < images.size(); ++i) {
-        expected.push_back(Uploaded{.layer = images[i].layer,
-                                    .channel = images[i].channel,
-                                    .pixels = filledImage(images[i].channel, imageValue(i)).pixels});
+        expected.push_back(
+            Uploaded{.layer = images.at(i).layer,
+                     .channel = images.at(i).channel,
+                     .pixels = filledImage(images.at(i).channel, imageValue(i)).pixels});
     }
     EXPECT_TRUE(uploaded == expected); // 画素が大きいので、違っても中身は表示しない
 }

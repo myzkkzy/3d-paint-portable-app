@@ -64,7 +64,8 @@ void TextureExporter::readTexture()
             return;
         }
         if (read.status == rhi::ReadbackStatus::Ready) {
-            std::filesystem::path path(QDir::toNativeSeparators(m_paths[m_current]).toStdWString());
+            std::filesystem::path path(
+                QDir::toNativeSeparators(m_paths.at(m_current)).toStdWString());
             m_writing = std::async(std::launch::async,
                                    [path = std::move(path), image = std::move(read.image)] {
                                        return io::writePng(path, image);

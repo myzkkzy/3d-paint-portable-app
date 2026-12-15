@@ -1,6 +1,7 @@
 #include "rhi/vulkan/Device.h"
 
 #include "core/Log.h"
+#include "core/SpanAt.h"
 #include "rhi/vulkan/DepthFormat.h"
 #include "rhi/vulkan/GpuSelection.h"
 #include "rhi/vulkan/Instance.h"
@@ -57,9 +58,10 @@ VmaAllocator createAllocator(VkInstance instance,
         vkGetPhysicalDeviceMemoryProperties(physical_device, &properties);
         const auto heaps = std::span(properties.memoryHeaps).first(properties.memoryHeapCount);
         for (std::size_t i = 0; i < heaps.size(); ++i) {
-            heap_limits.at(i) = (heaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0
-                                    ? std::min<VkDeviceSize>(memory_limit, heaps[i].size)
-                                    : VK_WHOLE_SIZE;
+            const VkMemoryHeap& heap = core::spanAt(heaps, i);
+            const bool device_local = (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+            heap_limits.at(i) = device_local ? std::min<VkDeviceSize>(memory_limit, heap.size)
+                                             : VK_WHOLE_SIZE;
         }
         create_info.pHeapSizeLimit = heap_limits.data();
         log::info(kLogCategory,
@@ -172,7 +174,7 @@ std::optional<std::uint32_t> findQueueFamily(VkPhysicalDevice device)
     vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families.data());
 
     for (std::uint32_t i = 0; i < count; ++i) {
-        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0
+        if ((families.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0
             && supportsPresentation(device, i)) {
             return i;
         }
@@ -321,7 +323,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
     reports.reserve(devices.size());
     candidates.reserve(devices.size());
     for (std::uint32_t i = 0; i < devices.size(); ++i) {
-        PhysicalDeviceReport report = inspect(devices[i], i);
+        PhysicalDeviceReport report = inspect(devices.at(i), i);
         if (report.candidate.suitable()) {
             log::info(kLogCategory, "GPU {}: {}", i, describe(report.info));
         } else {
@@ -348,7 +350,7 @@ std::unique_ptr<Device> Device::create(const Instance& instance, const DeviceDes
                         apiVersionText(kRequiredApiVersion),
                         reasons));
     }
-    const PhysicalDeviceReport& report = reports[*chosen];
+    const PhysicalDeviceReport& report = reports.at(*chosen);
     if (desc.gpuIndex && *desc.gpuIndex != report.info.index) {
         log::warning(kLogCategory,
                      "GPU {} cannot be used; using GPU {} instead",

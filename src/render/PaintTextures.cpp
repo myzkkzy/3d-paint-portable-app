@@ -4,6 +4,7 @@
 #include "core/LayerCommands.h"
 #include "core/Log.h"
 #include "core/NewDocument.h"
+#include "core/SpanAt.h"
 #include "core/StrokeTiles.h"
 #include "render/LayerThumbnails.h"
 #include "render/ShaderLoading.h"
@@ -513,7 +514,7 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
         if (m_document != nullptr) {
             const auto& sets = m_document->textureSets();
             for (std::size_t i = 0; i < sets.size(); ++i) {
-                if (sets[i].materialIndex == material) {
+                if (sets.at(i).materialIndex == material) {
                     texture_set = i;
                     break;
                 }
@@ -537,9 +538,10 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
             succeeded = false;
             composite = Composite{}; // 描かない（番号をそろえるために空で入れる）
         }
-        const auto& material_color = materials[material].baseColor;
-        composite->baseColor = texture_set ? m_document->textureSets()[*texture_set]
-                                                 .baseValues[core::channelIndex(kPaintChannel)]
+        const auto& material_color = core::spanAt(materials, material).baseColor;
+        composite->baseColor = texture_set ? m_document->textureSets()
+                                                 .at(*texture_set)
+                                                 .baseValues.at(core::channelIndex(kPaintChannel))
                                            : material_color;
         composite->textureSet = texture_set;
         composite->dirty = true;
@@ -550,7 +552,8 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
 
 rhi::BindGroupHandle PaintTextures::materialGroup(std::uint32_t material) const noexcept
 {
-    return material < m_composites.size() ? m_composites[material].group : rhi::BindGroupHandle{};
+    return material < m_composites.size() ? m_composites.at(material).group
+                                          : rhi::BindGroupHandle{};
 }
 
 rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, core::Channel channel)
@@ -703,7 +706,7 @@ bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
     if (index >= sets.size()) {
         return false;
     }
-    const core::Layer* layer = m_document->findLayer(sets[index].activeLayer);
+    const core::Layer* layer = m_document->findLayer(sets.at(index).activeLayer);
     if (layer == nullptr || layer->isLocked() || !layer->isAllocated(kPaintChannel)) {
         return false;
     }
@@ -713,7 +716,7 @@ bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
         return false; // 理由はログに出ている
     }
     m_strokeTargets.push_back(StrokeTarget{.textureSet = index,
-                                           .materialIndex = sets[index].materialIndex,
+                                           .materialIndex = sets.at(index).materialIndex,
                                            .layer = layer->id(),
                                            .mask = stroke->mask});
     return true;
@@ -746,10 +749,10 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
     // （レイヤーを読みながら同じレイヤーには描けないため）。写す前と後のタイルを Undo のために残す（ADR-053）
     const std::uint32_t size = documentTextureSize();
     for (std::size_t i = 0; i < m_strokeTargets.size(); ++i) {
-        const StrokeTarget& target = m_strokeTargets[i];
+        const StrokeTarget& target = m_strokeTargets.at(i);
         markDirty(target.textureSet); // 塗っている間のマスクの表示を消す
         const std::span<const std::uint32_t> target_tiles = i < tiles.size()
-                                                                ? std::span(tiles[i])
+                                                                ? std::span(core::spanAt(tiles, i))
                                                                 : std::span<const std::uint32_t>{};
         if (target_tiles.empty()) {
             continue; // どのタイルも変わらない

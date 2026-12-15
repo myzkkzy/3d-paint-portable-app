@@ -135,7 +135,7 @@ bool usesRepeatedUvs(const core::Mesh& mesh, const core::Submesh& submesh)
     };
     const auto indices = std::span(mesh.indices).subspan(submesh.firstIndex, submesh.indexCount);
     return std::ranges::any_of(indices, [&mesh, &outside](std::uint32_t index) {
-        const glm::vec2& coordinates = mesh.uvs[index];
+        const glm::vec2& coordinates = mesh.uvs.at(index);
         return outside(coordinates.x) || outside(coordinates.y);
     });
 }

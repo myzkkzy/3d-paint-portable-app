@@ -205,7 +205,7 @@ bool Document::moveLayer(LayerId layer_id, std::size_t position)
 std::optional<std::size_t> Document::textureSetOf(LayerId layer_id) const noexcept
 {
     for (std::size_t i = 0; i < m_textureSets.size(); ++i) {
-        if (m_textureSets[i].indexOf(layer_id) < m_textureSets[i].layers.size()) {
+        if (m_textureSets.at(i).indexOf(layer_id) < m_textureSets.at(i).layers.size()) {
             return i;
         }
     }

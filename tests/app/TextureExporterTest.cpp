@@ -75,8 +75,8 @@ TEST(TextureExporterTest, WaitsForTheGpuAndSavesEveryTexture)
     EXPECT_EQ(runToEnd(exporter), TextureExporter::Outcome::Saved);
     EXPECT_EQ(polled, (std::vector<std::size_t>{0, 0, 1, 1}));
     EXPECT_EQ(exporter.savedCount(), 2);
-    EXPECT_TRUE(QFileInfo::exists(paths[0]));
-    EXPECT_TRUE(QFileInfo::exists(paths[1]));
+    EXPECT_TRUE(QFileInfo::exists(paths.at(0)));
+    EXPECT_TRUE(QFileInfo::exists(paths.at(1)));
 }
 
 TEST(TextureExporterTest, StopsAtTheFirstFileThatCannotBeWritten)
@@ -90,9 +90,9 @@ TEST(TextureExporterTest, StopsAtTheFirstFileThatCannotBeWritten)
                              paths);
     EXPECT_EQ(runToEnd(exporter), TextureExporter::Outcome::WriteFailed);
     EXPECT_EQ(exporter.writeError().code, ppa3d::io::ExportErrorCode::CreateFailed);
-    EXPECT_EQ(exporter.currentPath(), paths[1]);
+    EXPECT_EQ(exporter.currentPath(), paths.at(1));
     EXPECT_EQ(exporter.savedCount(), 1);
-    EXPECT_FALSE(QFileInfo::exists(paths[2]));
+    EXPECT_FALSE(QFileInfo::exists(paths.at(2)));
 }
 
 TEST(TextureExporterTest, ReportsAFailedRead)
@@ -118,7 +118,7 @@ TEST(TextureExporterTest, ReportsAFailedRead)
                              paths);
     EXPECT_EQ(runToEnd(throwing), TextureExporter::Outcome::ReadFailed);
     EXPECT_TRUE(released);
-    EXPECT_FALSE(QFileInfo::exists(paths[0]));
+    EXPECT_FALSE(QFileInfo::exists(paths.at(0)));
 }
 
 TEST(TextureExporterTest, CancelKeepsTheFilesAlreadySaved)
@@ -133,6 +133,6 @@ TEST(TextureExporterTest, CancelKeepsTheFilesAlreadySaved)
     EXPECT_EQ(runToEnd(exporter), TextureExporter::Outcome::Cancelled);
     EXPECT_TRUE(released); // GPU の読み戻しを残さない
     EXPECT_EQ(exporter.savedCount(), 1);
-    EXPECT_TRUE(QFileInfo::exists(paths[0]));
-    EXPECT_FALSE(QFileInfo::exists(paths[1]));
+    EXPECT_TRUE(QFileInfo::exists(paths.at(0)));
+    EXPECT_FALSE(QFileInfo::exists(paths.at(1)));
 }

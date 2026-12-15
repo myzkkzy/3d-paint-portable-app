@@ -392,20 +392,20 @@ TEST(StrokeCommandTest, PrepareAllocatesOnlyTheTargetTextureSet)
                                                 .initialBaseColor = glm::vec4(1.0F)}}};
     Document document = Document::create(plan, "Layer 1");
     ASSERT_TRUE(document.setActiveTextureSet(1));
-    const LayerId body = document.textureSets()[0].activeLayer;
-    const LayerId head = document.textureSets()[1].activeLayer;
+    const LayerId body = document.textureSets().at(0).activeLayer;
+    const LayerId head = document.textureSets().at(1).activeLayer;
 
     const std::vector<StrokeLayer> first = prepareStrokeLayers(document);
     ASSERT_EQ(first.size(), 1U);
-    EXPECT_EQ(first[0].layer, head);
-    EXPECT_EQ(first[0].allocatedChannels, std::vector<Channel>{Channel::BaseColor});
+    EXPECT_EQ(first.at(0).layer, head);
+    EXPECT_EQ(first.at(0).allocatedChannels, std::vector<Channel>{Channel::BaseColor});
     EXPECT_TRUE(document.findLayer(head)->isAllocated(Channel::BaseColor));
     EXPECT_FALSE(document.findLayer(body)->isAllocated(Channel::BaseColor));
 
     // 2 回目は確保済みなので、新しく確保したチャンネルは無い
     const std::vector<StrokeLayer> second = prepareStrokeLayers(document);
     ASSERT_EQ(second.size(), 1U);
-    EXPECT_TRUE(second[0].allocatedChannels.empty());
+    EXPECT_TRUE(second.at(0).allocatedChannels.empty());
 }
 
 TEST(StrokeCommandTest, PrepareSkipsALockedLayer)

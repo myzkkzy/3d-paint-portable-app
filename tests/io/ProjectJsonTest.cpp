@@ -158,7 +158,7 @@ TEST(ProjectJsonTest, WritesTheDocumentStructureAndSettings)
 TEST(ProjectJsonTest, ReplacesInvalidUtf8InNames)
 {
     Document document = makeDocument();
-    document.textureSets()[0].name = "bad\xFFname"; // モデルのマテリアルの名前は UTF-8 とは限らない
+    document.textureSets().at(0).name = "bad\xFFname"; // モデルのマテリアルの名前は UTF-8 とは限らない
     const json project = parse(document, "C:/models/robot.glb", "C:/models/robot.3dppa");
     EXPECT_EQ(project.at("document").at("textureSets")[0].at("name").get<std::string>(),
               "bad\xEF\xBF\xBDname"); // U+FFFD

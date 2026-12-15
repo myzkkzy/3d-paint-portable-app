@@ -112,7 +112,7 @@ Document makeDocument()
     layer->allocate(Channel::Roughness);
     layer->allocate(Channel::Normal);
     layer->setEnabled(Channel::Roughness, false);
-    document.textureSets()[1].activeLayer = LayerId{2}; // 一番上ではないレイヤーを塗る対象にする
+    document.textureSets().at(1).activeLayer = LayerId{2}; // 一番上ではないレイヤーを塗る対象にする
     document.setActiveTextureSet(1); // 1 つ目ではないテクスチャセットに塗る（#94）
     return document;
 }
@@ -407,8 +407,8 @@ TEST_F(ProjectReaderTest, UsesDefaultsAndSkipsWhatItDoesNotKnow)
     // 同じ中身を、既定の値で直接作ったもの
     constexpr LayerId kLayer{5};
     std::vector<ppa3d::core::TextureSet> sets(1);
-    sets[0].layers.emplace_back(kLayer, "");
-    sets[0].activeLayer = kLayer; // 無ければ一番上
+    sets.at(0).layers.emplace_back(kLayer, "");
+    sets.at(0).activeLayer = kLayer; // 無ければ一番上
     const std::optional<Document> expected = Document::restore(kResolution,
                                                                std::move(sets),
                                                                static_cast<std::uint32_t>(kLayer)

@@ -29,7 +29,7 @@ public:
             index = static_cast<std::uint32_t>(m_slots.size());
             m_slots.emplace_back();
         }
-        Slot& slot = m_slots[index];
+        Slot& slot = m_slots.at(index);
         slot.value.emplace(std::move(value));
         return HandleType{.index = index, .generation = slot.generation};
     }
@@ -83,7 +83,7 @@ private:
         if (!handle.valid() || handle.index >= m_slots.size()) {
             return nullptr;
         }
-        Slot& slot = m_slots[handle.index];
+        Slot& slot = m_slots.at(handle.index);
         return slot.value && slot.generation == handle.generation ? &slot : nullptr;
     }
 
@@ -92,7 +92,7 @@ private:
         if (!handle.valid() || handle.index >= m_slots.size()) {
             return nullptr;
         }
-        const Slot& slot = m_slots[handle.index];
+        const Slot& slot = m_slots.at(handle.index);
         return slot.value && slot.generation == handle.generation ? &slot : nullptr;
     }
 

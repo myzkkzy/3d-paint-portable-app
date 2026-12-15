@@ -220,7 +220,8 @@ bool SeamPadding::rebuild(std::span<const std::uint32_t> materials, std::uint32_
 
 rhi::TextureHandle SeamPadding::offsets(std::size_t texture_set) const noexcept
 {
-    return texture_set < m_maps.size() ? m_maps[texture_set].offsets.texture : rhi::TextureHandle{};
+    return texture_set < m_maps.size() ? m_maps.at(texture_set).offsets.texture
+                                       : rhi::TextureHandle{};
 }
 
 void SeamPadding::record(rhi::CommandList& commands, const GpuMesh& mesh)

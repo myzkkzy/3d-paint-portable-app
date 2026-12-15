@@ -73,7 +73,7 @@ void copySettings(const Layer& source, Layer& target)
 void setActiveLayer(Document& document, std::size_t texture_set, LayerId layer_id)
 {
     if (texture_set < document.textureSets().size()) {
-        document.textureSets()[texture_set].activeLayer = layer_id;
+        document.textureSets().at(texture_set).activeLayer = layer_id;
     }
 }
 
@@ -99,7 +99,7 @@ bool AddLayerCommand::execute(Document& document)
     if (m_textureSet >= document.textureSets().size()) {
         return false;
     }
-    const TextureSet& set = document.textureSets()[m_textureSet];
+    const TextureSet& set = document.textureSets().at(m_textureSet);
     m_previousActive = set.activeLayer;
     // 塗る対象のすぐ上。塗る対象が無ければ（indexOf が layers.size() を返す）一番上
     const std::size_t active_index = set.indexOf(set.activeLayer);
@@ -143,10 +143,10 @@ DeleteLayerCommand::~DeleteLayerCommand()
 bool DeleteLayerCommand::execute(Document& document)
 {
     const std::optional<std::size_t> texture_set = document.textureSetOf(m_layer);
-    if (!texture_set || document.textureSets()[*texture_set].layers.size() <= 1) {
+    if (!texture_set || document.textureSets().at(*texture_set).layers.size() <= 1) {
         return false;
     }
-    m_previousActive = document.textureSets()[*texture_set].activeLayer;
+    m_previousActive = document.textureSets().at(*texture_set).activeLayer;
     m_textureBytes = allocatedBytes(*document.findLayer(m_layer), document.resolution());
     m_removed = document.removeLayer(m_layer);
     return m_removed.has_value();
@@ -364,13 +364,13 @@ bool canMergeDown(const Document& document, LayerId layer)
     if (!texture_set) {
         return false;
     }
-    const TextureSet& set = document.textureSets()[*texture_set];
+    const TextureSet& set = document.textureSets().at(*texture_set);
     const std::size_t index = set.indexOf(layer);
     if (index == 0) {
         return false; // 一番下
     }
-    const Layer& upper = set.layers[index];
-    const Layer& lower = set.layers[index - 1];
+    const Layer& upper = set.layers.at(index);
+    const Layer& lower = set.layers.at(index - 1);
     // 隠したレイヤーは見えない画素を混ぜてしまう。ロックしたレイヤーの画素は変えない（ADR-063）
     return upper.isVisible() && lower.isVisible() && !upper.isLocked() && !lower.isLocked();
 }
@@ -401,7 +401,7 @@ bool DuplicateLayerCommand::execute(Document& document)
         return false;
     }
     m_textureSet = *texture_set;
-    const TextureSet& set = document.textureSets()[m_textureSet];
+    const TextureSet& set = document.textureSets().at(m_textureSet);
     m_previousActive = set.activeLayer;
     const std::size_t position = set.indexOf(m_source) + 1;
     m_layer = document.addLayer(m_textureSet, m_name, position); // 塗る対象にもなる
@@ -464,12 +464,12 @@ bool MergeLayerDownCommand::execute(Document& document)
         return false;
     }
     m_textureSet = *document.textureSetOf(m_upper);
-    const TextureSet& set = document.textureSets()[m_textureSet];
+    const TextureSet& set = document.textureSets().at(m_textureSet);
     m_previousActive = set.activeLayer;
     const std::size_t lower_position = set.indexOf(m_upper) - 1;
     // 外す前に写しを取っておく（外すと set の要素は無くなる）
-    const Layer upper = set.layers[lower_position + 1];
-    const Layer lower = set.layers[lower_position];
+    const Layer upper = set.layers.at(lower_position + 1);
+    const Layer lower = set.layers.at(lower_position);
     m_lower = lower.id();
 
     m_removedUpper = document.removeLayer(m_upper);

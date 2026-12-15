@@ -240,7 +240,8 @@ TEST(MeshBvhTest, MatchesBruteForce)
     const MeshBvh bvh(mesh);
     const std::vector<MeshBvh> singles = singleTriangleBvhs(mesh);
     EXPECT_GT(bvh.nodeCount(), 1U);
-    std::mt19937 random(1); // 毎回同じ乱数
+    // NOLINTNEXTLINE(bugprone-random-generator-seed): 毎回同じ乱数で、結果を再現できるようにする
+    std::mt19937 random(1);
     int hits = 0;
     for (int index = 0; index < kRays; ++index) {
         const Ray ray = randomRay(random);
@@ -269,6 +270,7 @@ TEST(MeshBvhTest, Measure100kTriangles)
     const MeshBvh bvh(mesh);
     const auto build_end = Clock::now();
 
+    // NOLINTNEXTLINE(bugprone-random-generator-seed): 毎回同じ乱数で、結果を再現できるようにする
     std::mt19937 random(2);
     int hits = 0;
     const auto cast_start = Clock::now();

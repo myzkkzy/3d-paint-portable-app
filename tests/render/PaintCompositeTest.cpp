@@ -14,6 +14,7 @@
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/NewDocument.h"
+#include "core/SpanAt.h"
 #include "render/Image.h"
 #include "render/LayerThumbnails.h"
 #include "render/MeshRenderer.h"
@@ -188,10 +189,10 @@ constexpr Texel kBlue{.red = 0, .green = 0, .blue = kFull};
 void setTexel(std::span<std::byte> texels, std::size_t index, Texel texel)
 {
     const std::size_t offset = index * kBytesPerTexel;
-    texels[offset] = std::byte{texel.red};
-    texels[offset + 1] = std::byte{texel.green};
-    texels[offset + 2] = std::byte{texel.blue};
-    texels[offset + 3] = std::byte{kFull};
+    ppa3d::core::spanAt(texels, offset) = std::byte{texel.red};
+    ppa3d::core::spanAt(texels, offset + 1) = std::byte{texel.green};
+    ppa3d::core::spanAt(texels, offset + 2) = std::byte{texel.blue};
+    ppa3d::core::spanAt(texels, offset + 3) = std::byte{kFull};
 }
 
 /// 1 色のテクスチャ（kDocumentSize 四方）の中身
@@ -513,10 +514,10 @@ TEST(PaintCompositeTest, ThumbnailIsTheShrunkLayer)
     EXPECT_EQ(thumbnailTexel(result, 8, kRow), (std::array<std::uint8_t, 4>{kFull, 0, 0, kFull}));
     // 細い線は消えずに、薄い赤として残る（色は不透明度で重み付けするので、黒く濁らない）
     const auto line = thumbnailTexel(result, 48, kRow);
-    EXPECT_GT(line[3], 0);
-    EXPECT_EQ(line[0], kFull);
+    EXPECT_GT(line.at(3), 0);
+    EXPECT_EQ(line.at(0), kFull);
     // 線の無い所は透明
-    EXPECT_EQ(thumbnailTexel(result, 56, kRow)[3], 0);
+    EXPECT_EQ(thumbnailTexel(result, 56, kRow).at(3), 0);
 
     // 描き終われば、待っているものは無い
     EXPECT_FALSE(paint.pollThumbnails().pending);
@@ -689,7 +690,7 @@ int largestDifference(const Image& lhs, const Image& rhs)
 {
     int largest = 0;
     for (std::size_t i = 0; i < std::min(lhs.rgba.size(), rhs.rgba.size()); ++i) {
-        largest = std::max(largest, std::abs(int{lhs.rgba[i]} - int{rhs.rgba[i]}));
+        largest = std::max(largest, std::abs(int{lhs.rgba.at(i)} - int{rhs.rgba.at(i)}));
     }
     return largest;
 }
@@ -699,7 +700,7 @@ std::vector<std::byte> translucentTexels(Texel texel, std::uint8_t alpha)
 {
     std::vector<std::byte> texels = solidTexels(texel);
     for (std::size_t i = 3; i < texels.size(); i += kBytesPerTexel) {
-        texels[i] = std::byte{alpha};
+        texels.at(i) = std::byte{alpha};
     }
     return texels;
 }
@@ -756,9 +757,9 @@ TEST(PaintCompositeTest, MergingDownOntoAnOpaqueLayerKeepsTheLook)
     ppa3d::core::CommandHistory history;
     for (std::size_t band = 0; band < ppa3d::core::kBlendModeCount; ++band) {
         ASSERT_TRUE(
-            mergeDown(history, document, paint, document.textureSets()[0].layers.at(1).id()));
+            mergeDown(history, document, paint, document.textureSets().at(0).layers.at(1).id()));
     }
-    ASSERT_EQ(document.textureSets()[0].layers.size(), 1U);
+    ASSERT_EQ(document.textureSets().at(0).layers.size(), 1U);
     const std::optional<Image> after = scene.readComposite();
     ASSERT_TRUE(after.has_value());
     // 結合した画素は 8bit に丸めて残すので、1 段の差は許す
@@ -769,7 +770,7 @@ TEST(PaintCompositeTest, MergingDownOntoAnOpaqueLayerKeepsTheLook)
         ASSERT_TRUE(history.undo(document));
     }
     paint.markAllDirty();
-    ASSERT_EQ(document.textureSets()[0].layers.size(), ppa3d::core::kBlendModeCount + 1);
+    ASSERT_EQ(document.textureSets().at(0).layers.size(), ppa3d::core::kBlendModeCount + 1);
     const std::optional<Image> undone = scene.readComposite();
     ASSERT_TRUE(undone.has_value());
     EXPECT_EQ(largestDifference(before.value_or(Image{}), undone.value_or(Image{})), 0);
@@ -794,7 +795,7 @@ TEST(PaintCompositeTest, MergingTranslucentLayersFollowsSourceOver)
     auto& paint = scene.mesh().paintTextures();
     ppa3d::core::CommandHistory history;
     ASSERT_TRUE(mergeDown(history, document, paint, upper));
-    const ppa3d::core::LayerId merged = document.textureSets()[0].layers.front().id();
+    const ppa3d::core::LayerId merged = document.textureSets().at(0).layers.front().id();
     const std::optional<Image> image = scene.readLayer(merged);
     ASSERT_TRUE(image.has_value());
 
@@ -826,7 +827,7 @@ TEST(PaintCompositeTest, MergingOntoAnUnpaintedLayerAppliesTheUpperOpacity)
     auto& paint = scene.mesh().paintTextures();
     ppa3d::core::CommandHistory history;
     ASSERT_TRUE(mergeDown(history, document, paint, upper));
-    const ppa3d::core::LayerId merged = document.textureSets()[0].layers.front().id();
+    const ppa3d::core::LayerId merged = document.textureSets().at(0).layers.front().id();
     const std::optional<Image> image = scene.readLayer(merged);
     ASSERT_TRUE(image.has_value());
     const glm::vec4 actual = centerTexel(image.value_or(Image{}));

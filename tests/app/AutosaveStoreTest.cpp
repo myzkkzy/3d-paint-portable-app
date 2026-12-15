@@ -95,13 +95,13 @@ TEST(AutosaveStoreTest, WorkLeftWithoutALockIsRecoverableNewestFirst)
     ASSERT_TRUE(store.begin());
     const std::vector<RecoverableWork> works = store.findRecoverable();
     ASSERT_EQ(works.size(), 2U);
-    EXPECT_EQ(works[0].projectFile, newer);
-    EXPECT_EQ(works[0].originalProjectPath, QStringLiteral("C:/work/ロボット.3dppa"));
-    EXPECT_EQ(works[1].projectFile, older);
-    EXPECT_TRUE(works[1].originalProjectPath.isEmpty()); // まだ保存していなかった
-    EXPECT_GT(works[0].savedAt, works[1].savedAt);
+    EXPECT_EQ(works.at(0).projectFile, newer);
+    EXPECT_EQ(works.at(0).originalProjectPath, QStringLiteral("C:/work/ロボット.3dppa"));
+    EXPECT_EQ(works.at(1).projectFile, older);
+    EXPECT_TRUE(works.at(1).originalProjectPath.isEmpty()); // まだ保存していなかった
+    EXPECT_GT(works.at(0).savedAt, works.at(1).savedAt);
 
-    AutosaveStore::remove(works[0]);
+    AutosaveStore::remove(works.at(0));
     EXPECT_FALSE(QFile::exists(newer));
     EXPECT_FALSE(QFile::exists(folder.filePath(QStringLiteral("session-newer.json"))));
     EXPECT_EQ(store.findRecoverable().size(), 1U);
@@ -136,7 +136,7 @@ TEST(AutosaveStoreTest, EndingWithoutEndKeepsTheWorkForRecovery)
     ASSERT_TRUE(next.begin());
     const std::vector<RecoverableWork> works = next.findRecoverable();
     ASSERT_EQ(works.size(), 1U);
-    EXPECT_EQ(works[0].projectFile, project);
+    EXPECT_EQ(works.at(0).projectFile, project);
 }
 
 TEST(AutosaveStoreTest, BeginRemovesLeftoversThatCannotBeRecovered)

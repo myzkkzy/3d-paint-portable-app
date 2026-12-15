@@ -82,8 +82,12 @@ public:
     }
     ~TempDir()
     {
-        std::error_code ignored;
-        std::filesystem::remove_all(m_path, ignored);
+        try {
+            std::error_code ignored;
+            std::filesystem::remove_all(m_path, ignored);
+            // NOLINTNEXTLINE(bugprone-empty-catch): デストラクタから例外を出さない。消せなくてもテストは続ける
+        } catch (...) {
+        }
     }
 
     TempDir(const TempDir&) = delete;

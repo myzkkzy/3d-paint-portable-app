@@ -166,9 +166,9 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
     const float ambient_only = base * lighting.ambient;
     const float expected = base
                            * (lighting.ambient
-                              + lighting.diffuse
-                                    * glm::dot(glm::vec3(0.0F, 1.0F, 0.0F),
-                                               lighting.directionToLight));
+                              + (lighting.diffuse
+                                 * glm::dot(glm::vec3(0.0F, 1.0F, 0.0F),
+                                            lighting.directionToLight)));
     EXPECT_GT(linearFromSrgb8(red), ambient_only + kLitMargin);
     EXPECT_NEAR(linearFromSrgb8(red), expected, kLitTolerance);
 }

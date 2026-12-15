@@ -192,7 +192,7 @@ Document makeDocument(const Model& model)
     for (std::size_t i = 0; i < model.materials.size(); ++i) {
         plan.textureSets.push_back(
             ppa3d::core::TextureSetPlan{.materialIndex = static_cast<std::uint32_t>(i),
-                                        .name = model.materials[i].name,
+                                        .name = model.materials.at(i).name,
                                         .initialBaseColor = glm::vec4(1.0F)});
     }
     return Document::create(plan, "Layer 1");
@@ -979,10 +979,10 @@ TEST(PaintStrokeTest, OpeningUploadsTheLayerTextureAsItIs)
         const std::uint32_t texel = ppa3d::core::bytesPerTexel(image.format);
         image.pixels.resize(std::size_t{size} * size * texel);
         for (std::size_t i = 0; i < image.pixels.size(); i += texel) {
-            image.pixels[i] = red;
+            image.pixels.at(i) = red;
             if (texel == kBytesPerTexel) {
                 constexpr std::uint8_t kOpaqueAlpha = 255;
-                image.pixels[i + 3] = kOpaqueAlpha;
+                image.pixels.at(i + 3) = kOpaqueAlpha;
             }
         }
         return image;
@@ -1105,7 +1105,7 @@ TEST(PaintStrokeTest, DuplicatingFollowsUndoInRequestOrder)
     allocateBaseColor(scene.document());
     const Camera camera = obliqueCamera();
     static_cast<void>(scene.render(camera));
-    const ppa3d::core::LayerId layer = scene.document().textureSets()[0].activeLayer;
+    const ppa3d::core::LayerId layer = scene.document().textureSets().at(0).activeLayer;
 
     constexpr std::size_t kStamps = 600;
     paintTwoFrames(scene, camera, zigzagStamps(kStamps));

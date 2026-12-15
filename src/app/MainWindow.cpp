@@ -430,7 +430,7 @@ void MainWindow::refreshLayerPanel()
     std::vector<LayerRow> rows;
     core::LayerId active{};
     if (m_document && currentTextureSetIndex() < m_document->textureSets().size()) {
-        const core::TextureSet& texture_set = m_document->textureSets()[currentTextureSetIndex()];
+        const core::TextureSet& texture_set = m_document->textureSets().at(currentTextureSetIndex());
         rows.reserve(texture_set.layers.size());
         for (const core::Layer& layer : texture_set.layers) {
             rows.push_back(LayerRow{.id = layer.id(),
@@ -452,7 +452,7 @@ void MainWindow::selectLayer(core::LayerId layer)
     // 塗る対象を替えるだけで、画素も見た目も変えないので、履歴には入れない（ADR-055）
     if (m_document && !m_strokeInProgress
         && m_document->textureSetOf(layer) == std::optional<std::size_t>{currentTextureSetIndex()}) {
-        m_document->textureSets()[currentTextureSetIndex()].activeLayer = layer;
+        m_document->textureSets().at(currentTextureSetIndex()).activeLayer = layer;
     }
     updateUndoActions(); // 塗っている最中なら、パネルの選択を元に戻す
 }
@@ -542,7 +542,7 @@ QString MainWindow::textureSetName(std::size_t texture_set) const
     if (!m_document || texture_set >= m_document->textureSets().size()) {
         return {};
     }
-    const std::string& name = m_document->textureSets()[texture_set].name;
+    const std::string& name = m_document->textureSets().at(texture_set).name;
     return name.empty() ? tr("Material %1").arg(static_cast<qulonglong>(texture_set + 1))
                         : QString::fromStdString(name);
 }
@@ -557,7 +557,7 @@ const core::TextureSet* MainWindow::currentTextureSet() const
     if (!m_document || currentTextureSetIndex() >= m_document->textureSets().size()) {
         return nullptr;
     }
-    return &m_document->textureSets()[currentTextureSetIndex()];
+    return &m_document->textureSets().at(currentTextureSetIndex());
 }
 
 const core::Layer* MainWindow::activeLayer() const
@@ -567,7 +567,7 @@ const core::Layer* MainWindow::activeLayer() const
         return nullptr;
     }
     const std::size_t index = texture_set->indexOf(texture_set->activeLayer);
-    return index < texture_set->layers.size() ? &texture_set->layers[index] : nullptr;
+    return index < texture_set->layers.size() ? &texture_set->layers.at(index) : nullptr;
 }
 
 void MainWindow::startThumbnailPolling()
@@ -798,7 +798,7 @@ void MainWindow::updateUndoActions()
         m_addLayerAction->setEnabled(has_set);
         // テクスチャセットの最後の 1 枚は消さない（DeleteLayerCommand）
         m_deleteLayerAction->setEnabled(
-            has_set && m_document->textureSets()[currentTextureSetIndex()].layers.size() > 1);
+            has_set && m_document->textureSets().at(currentTextureSetIndex()).layers.size() > 1);
         // 塗る対象のレイヤーへの操作（#93）
         const core::TextureSet* texture_set = editable ? currentTextureSet() : nullptr;
         const core::Layer* layer = texture_set != nullptr ? activeLayer() : nullptr;
@@ -845,7 +845,7 @@ void MainWindow::addLayer()
     if (!m_document || currentTextureSetIndex() >= m_document->textureSets().size()) {
         return;
     }
-    const std::size_t count = m_document->textureSets()[currentTextureSetIndex()].layers.size();
+    const std::size_t count = m_document->textureSets().at(currentTextureSetIndex()).layers.size();
     const QString name = tr("Layer %1").arg(static_cast<qulonglong>(count + 1));
     executeCommand(std::make_unique<core::AddLayerCommand>(currentTextureSetIndex(),
                                                            name.toStdString(),
@@ -858,7 +858,7 @@ void MainWindow::deleteLayer()
         return;
     }
     executeCommand(std::make_unique<core::DeleteLayerCommand>(
-        m_document->textureSets()[currentTextureSetIndex()].activeLayer, layerReleaser()));
+        m_document->textureSets().at(currentTextureSetIndex()).activeLayer, layerReleaser()));
 }
 
 void MainWindow::duplicateLayer()

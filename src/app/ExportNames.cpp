@@ -36,7 +36,7 @@ QStringList exportFilePaths(const QString& chosen, const QStringList& material_n
     QStringList paths;
     QSet<QString> used;
     for (qsizetype i = 0; i < material_names.size(); ++i) {
-        QString part = fileNamePart(material_names[i]);
+        QString part = fileNamePart(material_names.at(i));
         if (part.isEmpty()) {
             part = QStringLiteral("material%1").arg(i + 1);
         }

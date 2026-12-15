@@ -75,7 +75,7 @@ std::string testParamName(const ::testing::TestParamInfo<std::string_view>& info
 std::optional<std::size_t> findVertex(const Model& model, const glm::vec3& position)
 {
     for (std::size_t i = 0; i < model.mesh.positions.size(); ++i) {
-        if (glm::length(model.mesh.positions[i] - position) < kTolerance) {
+        if (glm::length(model.mesh.positions.at(i) - position) < kTolerance) {
             return i;
         }
     }
@@ -106,8 +106,12 @@ public:
     }
     ~TempDir()
     {
-        std::error_code error;
-        std::filesystem::remove_all(m_path, error);
+        try {
+            std::error_code error;
+            std::filesystem::remove_all(m_path, error);
+            // NOLINTNEXTLINE(bugprone-empty-catch): デストラクタから例外を出さない。消せなくてもテストは続ける
+        } catch (...) {
+        }
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
@@ -144,12 +148,12 @@ TEST(AssimpImporterTest, SplitsSubmeshesByMaterialAndAppliesNodeTransforms)
     EXPECT_EQ(model.mesh.triangleCount(), 2U);
 
     ASSERT_EQ(model.materials.size(), 2U);
-    EXPECT_EQ(model.materials[0].name, "Left");
-    EXPECT_EQ(model.materials[1].name, "Right");
-    EXPECT_NEAR(model.materials[1].baseColor.a, 0.5F, kTolerance);
+    EXPECT_EQ(model.materials.at(0).name, "Left");
+    EXPECT_EQ(model.materials.at(1).name, "Right");
+    EXPECT_NEAR(model.materials.at(1).baseColor.a, 0.5F, kTolerance);
     ASSERT_EQ(model.mesh.submeshes.size(), 2U);
-    EXPECT_EQ(model.mesh.submeshes[0].materialIndex, 0U);
-    EXPECT_EQ(model.mesh.submeshes[1].materialIndex, 1U);
+    EXPECT_EQ(model.mesh.submeshes.at(0).materialIndex, 0U);
+    EXPECT_EQ(model.mesh.submeshes.at(1).materialIndex, 1U);
 
     // 2 つ目の三角形はノードで x に +3 動かしてある
     const ppa3d::core::Bounds bounds = ppa3d::core::computeBounds(model.mesh);
@@ -210,12 +214,12 @@ TEST_P(SameQuadInEachFormatTest, LoadsSameQuadAsGltf)
     EXPECT_EQ(model.mesh.triangleCount(), 2U);
 
     ASSERT_EQ(model.materials.size(), 1U);
-    EXPECT_EQ(model.materials[0].name, "Red");
-    EXPECT_NEAR(model.materials[0].baseColor.r, 1.0F, kTolerance);
-    EXPECT_NEAR(model.materials[0].baseColor.g, 0.0F, kTolerance);
-    EXPECT_NEAR(model.materials[0].baseColor.b, 0.0F, kTolerance);
+    EXPECT_EQ(model.materials.at(0).name, "Red");
+    EXPECT_NEAR(model.materials.at(0).baseColor.r, 1.0F, kTolerance);
+    EXPECT_NEAR(model.materials.at(0).baseColor.g, 0.0F, kTolerance);
+    EXPECT_NEAR(model.materials.at(0).baseColor.b, 0.0F, kTolerance);
     ASSERT_EQ(model.mesh.submeshes.size(), 1U);
-    EXPECT_EQ(model.mesh.submeshes[0].indexCount, 6U);
+    EXPECT_EQ(model.mesh.submeshes.at(0).indexCount, 6U);
 
     for (const glm::vec3& normal : model.mesh.normals) {
         EXPECT_NEAR(normal.z, 1.0F, kTolerance);
@@ -232,10 +236,10 @@ TEST_P(SameQuadInEachFormatTest, KeepsUvOriginAtTopLeft)
     if (!top_left || !bottom_right) {
         FAIL() << "the quad corners are missing";
     }
-    EXPECT_NEAR(model.mesh.uvs[*top_left].x, 0.0F, kTolerance);
-    EXPECT_NEAR(model.mesh.uvs[*top_left].y, 0.0F, kTolerance);
-    EXPECT_NEAR(model.mesh.uvs[*bottom_right].x, 1.0F, kTolerance);
-    EXPECT_NEAR(model.mesh.uvs[*bottom_right].y, 1.0F, kTolerance);
+    EXPECT_NEAR(model.mesh.uvs.at(*top_left).x, 0.0F, kTolerance);
+    EXPECT_NEAR(model.mesh.uvs.at(*top_left).y, 0.0F, kTolerance);
+    EXPECT_NEAR(model.mesh.uvs.at(*bottom_right).x, 1.0F, kTolerance);
+    EXPECT_NEAR(model.mesh.uvs.at(*bottom_right).y, 1.0F, kTolerance);
 }
 
 TEST_P(SameQuadInEachFormatTest, ComputesTangentsAlongUvs)
@@ -259,9 +263,9 @@ TEST_P(SameQuadInEachFormatTest, KeepsCounterClockwiseWinding)
     const auto& mesh = model.mesh;
     // 正方形は +Z を向いているので、反時計回りの三角形の法線も +Z を向く
     for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        const glm::vec3 first = mesh.positions.at(mesh.indices[i]);
-        const glm::vec3 second = mesh.positions.at(mesh.indices[i + 1]);
-        const glm::vec3 third = mesh.positions.at(mesh.indices[i + 2]);
+        const glm::vec3 first = mesh.positions.at(mesh.indices.at(i));
+        const glm::vec3 second = mesh.positions.at(mesh.indices.at(i + 1));
+        const glm::vec3 third = mesh.positions.at(mesh.indices.at(i + 2));
         EXPECT_GT(glm::cross(second - first, third - first).z, 0.0F) << "triangle " << i / 3;
     }
 }
@@ -283,7 +287,7 @@ TEST(AssimpImporterTest, LoadsObjAndFbxFromJapanesePath)
     const Model from_obj = load(obj);
     EXPECT_EQ(from_obj.mesh.vertexCount(), 4U);
     ASSERT_EQ(from_obj.materials.size(), 1U);
-    EXPECT_EQ(from_obj.materials[0].name, "Red");
+    EXPECT_EQ(from_obj.materials.at(0).name, "Red");
 
     const std::filesystem::path fbx = dir.path() / std::filesystem::path(u8"モデル.fbx");
     std::filesystem::rename(dir.path() / "quad.fbx", fbx);
@@ -319,12 +323,12 @@ std::size_t seamMismatches(const Model& model)
     std::size_t mismatches = 0;
     for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
         // 3 つの角の x の和の符号で、三角形が辺のどちら側にあるかを決める
-        const float x_sum = (mesh.positions.at(mesh.indices[i]).x
-                             + mesh.positions.at(mesh.indices[i + 1]).x
-                             + mesh.positions.at(mesh.indices[i + 2]).x);
+        const float x_sum = (mesh.positions.at(mesh.indices.at(i)).x
+                             + mesh.positions.at(mesh.indices.at(i + 1)).x
+                             + mesh.positions.at(mesh.indices.at(i + 2)).x);
         const float expected_u = x_sum < 0.0F ? kSeamLeftU : kSeamRightU;
         for (std::size_t corner = i; corner < i + 3; ++corner) {
-            const std::uint32_t index = mesh.indices[corner];
+            const std::uint32_t index = mesh.indices.at(corner);
             if (std::abs(mesh.positions.at(index).x) < kTolerance
                 && std::abs(mesh.uvs.at(index).x - expected_u) > kTolerance) {
                 ++mismatches;
@@ -366,7 +370,7 @@ TEST(AssimpImporterTest, GeneratesHardNormalsAtSharpCorners)
     EXPECT_EQ(model.mesh.triangleCount(), 12U);
     EXPECT_EQ(model.mesh.vertexCount(), 24U);
     for (std::size_t i = 0; i < model.mesh.positions.size(); ++i) {
-        EXPECT_TRUE(isOutwardAxisNormal(model.mesh.normals[i], model.mesh.positions[i]))
+        EXPECT_TRUE(isOutwardAxisNormal(model.mesh.normals.at(i), model.mesh.positions.at(i)))
             << "vertex " << i;
     }
 }
@@ -380,10 +384,10 @@ TEST(AssimpImporterTest, GeneratesSmoothNormalsAtShallowFolds)
     const float cos_fold = std::cos(glm::radians(30.0F));
     std::size_t fold_vertices = 0;
     for (std::size_t i = 0; i < model.mesh.positions.size(); ++i) {
-        if (std::abs(model.mesh.positions[i].x) < kTolerance) {
+        if (std::abs(model.mesh.positions.at(i).x) < kTolerance) {
             ++fold_vertices;
             // 左の面（+Z）とも、右の面（30 度傾いた向き）とも違う、間の向き
-            const glm::vec3& normal = model.mesh.normals[i];
+            const glm::vec3& normal = model.mesh.normals.at(i);
             EXPECT_TRUE(normal.z < 1.0F - kTolerance && normal.z > cos_fold + kTolerance
                         && normal.x > 0.0F)
                 << "vertex " << i;
@@ -448,15 +452,15 @@ std::size_t inwardFacesAndNormals(const Model& model)
 
     std::size_t inward = 0;
     for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        const glm::vec3& first = mesh.positions.at(mesh.indices[i]);
-        const glm::vec3& second = mesh.positions.at(mesh.indices[i + 1]);
-        const glm::vec3& third = mesh.positions.at(mesh.indices[i + 2]);
+        const glm::vec3& first = mesh.positions.at(mesh.indices.at(i));
+        const glm::vec3& second = mesh.positions.at(mesh.indices.at(i + 1));
+        const glm::vec3& third = mesh.positions.at(mesh.indices.at(i + 2));
         const glm::vec3 outward = (first + second + third) / 3.0F - center;
         if (glm::dot(glm::cross(second - first, third - first), outward) <= 0.0F) {
             ++inward; // 面の向き（反時計回りが表）
         }
         for (std::size_t corner = i; corner < i + 3; ++corner) {
-            if (glm::dot(mesh.normals.at(mesh.indices[corner]), outward) <= 0.0F) {
+            if (glm::dot(mesh.normals.at(mesh.indices.at(corner)), outward) <= 0.0F) {
                 ++inward; // 法線
             }
         }
@@ -544,11 +548,11 @@ TEST(AssimpImporterTest, ComputesTangentsAfterMirroredNodeTransform)
     ASSERT_TRUE(mesh.hasTangents());
     EXPECT_TRUE(ppa3d::core::isValid(model));
     for (std::size_t vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
-        const glm::vec4& tangent = mesh.tangents[vertex];
+        const glm::vec4& tangent = mesh.tangents.at(vertex);
         EXPECT_NEAR(tangent.x, -1.0F, kTolerance) << vertex;
         EXPECT_EQ(tangent.w, -1.0F) << vertex;
         const glm::vec3 bitangent = tangent.w
-                                    * glm::cross(mesh.normals[vertex], glm::vec3(tangent));
+                                    * glm::cross(mesh.normals.at(vertex), glm::vec3(tangent));
         EXPECT_NEAR(bitangent.y, 1.0F, kTolerance) << vertex;
     }
 }
@@ -602,10 +606,10 @@ TEST_P(SplitByMaterialInEachFormatTest, KeepsUsedMaterialsInFileOrder)
     EXPECT_EQ(model.mesh.triangleCount(), 4U);
 
     ASSERT_EQ(model.materials.size(), 2U); // Unused は残さない
-    EXPECT_EQ(model.materials[0].name, "Left");
-    expectColor(model.materials[0], kGreen);
-    EXPECT_EQ(model.materials[1].name, "Right");
-    expectColor(model.materials[1], kBlue);
+    EXPECT_EQ(model.materials.at(0).name, "Left");
+    expectColor(model.materials.at(0), kGreen);
+    EXPECT_EQ(model.materials.at(1).name, "Right");
+    expectColor(model.materials.at(1), kBlue);
 }
 
 /// 区分 index が、マテリアル index を使う正方形 1 枚（三角形 2 つ）であること。
@@ -643,12 +647,12 @@ TEST(AssimpImporterTest, MergesMeshesWithSameMaterialIntoOneSubmesh)
     const Model model = load(testModel("shared-material.glb"));
     EXPECT_TRUE(ppa3d::core::isValid(model));
     ASSERT_EQ(model.materials.size(), 2U);
-    EXPECT_EQ(model.materials[0].name, "Shared");
-    EXPECT_EQ(model.materials[1].name, "Other");
+    EXPECT_EQ(model.materials.at(0).name, "Shared");
+    EXPECT_EQ(model.materials.at(1).name, "Other");
     ASSERT_EQ(model.mesh.submeshes.size(), 2U);
-    EXPECT_EQ(model.mesh.submeshes[0].indexCount, 12U);
-    EXPECT_EQ(model.mesh.submeshes[1].indexCount, 6U);
-    const XRange shared = xRangeOf(model, model.mesh.submeshes[0]);
+    EXPECT_EQ(model.mesh.submeshes.at(0).indexCount, 12U);
+    EXPECT_EQ(model.mesh.submeshes.at(1).indexCount, 6U);
+    const XRange shared = xRangeOf(model, model.mesh.submeshes.at(0));
     EXPECT_NEAR(shared.max, 0.0F, kTolerance);
     EXPECT_TRUE(findVertex(model, {-1.0F, 3.0F, 0.0F}).has_value()); // 上の正方形の左上
 }
@@ -660,10 +664,10 @@ TEST(AssimpImporterTest, GivesObjFacesBeforeFirstUsemtlThatMaterial)
     const Model model = load(testModel("default-material.obj"));
     EXPECT_TRUE(ppa3d::core::isValid(model));
     ASSERT_EQ(model.materials.size(), 1U);
-    EXPECT_EQ(model.materials[0].name, "Right");
-    expectColor(model.materials[0], kBlue);
+    EXPECT_EQ(model.materials.at(0).name, "Right");
+    expectColor(model.materials.at(0), kBlue);
     ASSERT_EQ(model.mesh.submeshes.size(), 1U);
-    EXPECT_EQ(model.mesh.submeshes[0].indexCount, 12U);
+    EXPECT_EQ(model.mesh.submeshes.at(0).indexCount, 12U);
 }
 
 namespace {
@@ -683,8 +687,8 @@ std::vector<VertexData> verticesOf(const Model& model)
     std::vector<VertexData> vertices;
     vertices.reserve(mesh.vertexCount());
     for (std::size_t i = 0; i < mesh.vertexCount(); ++i) {
-        vertices.push_back({.position = mesh.positions[i],
-                            .normal = mesh.normals[i],
+        vertices.push_back({.position = mesh.positions.at(i),
+                            .normal = mesh.normals.at(i),
                             .uv = mesh.uvs.at(i),
                             .tangent = mesh.tangents.at(i)});
     }

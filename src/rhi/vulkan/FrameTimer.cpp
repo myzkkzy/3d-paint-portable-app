@@ -48,10 +48,10 @@ std::optional<ClockPair> sampleClocks(VkDevice device)
         return std::nullopt;
     }
     std::array<VkCalibratedTimestampInfoKHR, 2> infos{};
-    infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
-    infos[0].timeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
-    infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
-    infos[1].timeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+    infos.at(0).sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    infos.at(0).timeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
+    infos.at(1).sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    infos.at(1).timeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
     std::array<std::uint64_t, 2> values{};
     std::uint64_t deviation = 0;
     if (get_timestamps(device,
@@ -68,10 +68,10 @@ std::optional<ClockPair> sampleClocks(VkDevice device)
     QueryPerformanceCounter(&counter);
     const Clock::time_point now = Clock::now();
     QueryPerformanceFrequency(&frequency);
-    const auto elapsed_ticks = counter.QuadPart - static_cast<std::int64_t>(values[1]);
+    const auto elapsed_ticks = counter.QuadPart - static_cast<std::int64_t>(values.at(1));
     const std::chrono::duration<double> elapsed(static_cast<double>(elapsed_ticks)
                                                 / static_cast<double>(frequency.QuadPart));
-    return ClockPair{.gpuTicks = values[0],
+    return ClockPair{.gpuTicks = values.at(0),
                      .cpuTime = now - std::chrono::duration_cast<Clock::duration>(elapsed)};
 #else
     static_cast<void>(device); // Windows 以外は未対応（ADR-004）
@@ -179,9 +179,9 @@ std::optional<rhi::FrameTiming> FrameTimer::take(std::uint32_t frame_index)
         return std::chrono::duration<double, std::nano>(static_cast<double>((end - begin) & m_mask)
                                                         * m_period);
     };
-    const std::chrono::duration<double, std::milli> gpu_time = nanoseconds(ticks[0], ticks[1]);
+    const std::chrono::duration<double, std::milli> gpu_time = nanoseconds(ticks.at(0), ticks.at(1));
     const auto age = std::chrono::duration_cast<Clock::duration>(
-        nanoseconds(ticks[1], clocks->gpuTicks));
+        nanoseconds(ticks.at(1), clocks->gpuTicks));
     return rhi::FrameTiming{.id = *timing_id,
                             .gpuFinished = clocks->cpuTime - age,
                             .gpuMilliseconds = gpu_time.count()};

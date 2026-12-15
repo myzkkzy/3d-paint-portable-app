@@ -39,7 +39,7 @@ std::vector<BrushStamp> strokeThrough(const std::vector<glm::vec2>& points, floa
     StrokeInterpolator interpolator;
     std::vector<BrushStamp> result{interpolator.begin(sampleAt(points.front()), radius)};
     for (std::size_t i = 1; i < points.size(); ++i) {
-        const std::vector<BrushStamp> stamps = interpolator.moveTo(sampleAt(points[i]));
+        const std::vector<BrushStamp> stamps = interpolator.moveTo(sampleAt(points.at(i)));
         result.insert(result.end(), stamps.begin(), stamps.end());
     }
     if (const std::optional<BrushStamp> last = interpolator.finish()) {
@@ -53,7 +53,7 @@ float largestGap(const std::vector<BrushStamp>& stamps)
 {
     float gap = 0.0F;
     for (std::size_t i = 1; i < stamps.size(); ++i) {
-        gap = glm::max(gap, glm::distance(stamps[i - 1].center, stamps[i].center));
+        gap = glm::max(gap, glm::distance(stamps.at(i - 1).center, stamps.at(i).center));
     }
     return gap;
 }
@@ -76,8 +76,8 @@ TEST(StrokeInterpolatorTest, FillsAMoveWithEvenlySpacedStamps)
     const std::vector<float> expected{0.0F, 5.0F, 10.0F, 12.0F};
     ASSERT_EQ(stamps.size(), expected.size());
     for (std::size_t i = 0; i < stamps.size(); ++i) {
-        EXPECT_NEAR(stamps[i].center.x, expected[i], kTolerance) << "stamp " << i;
-        EXPECT_EQ(stamps[i].radius, kRadius);
+        EXPECT_NEAR(stamps.at(i).center.x, expected.at(i), kTolerance) << "stamp " << i;
+        EXPECT_EQ(stamps.at(i).radius, kRadius);
     }
 }
 
@@ -107,7 +107,7 @@ TEST(StrokeInterpolatorTest, StampsDoNotDependOnHowTheInputIsSplit)
     const auto actual = strokeThrough(slow, kRadius);
     ASSERT_EQ(actual.size(), expected.size());
     for (std::size_t i = 0; i < actual.size(); ++i) {
-        EXPECT_NEAR(actual[i].center.x, expected[i].center.x, kTolerance) << "stamp " << i;
+        EXPECT_NEAR(actual.at(i).center.x, expected.at(i).center.x, kTolerance) << "stamp " << i;
     }
 }
 
@@ -116,9 +116,9 @@ TEST(StrokeInterpolatorTest, FollowsTheCorner)
     // 角を曲がるときは、角を切らずに折れ線の上に並べる：(3, 0) で曲がり、道のり 5 は (3, 2)
     const auto stamps = strokeThrough({{0.0F, 0.0F}, {3.0F, 0.0F}, {3.0F, 4.0F}}, kRadius);
     ASSERT_EQ(stamps.size(), 3U);
-    EXPECT_NEAR(stamps[1].center.x, 3.0F, kTolerance);
-    EXPECT_NEAR(stamps[1].center.y, 2.0F, kTolerance);
-    EXPECT_NEAR(stamps[2].center.y, 4.0F, kTolerance);
+    EXPECT_NEAR(stamps.at(1).center.x, 3.0F, kTolerance);
+    EXPECT_NEAR(stamps.at(1).center.y, 2.0F, kTolerance);
+    EXPECT_NEAR(stamps.at(2).center.y, 4.0F, kTolerance);
 }
 
 TEST(StrokeInterpolatorTest, ClickWithoutMovingStampsOnce)
@@ -133,8 +133,8 @@ TEST(StrokeInterpolatorTest, IgnoresNonFinitePositions)
     const auto stamps = strokeThrough({{0.0F, 0.0F}, {kNan, 0.0F}, {kInfinity, 0.0F}, {5.5F, 0.0F}},
                                       kRadius);
     ASSERT_EQ(stamps.size(), 3U);
-    EXPECT_NEAR(stamps[1].center.x, 5.0F, kTolerance);
-    EXPECT_NEAR(stamps[2].center.x, 5.5F, kTolerance);
+    EXPECT_NEAR(stamps.at(1).center.x, 5.0F, kTolerance);
+    EXPECT_NEAR(stamps.at(2).center.x, 5.5F, kTolerance);
 }
 
 TEST(StrokeInterpolatorTest, BeginStartsANewStroke)
