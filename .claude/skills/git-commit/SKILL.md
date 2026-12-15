@@ -20,9 +20,10 @@ description: Use when committing changes in this repository: format, review the 
    git diff --staged
    ```
 2. ブランチ名から issue 番号を取得（例 `feat/12-swapchain-resize` → `#12`）。
-3. 変更した C++ ファイルに clang-format（**20 以降**）を適用する。
-   ```bash
-   git clang-format          # ステージ済みの変更行を整形
+3. 変更したファイルを整形する。ツールは `CLAUDE.local.md` の「開発ツール」のパスで実行する（CI と同じ版。ADR-067）。
+   ```powershell
+   & <clang-format> -i <変更した .h / .cpp>                          # C++
+   & <cmakefmt> -i --required-version 2.4.0 <変更した CMake のファイル>  # CMakeLists.txt・*.cmake
    ```
 4. 変更を論理単位に分け、`git add <files>`（必要なら `git add -p`）でステージ。次は絶対にコミットしない:
    - `CLAUDE.local.md`、`settings.ini`、`*.rdc`、`build/` `out/` `dist/` `vcpkg_installed/`

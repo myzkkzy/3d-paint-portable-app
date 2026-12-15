@@ -10,11 +10,11 @@ find_package(nlohmann_json CONFIG REQUIRED)
 # stb の実装は C の小さなライブラリでビルドする（StbImageWrite.c）。自前のコードではないので、
 # C++ のコンパイル設定（ppa3d_compile_options）を付けない。描画テストも同じものを使う
 add_library(ppa3d_stb_image_write STATIC StbImageWrite.c)
-set_target_properties(ppa3d_stb_image_write PROPERTIES AUTOMOC OFF)  # Qt を使わない
+set_target_properties(ppa3d_stb_image_write PROPERTIES AUTOMOC OFF) # Qt を使わない
 # stb のヘッダは外部のヘッダとして扱い、警告を出さない（vcpkg のほかのヘッダと同じ）
 target_include_directories(ppa3d_stb_image_write SYSTEM PUBLIC ${Stb_INCLUDE_DIR})
 if(MSVC)
-    target_compile_options(ppa3d_stb_image_write PRIVATE /utf-8)  # コメントが日本語なので
+    target_compile_options(ppa3d_stb_image_write PRIVATE /utf-8) # コメントが日本語なので
 endif()
 
 # 読む側（StbImage.c。PNG だけ）。プロジェクトを開くのと、テストで PNG を読むのに使う
@@ -25,26 +25,30 @@ if(MSVC)
     target_compile_options(ppa3d_stb_image PRIVATE /utf-8)
 endif()
 
-add_library(ppa3d_io STATIC
-    AssimpImporter.h
-    AssimpImporter.cpp
-    IImporter.h
-    PngWriter.h
-    PngWriter.cpp
-    ProjectJson.h
-    ProjectJson.cpp
-    ProjectReader.h
-    ProjectReader.cpp
-    ProjectWriter.h
-    ProjectWriter.cpp
+add_library(
+    ppa3d_io
+    STATIC
+        AssimpImporter.h
+        AssimpImporter.cpp
+        IImporter.h
+        PngWriter.h
+        PngWriter.cpp
+        ProjectJson.h
+        ProjectJson.cpp
+        ProjectReader.h
+        ProjectReader.cpp
+        ProjectWriter.h
+        ProjectWriter.cpp
 )
 add_library(ppa3d::io ALIAS ppa3d_io)
 
 target_include_directories(ppa3d_io PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(ppa3d_io
+target_link_libraries(
+    ppa3d_io
     PUBLIC ppa3d::core
-    PRIVATE assimp::assimp ppa3d_stb_image_write ppa3d_stb_image zip::zip
-            nlohmann_json::nlohmann_json
-            ppa3d_compile_options)
+    PRIVATE
+        assimp::assimp ppa3d_stb_image_write ppa3d_stb_image zip::zip nlohmann_json::nlohmann_json
+        ppa3d_compile_options
+)
 # 暗黙の型変換を使わない（型の誤りをコンパイルで見つける。ADR-057）
 target_compile_definitions(ppa3d_io PRIVATE JSON_USE_IMPLICIT_CONVERSIONS=0)

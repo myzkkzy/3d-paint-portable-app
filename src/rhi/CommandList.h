@@ -33,20 +33,17 @@ public:
     virtual void bindBindGroup(std::uint32_t set, BindGroupHandle group) = 0;
     /// first_binding から順に頂点バッファを結び付ける（各バッファの先頭から）
     virtual void bindVertexBuffers(std::uint32_t first_binding,
-                                   std::span<const BufferHandle> buffers)
-        = 0;
+                                   std::span<const BufferHandle> buffers) = 0;
     virtual void bindIndexBuffer(BufferHandle buffer, IndexType type) = 0;
     /// push constant を書く（先に bindPipeline すること）
     virtual void pushConstants(ShaderStage stages,
                                std::uint32_t offset,
-                               std::span<const std::byte> data)
-        = 0;
+                               std::span<const std::byte> data) = 0;
 
     virtual void draw(std::uint32_t vertex_count, std::uint32_t first_vertex) = 0;
     virtual void drawIndexed(std::uint32_t index_count,
                              std::uint32_t first_index,
-                             std::int32_t vertex_offset)
-        = 0;
+                             std::int32_t vertex_offset) = 0;
 
     // テクスチャへの描画（FrameRecorder::recordOffscreen の中だけで使う。#81）
 
@@ -65,14 +62,12 @@ public:
     /// 描画中・範囲外・空なら記録しない（理由はログに出す）
     virtual void copyTextureToBuffer(TextureHandle texture,
                                      BufferHandle buffer,
-                                     std::span<const BufferTextureRegion> regions)
-        = 0;
+                                     std::span<const BufferTextureRegion> regions) = 0;
     /// buffer の指定の位置から、texture の 0 段目の regions の四角に写す（#89、ADR-053）。
     /// buffer は BufferUsage::TransferSource で作ったもの。描画中・範囲外・空なら記録しない（理由はログに出す）
     virtual void copyBufferToTexture(BufferHandle buffer,
                                      TextureHandle texture,
-                                     std::span<const BufferTextureRegion> regions)
-        = 0;
+                                     std::span<const BufferTextureRegion> regions) = 0;
 };
 
 } // namespace ppa3d::rhi

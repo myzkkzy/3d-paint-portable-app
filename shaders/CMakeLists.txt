@@ -10,7 +10,8 @@ else()
 endif()
 set(PPA3D_SHADER_OUTPUT_DIR "${PPA3D_SHADER_OUTPUT_DIR}" PARENT_SCOPE) # テストが使う
 
-ppa3d_add_shaders(ppa3d_shaders
+ppa3d_add_shaders(
+    ppa3d_shaders
     OUTPUT_DIR "${PPA3D_SHADER_OUTPUT_DIR}"
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include"
     SOURCES
@@ -32,7 +33,10 @@ ppa3d_add_shaders(ppa3d_shaders
         layer_merge.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
-target_sources(ppa3d_shaders PRIVATE include/color.glsl include/composite_layer.glsl include/seam.glsl)
+target_sources(
+    ppa3d_shaders
+    PRIVATE include/color.glsl include/composite_layer.glsl include/seam.glsl
+)
 
 get_target_property(_ppa3d_shader_outputs ppa3d_shaders PPA3D_SHADER_OUTPUTS)
 install(FILES ${_ppa3d_shader_outputs} DESTINATION shaders)

@@ -1,7 +1,8 @@
 find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
-add_executable(ppa3d_core_tests
+add_executable(
+    ppa3d_core_tests
     core/BrushTest.cpp
     core/CameraTest.cpp
     core/ColorSpaceTest.cpp
@@ -24,54 +25,51 @@ add_executable(ppa3d_core_tests
     core/TangentsTest.cpp
     core/UvCheckTest.cpp
 )
-target_link_libraries(ppa3d_core_tests PRIVATE
-    ppa3d::core
-    GTest::gtest_main
-    ppa3d_compile_options)
+target_link_libraries(ppa3d_core_tests PRIVATE ppa3d::core GTest::gtest_main ppa3d_compile_options)
 
 # GPU を必要とするテストには LABELS gpu を付ける（CI では lavapipe で別に実行する。ADR-031）
 gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 
 # io：モデルの読み込みなど（GPU 不要）。CI でも実行する
 #   テストモデルは assets/test/models/（LFS。tools/test-models/make_gltf_models.py で作る）
-add_executable(ppa3d_io_tests
-    io/AssimpImporterTest.cpp
-    io/PngWriterTest.cpp
-    io/ProjectJsonTest.cpp
-    io/ProjectReaderTest.cpp
-    io/ProjectWriterTest.cpp
+add_executable(
+    ppa3d_io_tests io/AssimpImporterTest.cpp io/PngWriterTest.cpp io/ProjectJsonTest.cpp
+    io/ProjectReaderTest.cpp io/ProjectWriterTest.cpp
 )
-target_compile_definitions(ppa3d_io_tests PRIVATE
-    PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test")
+target_compile_definitions(
+    ppa3d_io_tests
+    PRIVATE PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
+)
 # 書いたプロジェクトファイルを読み直して確かめるため、zip・JSON・PNG を読むライブラリを直接使う
 find_package(zip CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
-target_link_libraries(ppa3d_io_tests PRIVATE
-    ppa3d::io
-    ppa3d_render_test_support
-    ppa3d_stb_image
-    zip::zip
-    nlohmann_json::nlohmann_json
-    GTest::gtest_main
-    ppa3d_compile_options)
+target_link_libraries(
+    ppa3d_io_tests
+    PRIVATE
+        ppa3d::io
+        ppa3d_render_test_support
+        ppa3d_stb_image
+        zip::zip
+        nlohmann_json::nlohmann_json
+        GTest::gtest_main
+        ppa3d_compile_options
+)
 gtest_discover_tests(ppa3d_io_tests PROPERTIES LABELS "io")
 
 # rhi/vulkan：GPU を使わないテスト（GPU の選択の規則など）。CI でも実行する
-add_executable(ppa3d_rhi_vulkan_tests
-    rhi/ConvertTest.cpp
-    rhi/GpuSelectionTest.cpp
-    rhi/ResourcePoolTest.cpp
-    rhi/DepthFormatTest.cpp
-    rhi/SwapchainConfigTest.cpp
+add_executable(
+    ppa3d_rhi_vulkan_tests rhi/ConvertTest.cpp rhi/GpuSelectionTest.cpp rhi/ResourcePoolTest.cpp
+    rhi/DepthFormatTest.cpp rhi/SwapchainConfigTest.cpp
 )
-target_link_libraries(ppa3d_rhi_vulkan_tests PRIVATE
-    ppa3d::rhi_vulkan
-    GTest::gtest_main
-    ppa3d_compile_options)
+target_link_libraries(
+    ppa3d_rhi_vulkan_tests
+    PRIVATE ppa3d::rhi_vulkan GTest::gtest_main ppa3d_compile_options
+)
 gtest_discover_tests(ppa3d_rhi_vulkan_tests PROPERTIES LABELS "rhi")
 
 # rhi/vulkan：実際の Vulkan ローダーとドライバが必要なテスト。gpu ラベル（CI では lavapipe で実行する。ADR-031）
-add_executable(ppa3d_rhi_vulkan_gpu_tests
+add_executable(
+    ppa3d_rhi_vulkan_gpu_tests
     rhi/VulkanTestSupport.h
     rhi/VulkanInstanceTest.cpp
     rhi/VulkanDeviceTest.cpp
@@ -82,14 +80,15 @@ add_executable(ppa3d_rhi_vulkan_gpu_tests
 )
 target_include_directories(ppa3d_rhi_vulkan_gpu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # 三角形のシェーダー（#27）はビルドした .spv を読む
-target_compile_definitions(ppa3d_rhi_vulkan_gpu_tests PRIVATE
-    PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}")
+target_compile_definitions(
+    ppa3d_rhi_vulkan_gpu_tests
+    PRIVATE PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}"
+)
 add_dependencies(ppa3d_rhi_vulkan_gpu_tests ppa3d_shaders)
-target_link_libraries(ppa3d_rhi_vulkan_gpu_tests PRIVATE
-    ppa3d::render
-    ppa3d::rhi_vulkan
-    GTest::gtest_main
-    ppa3d_compile_options)
+target_link_libraries(
+    ppa3d_rhi_vulkan_gpu_tests
+    PRIVATE ppa3d::render ppa3d::rhi_vulkan GTest::gtest_main ppa3d_compile_options
+)
 # ラベルは 1 つだけにする。PROPERTIES に "rhi;gpu" のようなリストを渡すと ; で分かれ、
 # gpu が別のプロパティ名として扱われてラベルが付かない（CI で gpu を除外できなくなる）
 gtest_discover_tests(ppa3d_rhi_vulkan_gpu_tests PROPERTIES LABELS "gpu")
@@ -98,38 +97,36 @@ gtest_discover_tests(ppa3d_rhi_vulkan_gpu_tests PROPERTIES LABELS "gpu")
 #   Image：PNG の読み書きと比較（GPU 不要）。OffscreenRenderer：オフスクリーンに描いて読み戻す（テスト専用）
 #   PNG の読み書きは、本体と同じ stb の実装（src/io の ppa3d_stb_image・ppa3d_stb_image_write）を使う
 
-add_library(ppa3d_render_test_support STATIC
-    render/Image.h
-    render/Image.cpp
-    render/OffscreenRenderer.h
-    render/OffscreenRenderer.cpp
+add_library(
+    ppa3d_render_test_support
+    STATIC render/Image.h render/Image.cpp render/OffscreenRenderer.h render/OffscreenRenderer.cpp
 )
 target_include_directories(ppa3d_render_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ppa3d_render_test_support
+target_link_libraries(
+    ppa3d_render_test_support
     PUBLIC ppa3d::rhi_vulkan
-    PRIVATE ppa3d_stb_image ppa3d_stb_image_write ppa3d_compile_options)
+    PRIVATE ppa3d_stb_image ppa3d_stb_image_write ppa3d_compile_options
+)
 
 # render：画像の比較の規則（GPU 不要）。CI でも実行する
-add_executable(ppa3d_render_tests
-    render/ImageTest.cpp
+add_executable(ppa3d_render_tests render/ImageTest.cpp)
+target_link_libraries(
+    ppa3d_render_tests
+    PRIVATE ppa3d_render_test_support GTest::gtest_main ppa3d_compile_options
 )
-target_link_libraries(ppa3d_render_tests PRIVATE
-    ppa3d_render_test_support
-    GTest::gtest_main
-    ppa3d_compile_options)
 gtest_discover_tests(ppa3d_render_tests PROPERTIES LABELS "render")
 
 # render：オフスクリーンに描いて基準画像と比べる。gpu ラベル（CI では lavapipe で実行する。ADR-031）
 #   基準画像は assets/test/render/（LFS）。一致しないときの画像はビルドフォルダの test-output/render/ に出す
 #   テスト専用のシェーダー（render/shaders/）は配布物に入れないので、ビルドフォルダの test-shaders/ に置く
 include(Ppa3dShaders)
-ppa3d_add_shaders(ppa3d_test_shaders
+ppa3d_add_shaders(
+    ppa3d_test_shaders
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-shaders"
-    SOURCES
-        render/shaders/overlap.vert
-        render/shaders/overlap.frag
+    SOURCES render/shaders/overlap.vert render/shaders/overlap.frag
 )
-add_executable(ppa3d_render_gpu_tests
+add_executable(
+    ppa3d_render_gpu_tests
     render/ReferenceImage.h
     render/ReferenceImage.cpp
     render/OffscreenDepthTest.cpp
@@ -138,35 +135,33 @@ add_executable(ppa3d_render_gpu_tests
     render/PaintCompositeTest.cpp
     render/PaintStrokeTest.cpp
 )
-target_compile_definitions(ppa3d_render_gpu_tests PRIVATE
-    PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}"
-    PPA3D_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-shaders"
-    PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
-    PPA3D_TEST_OUTPUT_DIR="${CMAKE_BINARY_DIR}/test-output")
+target_compile_definitions(
+    ppa3d_render_gpu_tests
+    PRIVATE
+        PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}"
+        PPA3D_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-shaders"
+        PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
+        PPA3D_TEST_OUTPUT_DIR="${CMAKE_BINARY_DIR}/test-output"
+)
 add_dependencies(ppa3d_render_gpu_tests ppa3d_shaders ppa3d_test_shaders)
-target_link_libraries(ppa3d_render_gpu_tests PRIVATE
-    ppa3d_render_test_support
-    ppa3d::render
-    ppa3d::io
-    GTest::gtest_main
-    ppa3d_compile_options)
+target_link_libraries(
+    ppa3d_render_gpu_tests
+    PRIVATE
+        ppa3d_render_test_support ppa3d::render ppa3d::io GTest::gtest_main ppa3d_compile_options
+)
 gtest_discover_tests(ppa3d_render_gpu_tests PROPERTIES LABELS "gpu")
 
 # shaders：glslc で作った .spv がそろっているか（#26）。GPU は使わないので CI でも実行する
-add_executable(ppa3d_shader_tests
-    shaders/ShaderBuildTest.cpp
-)
-target_link_libraries(ppa3d_shader_tests PRIVATE
-    GTest::gtest_main
-    ppa3d_compile_options)
-target_compile_definitions(ppa3d_shader_tests PRIVATE
-    PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}")
+add_executable(ppa3d_shader_tests shaders/ShaderBuildTest.cpp)
+target_link_libraries(ppa3d_shader_tests PRIVATE GTest::gtest_main ppa3d_compile_options)
+target_compile_definitions(ppa3d_shader_tests PRIVATE PPA3D_SHADER_DIR="${PPA3D_SHADER_OUTPUT_DIR}")
 add_dependencies(ppa3d_shader_tests ppa3d_shaders)
 gtest_discover_tests(ppa3d_shader_tests PROPERTIES LABELS "shaders")
 
 # app：Qt のウィジェット（#84）。画面を出さない offscreen で動かすので CI でも実行する
 #   Qt の DLL の場所は実行時に渡す。ビルド時に exe を動かす gtest_discover_tests は使わず、1 つのテストとして登録する
-add_executable(ppa3d_app_tests
+add_executable(
+    ppa3d_app_tests
     app/BrushPanelTest.cpp
     app/ExportNamesTest.cpp
     app/GpuMemoryTest.cpp
@@ -200,16 +195,21 @@ add_executable(ppa3d_app_tests
     ${CMAKE_SOURCE_DIR}/src/app/StartupOptions.h
     ${CMAKE_SOURCE_DIR}/src/app/StartupOptions.cpp
 )
-target_link_libraries(ppa3d_app_tests PRIVATE
-    ppa3d::core
-    ppa3d::io
-    ppa3d::render
-    Qt6::Widgets
-    zip::zip  # 保存したプロジェクトファイルの中身を確かめる
-    GTest::gtest
-    ppa3d_compile_options)
+target_link_libraries(
+    ppa3d_app_tests
+    PRIVATE
+        ppa3d::core
+        ppa3d::io
+        ppa3d::render
+        Qt6::Widgets
+        zip::zip # 保存したプロジェクトファイルの中身を確かめる
+        GTest::gtest
+        ppa3d_compile_options
+)
 add_test(NAME AppWidgetTests COMMAND ppa3d_app_tests)
-set_tests_properties(AppWidgetTests PROPERTIES
-    LABELS "app"
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+set_tests_properties(
+    AppWidgetTests
+    PROPERTIES
+        LABELS "app" ENVIRONMENT "QT_QPA_PLATFORM=offscreen" ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)

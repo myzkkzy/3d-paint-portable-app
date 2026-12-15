@@ -26,6 +26,19 @@ VS のインストール先が分からない場合は、次のコマンドで�
 "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 ```
 
+## 開発ツール（整形・静的解析。ADR-067）
+
+PATH には頼らず、このパスで実行する。版は CLAUDE.md の「開発環境」と同じものにする（CI と整形の結果をそろえるため）。
+
+| ツール | 版 | パス |
+|---|---|---|
+| clang-format | 22.x | `<LLVM のインストール先>\bin\clang-format.exe` |
+| clang-tidy | 22.x | `<LLVM のインストール先>\bin\clang-tidy.exe` |
+| cmakefmt | 2.4.0 | `<cargo の bin>\cmakefmt.exe` |
+
+- LLVM は https://github.com/llvm/llvm-project/releases の Windows 用のものを入れる
+- cmakefmt は `cargo install cmakefmt-rust --version 2.4.0 --locked`、または https://github.com/cmakefmt/cmakefmt/releases の zip で入れる
+
 ## 動作確認に使う GPU
 
 | 種類 | GPU 名 |

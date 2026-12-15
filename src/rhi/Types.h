@@ -196,8 +196,8 @@ struct RenderTargetFormats
     /// 深度バッファを付けないなら Undefined
     Format depth = Format::Undefined;
 
-    friend constexpr bool operator==(const RenderTargetFormats &, const RenderTargetFormats &)
-        = default;
+    friend constexpr bool operator==(const RenderTargetFormats &,
+                                     const RenderTargetFormats &) = default;
 };
 
 struct BufferDesc

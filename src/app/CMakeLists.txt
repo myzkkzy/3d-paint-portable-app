@@ -1,4 +1,5 @@
-qt_add_executable(ppa3d_app
+qt_add_executable(
+    ppa3d_app
     main.cpp
     AutosaveStore.h
     AutosaveStore.cpp
@@ -30,18 +31,19 @@ qt_add_executable(ppa3d_app
     ProjectSaver.cpp
 )
 
-set_target_properties(ppa3d_app PROPERTIES
-    WIN32_EXECUTABLE ON
-    OUTPUT_NAME "3DPPA")
+set_target_properties(ppa3d_app PROPERTIES WIN32_EXECUTABLE ON OUTPUT_NAME "3DPPA")
 
-target_link_libraries(ppa3d_app PRIVATE
-    ppa3d::core
-    ppa3d::io
-    ppa3d::render
-    ppa3d::rhi_vulkan
-    ppa3d::viewport
-    Qt6::Widgets
-    ppa3d_compile_options)
+target_link_libraries(
+    ppa3d_app
+    PRIVATE
+        ppa3d::core
+        ppa3d::io
+        ppa3d::render
+        ppa3d::rhi_vulkan
+        ppa3d::viewport
+        Qt6::Widgets
+        ppa3d_compile_options
+)
 
 # 実行ファイルの隣の shaders/ に .spv を作る（#26）
 add_dependencies(ppa3d_app ppa3d_shaders)
@@ -50,9 +52,7 @@ add_dependencies(ppa3d_app ppa3d_shaders)
 # ポータブル配布: cmake --install <build> --prefix dist/3DPPA
 #   exe と同じフォルダに Qt の DLL / プラグインを配置する（windeployqt 相当）
 # ---------------------------------------------------------------------------
-install(TARGETS ppa3d_app
-    RUNTIME DESTINATION .
-    BUNDLE DESTINATION .)
+install(TARGETS ppa3d_app RUNTIME DESTINATION . BUNDLE DESTINATION .)
 
 # Qt の既定（bin/ 配下）ではなく、exe と同じフォルダに DLL / プラグインを置く
 #
@@ -67,11 +67,13 @@ install(TARGETS ppa3d_app
 #   --exclude-plugins qsvg  ：SVG 画像の読み込み。これらを外すと Qt6Network・Qt6Svg も入らない
 # 外したものが再び入ったら .github/scripts/verify-package.ps1 が失敗する
 set(PPA3D_WINDEPLOYQT_OPTIONS
-    "--no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types tls,networkinformation,generic,iconengines --exclude-plugins qsvg")
+    "--no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types tls,networkinformation,generic,iconengines --exclude-plugins qsvg"
+)
 qt_generate_deploy_script(
     TARGET ppa3d_app
     OUTPUT_SCRIPT ppa3d_deploy_script
-    CONTENT "
+    CONTENT
+        "
 qt_deploy_runtime_dependencies(
     EXECUTABLE \"$<TARGET_FILE_NAME:ppa3d_app>\"
     BIN_DIR .
@@ -80,7 +82,8 @@ qt_deploy_runtime_dependencies(
     NO_TRANSLATIONS
     NO_COMPILER_RUNTIME
     DEPLOY_TOOL_OPTIONS ${PPA3D_WINDEPLOYQT_OPTIONS}
-)")
+)"
+)
 install(SCRIPT ${ppa3d_deploy_script})
 
 # VC++ ランタイムをアプリと同じフォルダに置く（インストール不要にするため）
