@@ -143,7 +143,9 @@ TEST(VulkanRhiDeviceTest, CreatesWritesAndDestroysResourcesByHandle)
 
 TEST(VulkanRhiDeviceTest, ReportsGpuMemoryUsageAndBudget)
 {
-    // GPU メモリの使用量と使える量（#102、ADR-066）。テクスチャを作ると増え、壊すと減る
+    // GPU メモリの使用量と使える量（#102、ADR-066）。テクスチャを作ると増え、壊すと減る。
+    // CPU 型のデバイス（CI の lavapipe）は、使用量にシステム全体のメモリの使用量を返す。
+    // 並列に動くほかのテストのプロセスで増減するので、増え方・減り方は比べない（#227）
     LogCapture capture;
     {
         const LogSession session(capture.config());
@@ -151,7 +153,10 @@ TEST(VulkanRhiDeviceTest, ReportsGpuMemoryUsageAndBudget)
         const auto device = Device::create(*instance, DeviceDesc{});
         ppa3d::rhi::Device& rhi = *device;
 
+        const bool usage_is_system_wide = device->gpu().type == VK_PHYSICAL_DEVICE_TYPE_CPU;
+
         const GpuMemoryStatus before = rhi.memoryStatus();
+        EXPECT_GT(before.usedBytes, 0U);
         EXPECT_GT(before.budgetBytes, 0U);
         EXPECT_EQ(before.budgetFromDriver, device->memoryBudgetEnabled());
         EXPECT_EQ(before.allocationFailures, 0U);
@@ -166,14 +171,20 @@ TEST(VulkanRhiDeviceTest, ReportsGpuMemoryUsageAndBudget)
                                                            .name = "Large texture"});
         ASSERT_TRUE(texture.valid());
         const GpuMemoryStatus with_texture = rhi.memoryStatus();
+        EXPECT_GT(with_texture.usedBytes, 0U);
         // ドライバの数え方で多少ずれるので、4 分の 3 以上増えればよい
-        EXPECT_GE(with_texture.usedBytes, before.usedBytes + ((kLargeBytes * 3) / 4))
-            << before.usedBytes << " -> " << with_texture.usedBytes;
+        if (!usage_is_system_wide) {
+            EXPECT_GE(with_texture.usedBytes, before.usedBytes + ((kLargeBytes * 3) / 4))
+                << before.usedBytes << " -> " << with_texture.usedBytes;
+        }
 
         rhi.destroyTexture(texture);
         const GpuMemoryStatus after = rhi.memoryStatus();
-        EXPECT_LE(after.usedBytes + ((kLargeBytes * 3) / 4), with_texture.usedBytes)
-            << with_texture.usedBytes << " -> " << after.usedBytes;
+        EXPECT_GT(after.usedBytes, 0U);
+        if (!usage_is_system_wide) {
+            EXPECT_LE(after.usedBytes + ((kLargeBytes * 3) / 4), with_texture.usedBytes)
+                << with_texture.usedBytes << " -> " << after.usedBytes;
+        }
         EXPECT_EQ(after.allocationFailures, 0U);
     }
     const std::vector<LogEntry> problems = unexpectedProblems(capture);
