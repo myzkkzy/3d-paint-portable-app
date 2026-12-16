@@ -400,7 +400,9 @@ void MeshRenderer::recordStroke(rhi::CommandList& commands,
         // 頼まれた取り消し・やり直しは、新しいストロークを始める前に行う
         m_paint->recordUndoRequests(commands);
         // ストロークの間は視点が変わらないので、深度は始めに 1 回だけ描く（ADR-044）
-        if (m_paint->beginStroke(stroke.color, stroke.opacity)) {
+        const std::vector<core::ChannelPaint> paints = core::channelPaints(stroke.channels,
+                                                                           stroke.color);
+        if (m_paint->beginStroke(paints, stroke.opacity)) {
             m_strokeView = view;
             m_strokeCoverage = core::ScreenCoverage(
                 glm::uvec2(view.extent.width, view.extent.height));

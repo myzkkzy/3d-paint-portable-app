@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1170,6 +1171,133 @@ TEST(PaintStrokeTest, UndoAndRedoRestoreTheLayerExactly)
     first_changes.clear();
 }
 
+namespace {
+
+/// channels（チャンネルと値）だけを塗るブラシの選択（#104、ADR-070）
+ppa3d::core::PaintChannels paintChannels(std::initializer_list<std::pair<Channel, float>> channels)
+{
+    ppa3d::core::PaintChannels selection;
+    selection.enabled.fill(false);
+    for (const auto& [channel, value] : channels) {
+        selection.enabled.at(ppa3d::core::channelIndex(channel)) = true;
+        selection.values.at(ppa3d::core::channelIndex(channel)) = value;
+    }
+    return selection;
+}
+
+/// レイヤーの画像の、左のアイランドの中（行 128・列 64）のテクセルのバイト
+std::vector<int> islandTexel(const ppa3d::core::TextureImage& image)
+{
+    constexpr std::size_t kRow = 128;
+    constexpr std::size_t kColumn = 64;
+    const std::size_t bytes = ppa3d::core::bytesPerTexel(image.format);
+    const std::size_t offset = ((kRow * image.width) + kColumn) * bytes;
+    const std::span<const std::uint8_t> texel = std::span(image.pixels).subspan(offset, bytes);
+    return {texel.begin(), texel.end()};
+}
+
+} // namespace
+
+TEST(PaintStrokeTest, StrokePaintsOnlyTheSelectedChannels)
+{
+    // 描くチャンネルの選択（#104、F-25、ADR-070）：選んだチャンネルだけを塗り、ほかのチャンネルは 1 段も変えない。
+    // 1 回のストロークで塗ったチャンネルは、まとめて 1 回で取り消し・やり直しできる
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    ppa3d::core::Layer& layer = *scene.document().findLayer(
+        scene.document().textureSets().at(0).activeLayer);
+    const Camera camera;
+    const auto stroke_with = [&camera](const ppa3d::core::PaintChannels& channels) {
+        StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(camera,
+                                                                             glm::vec3(0.0F)),
+                                                           .radius = kHugeRadius}},
+                                               1.0F,
+                                               1.0F);
+        stroke.color = glm::vec3(kHalf, 0.0F, 0.0F);
+        stroke.channels = channels;
+        return stroke;
+    };
+    const auto read = [&scene, &layer](Channel channel) {
+        const ppa3d::render::LayerRead result = scene.readLayer(layer.id(), channel);
+        EXPECT_EQ(result.status, ReadbackStatus::Ready) << ppa3d::core::channelName(channel);
+        return result.image;
+    };
+
+    // 1 回目：ベースカラーとメタリック（app と同じく、塗る前に確保する）。値はちょうど半分の段にならないものにする
+    // （0.5 × 255 = 127.5 の丸め方は GPU によって違う）
+    constexpr float kMetallic = 0.4F;
+    layer.allocate(Channel::BaseColor);
+    layer.allocate(Channel::Metallic);
+    static_cast<void>(scene.render(camera,
+                                   stroke_with(paintChannels({{Channel::BaseColor, 0.0F},
+                                                              {Channel::Metallic, kMetallic}}))));
+    ASSERT_EQ(scene.paintTextures().takeStrokeChanges().size(), 1U);
+    const ppa3d::core::TextureImage base_color = read(Channel::BaseColor);
+    const ppa3d::core::TextureImage metallic = read(Channel::Metallic);
+    constexpr int kSrgbHalf = 188;
+    constexpr int kMetallicByte = 102; // 0.4 × 255
+    constexpr int kOpaque = 255;
+    // リニア 0.5 の sRGB は 187.5 なので、丸め方は GPU によって違う
+    const std::vector<int> color_texel = islandTexel(base_color);
+    ASSERT_EQ(color_texel.size(), 4U);
+    EXPECT_NEAR(color_texel.at(0), kSrgbHalf, 1);
+    EXPECT_EQ(color_texel.at(1), 0);
+    EXPECT_EQ(color_texel.at(2), 0);
+    EXPECT_EQ(color_texel.at(3), kOpaque);
+    EXPECT_EQ(islandTexel(metallic), (std::vector<int>{kMetallicByte, kOpaque}));
+    // 選んでいないチャンネルのテクスチャは作らない
+    EXPECT_EQ(scene.paintTextures().pollLayer(layer.id(), Channel::Roughness).status,
+              ReadbackStatus::Failed);
+
+    // 2 回目：ラフネス（RG8）と高さ（RG16）だけ。ベースカラー・メタリックは変わらない
+    layer.allocate(Channel::Roughness);
+    layer.allocate(Channel::Height);
+    constexpr float kRoughness = 0.25F;
+    constexpr float kHeight = 0.75F;
+    static_cast<void>(scene.render(camera,
+                                   stroke_with(paintChannels({{Channel::Roughness, kRoughness},
+                                                              {Channel::Height, kHeight}}))));
+    auto changes = scene.paintTextures().takeStrokeChanges();
+    ASSERT_EQ(changes.size(), 1U);
+    EXPECT_EQ(read(Channel::BaseColor).pixels, base_color.pixels);
+    EXPECT_EQ(read(Channel::Metallic).pixels, metallic.pixels);
+    const ppa3d::core::TextureImage roughness = read(Channel::Roughness);
+    const ppa3d::core::TextureImage height = read(Channel::Height);
+    constexpr int kRoughnessByte = 64;  // 0.25 × 255 = 63.75
+    constexpr int kHeightValue = 49151; // 0.75 × 65535 = 49151.25
+    constexpr int kByte = 256;
+    EXPECT_EQ(islandTexel(roughness), (std::vector<int>{kRoughnessByte, kOpaque}));
+    EXPECT_EQ(islandTexel(height),
+              (std::vector<int>{kHeightValue % kByte, kHeightValue / kByte, kOpaque, kOpaque}));
+
+    // 取り消すと、ラフネスと高さが塗る前（透明）に戻り、やり直すと塗った後に戻る
+    changes.front()->undo();
+    static_cast<void>(scene.render(camera));
+    EXPECT_EQ(islandTexel(read(Channel::Roughness)), (std::vector<int>{0, 0}));
+    EXPECT_EQ(islandTexel(read(Channel::Height)), (std::vector<int>{0, 0, 0, 0}));
+    EXPECT_EQ(read(Channel::BaseColor).pixels, base_color.pixels);
+    changes.front()->redo();
+    static_cast<void>(scene.render(camera));
+    EXPECT_EQ(read(Channel::Roughness).pixels, roughness.pixels);
+    EXPECT_EQ(read(Channel::Height).pixels, height.pixels);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, StrokeWithoutChannelsPaintsNothing)
+{
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    allocateBaseColor(scene.document());
+    const Camera camera;
+    StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(camera, glm::vec3(0.0F)),
+                                                       .radius = kHugeRadius}},
+                                           1.0F,
+                                           1.0F);
+    stroke.channels = paintChannels({});
+    static_cast<void>(scene.render(camera, stroke));
+    EXPECT_TRUE(scene.paintTextures().takeStrokeChanges().empty());
+    EXPECT_TRUE(scene.finish());
+}
 TEST(PaintStrokeTest, StrokeOutsideTheModelLeavesNoUndo)
 {
     StrokeScene scene(ppa3d::core::makeCubeModel());

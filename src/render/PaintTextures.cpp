@@ -46,14 +46,15 @@ constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
 /// 細かい段を読めるように異方性フィルタを使い、さらに 1 段細かくする
 constexpr float kMeshMaxAnisotropy = 4.0F;
 constexpr float kMeshMipLodBias = -1.0F;
-/// MVP で塗るチャンネル（表示の合成もこのチャンネルだけ。ほかのチャンネルは #104〜#106）
-constexpr core::Channel kPaintChannel = core::Channel::BaseColor;
+/// 表示の合成で重ねるチャンネル（ほかのチャンネルの表示は #105・#106）
+constexpr core::Channel kDisplayChannel = core::Channel::BaseColor;
 
 /// composite.frag の push constant（レイヤーごと）
 struct LayerConstants
 {
-    /// x：不透明度、y：UV アイランドの外側を埋めるなら 1、z：重ね方（blendCode）
-    glm::vec4 opacity{1.0F};
+    /// x：不透明度、y：UV アイランドの外側を埋めるなら 1、z：重ね方（blendCode）、
+    /// w：1 なら R が値・G が不透明度の形式（valueAndAlphaCode。ADR-070）
+    glm::vec4 opacity{1.0F, 1.0F, 0.0F, 0.0F};
     /// rgb：ストロークの色（リニア）、a：ストロークの不透明度（塗っていなければ 0）
     glm::vec4 stroke{0.0F};
 };
@@ -170,6 +171,21 @@ rhi::Format toRhiFormat(core::ChannelFormat format) noexcept
     return rhi::Format::Undefined;
 }
 
+/// R が値・G が不透明度の形式（ラフネス・メタリック・高さ。ADR-069）なら 1、RGBA なら 0（シェーダーに渡す印）
+float valueAndAlphaCode(core::ChannelFormat format) noexcept
+{
+    return format == core::ChannelFormat::Rg8Unorm || format == core::ChannelFormat::Rg16Unorm
+               ? 1.0F
+               : 0.0F;
+}
+
+/// チャンネルの形式ごとに作るパイプラインの形式（core::ChannelFormat の値の順）
+constexpr std::array kChannelFormats{core::ChannelFormat::Rgba8Srgb,
+                                     core::ChannelFormat::Rg8Unorm,
+                                     core::ChannelFormat::Rg16Unorm,
+                                     core::ChannelFormat::Rgba8Unorm};
+static_assert(kChannelFormats.size() == core::kChannelFormatCount);
+
 rhi::Color toColor(const glm::vec4& value) noexcept
 {
     return rhi::Color{.r = value.r, .g = value.g, .b = value.b, .a = value.a};
@@ -268,7 +284,9 @@ PaintTextures::~PaintTextures()
     for (const rhi::PipelineHandle pipeline : m_mergePipelines) {
         m_device->destroyPipeline(pipeline);
     }
-    m_device->destroyPipeline(m_commitPipeline);
+    for (const rhi::PipelineHandle pipeline : m_commitPipelines) {
+        m_device->destroyPipeline(pipeline);
+    }
     for (const rhi::PipelineHandle pipeline : m_blendPipelines) {
         m_device->destroyPipeline(pipeline);
     }
@@ -330,7 +348,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     }
     // チャンネルの無いレイヤーの代わり（作った直後は透明。結合で読む）。どの形式のチャンネルの代わりにもなる
     // （RG の形式では G が不透明度なので、RGBA の透明の G＝0 は透明になる）。継ぎ目対策の表は読まないので空のマスクを結ぶ
-    const rhi::Format layer_format = toRhiFormat(core::channelFormat(kPaintChannel));
+    const rhi::Format layer_format = toRhiFormat(core::channelFormat(kDisplayChannel));
     m_emptyLayer = createPaintTexture(*m_device, layer_format, 1, "Paint empty layer");
     if (m_emptyLayer.valid()) {
         m_emptyLayerGroup = createLayerGroup(*m_device,
@@ -371,12 +389,19 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
         desc.name = kPipelineNames.at(i);
         m_blendPipelines.at(i) = m_device->createGraphicsPipeline(desc);
     }
-    // 塗り終わったときの書き込みは、レイヤーとストロークを重ねた結果で上書きする
+    // 塗り終わったときの書き込みは、レイヤーとストロークを重ねた結果で上書きする。
+    // 選んだチャンネルをそれぞれ書き込むので、書き込む形式ごとにパイプラインを作る（ADR-070）
     desc.fragmentShader = m_fragmentShader;
     desc.bindGroupLayouts = layouts;
     desc.blend = rhi::BlendState::None;
-    desc.name = "Paint stroke commit pipeline";
-    m_commitPipeline = m_device->createGraphicsPipeline(desc);
+    for (const core::ChannelFormat format : kChannelFormats) {
+        const std::string name = std::format("Paint stroke commit pipeline ({})",
+                                             static_cast<int>(format));
+        desc.targets = rhi::RenderTargetFormats{.color = toRhiFormat(format)};
+        desc.name = name;
+        m_commitPipelines.at(static_cast<std::size_t>(format)) = m_device->createGraphicsPipeline(
+            desc);
+    }
     // 下との結合（#210）は、下と上のレイヤーを読み、結果を新しいレイヤーに上書きする。
     // チャンネルごとに結合するので、書き込む形式ごとにパイプラインを作る（ADR-069）
     const std::array merge_layouts{m_layerLayout, m_layerLayout};
@@ -384,12 +409,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     desc.bindGroupLayouts = merge_layouts;
     desc.pushConstantRanges = kMergePushConstantRanges;
     desc.blend = rhi::BlendState::None;
-    constexpr std::array kMergeFormats{core::ChannelFormat::Rgba8Srgb,
-                                       core::ChannelFormat::Rg8Unorm,
-                                       core::ChannelFormat::Rg16Unorm,
-                                       core::ChannelFormat::Rgba8Unorm};
-    static_assert(kMergeFormats.size() == core::kChannelFormatCount);
-    for (const core::ChannelFormat format : kMergeFormats) {
+    for (const core::ChannelFormat format : kChannelFormats) {
         const std::string name = std::format("Paint layer merge pipeline ({})",
                                              static_cast<int>(format));
         desc.targets = rhi::RenderTargetFormats{.color = toRhiFormat(format)};
@@ -398,7 +418,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
             desc);
     }
     if (!std::ranges::all_of(m_blendPipelines, &rhi::PipelineHandle::valid)
-        || !m_commitPipeline.valid()
+        || !std::ranges::all_of(m_commitPipelines, &rhi::PipelineHandle::valid)
         || !std::ranges::all_of(m_mergePipelines, &rhi::PipelineHandle::valid)) {
         throwResourceError("the composite pipelines");
     }
@@ -467,11 +487,15 @@ void PaintTextures::destroyTextures() noexcept
         m_device->destroyBindGroup(group);
     }
     m_strokeGroups.clear();
-    for (const StrokeTextures& stroke : m_strokeTextures) {
-        m_device->destroyTexture(stroke.scratch);
-        m_device->destroyTexture(stroke.mask);
+    for (const rhi::TextureHandle mask : m_strokeMasks) {
+        m_device->destroyTexture(mask);
     }
-    m_strokeTextures.clear();
+    m_strokeMasks.clear();
+    // 書き込み用のテクスチャはドキュメントの大きさなので、ドキュメントと一緒に壊す
+    for (rhi::TextureHandle& scratch : m_strokeScratch) {
+        m_device->destroyTexture(scratch);
+        scratch = rhi::TextureHandle{};
+    }
     m_padding->clear();
     for (const Composite& composite : m_composites) {
         destroyComposite(composite);
@@ -518,7 +542,7 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
         m_document = nullptr;
     }
     if (m_document != nullptr) {
-        m_strokeTextures.resize(m_document->textureSets().size());
+        m_strokeMasks.resize(m_document->textureSets().size());
         rebuildPadding(document_size);
     }
 
@@ -557,7 +581,7 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
         const auto& material_color = core::spanAt(materials, material).baseColor;
         composite->baseColor = texture_set ? m_document->textureSets()
                                                  .at(*texture_set)
-                                                 .baseValues.at(core::channelIndex(kPaintChannel))
+                                                 .baseValues.at(core::channelIndex(kDisplayChannel))
                                            : material_color;
         composite->textureSet = texture_set;
         composite->dirty = true;
@@ -660,61 +684,74 @@ rhi::TextureHandle PaintTextures::seamOffsets(std::size_t texture_set) const noe
     return offsets.valid() ? offsets : m_emptyMask;
 }
 
-const PaintTextures::StrokeTextures* PaintTextures::ensureStrokeTextures(std::size_t texture_set)
+rhi::TextureHandle PaintTextures::ensureStrokeMask(std::size_t texture_set)
 {
-    StrokeTextures& stroke = m_strokeTextures.at(texture_set);
-    if (stroke.mask.valid() && stroke.scratch.valid()) {
-        return &stroke;
+    rhi::TextureHandle& mask = m_strokeMasks.at(texture_set);
+    if (mask.valid()) {
+        return mask;
     }
-    const std::uint32_t size = core::textureSize(m_document->resolution());
     const std::string mask_name = std::format("Paint stroke mask {}", texture_set);
-    const std::string scratch_name = std::format("Paint stroke scratch {}", texture_set);
-    stroke.mask = createPaintTexture(*m_device, kMaskFormat, size, mask_name);
-    stroke.scratch = createPaintTexture(*m_device,
-                                        toRhiFormat(core::channelFormat(kPaintChannel)),
-                                        size,
-                                        scratch_name,
-                                        rhi::TextureUsage::TransferSource);
-    if (!stroke.mask.valid() || !stroke.scratch.valid()) {
-        log::error(kLogCategory, "Cannot create the stroke textures of texture set {}", texture_set);
-        m_device->destroyTexture(stroke.scratch);
-        m_device->destroyTexture(stroke.mask);
-        stroke = StrokeTextures{};
-        return nullptr;
+    mask = createPaintTexture(*m_device, kMaskFormat, documentTextureSize(), mask_name);
+    if (!mask.valid()) {
+        log::error(kLogCategory, "Cannot create the stroke mask of texture set {}", texture_set);
     }
-    return &stroke;
+    return mask;
+}
+
+rhi::TextureHandle PaintTextures::ensureStrokeScratch(core::ChannelFormat format)
+{
+    rhi::TextureHandle& scratch = m_strokeScratch.at(static_cast<std::size_t>(format));
+    if (scratch.valid()) {
+        return scratch;
+    }
+    const std::string scratch_name = std::format("Paint stroke scratch ({})",
+                                                 static_cast<int>(format));
+    // Undo のために、書き込んだ後のタイルをここから写す（ADR-053）
+    scratch = createPaintTexture(*m_device,
+                                 toRhiFormat(format),
+                                 documentTextureSize(),
+                                 scratch_name,
+                                 rhi::TextureUsage::TransferSource);
+    if (!scratch.valid()) {
+        log::error(kLogCategory, "Cannot create the {}", scratch_name);
+    }
+    return scratch;
 }
 
 rhi::BindGroupHandle PaintTextures::ensureStrokeGroup(std::size_t texture_set,
                                                       core::LayerId layer,
+                                                      core::Channel channel,
                                                       rhi::TextureHandle mask)
 {
-    if (const auto found = m_strokeGroups.find(layer); found != m_strokeGroups.end()) {
+    const LayerKey key{layer, channel};
+    if (const auto found = m_strokeGroups.find(key); found != m_strokeGroups.end()) {
         return found->second;
     }
-    const std::string group_name = std::format("Paint stroke bind group {}",
-                                               static_cast<std::uint32_t>(layer));
+    const std::string group_name = std::format("Paint stroke bind group {} {}",
+                                               static_cast<std::uint32_t>(layer),
+                                               core::channelName(channel));
     const rhi::BindGroupHandle group
         = createLayerGroup(*m_device,
                            m_layerLayout,
-                           LayerBinding{.layer = layerTexture(layer, kPaintChannel),
+                           LayerBinding{.layer = layerTexture(layer, channel),
                                         .mask = mask,
                                         .seamOffsets = seamOffsets(texture_set)},
                            m_layerSampler,
                            group_name);
     if (group.valid()) {
-        m_strokeGroups.emplace(layer, group);
+        m_strokeGroups.emplace(key, group);
     }
     return group;
 }
 
-bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
+bool PaintTextures::beginStroke(std::span<const core::ChannelPaint> paints, float opacity)
 {
     m_strokeTargets.clear();
+    m_strokeOpacity = opacity;
+    m_strokeDisplay = glm::vec4(0.0F);
     if (m_document == nullptr) {
         return false;
     }
-    m_stroke = glm::vec4(color, opacity);
     // 塗るのは、塗る対象のテクスチャセット（#94、ADR-065）の、塗る対象のレイヤーだけ。
     // ほかのテクスチャセットの面にブラシを当てても塗らない
     const auto& sets = m_document->textureSets();
@@ -723,18 +760,38 @@ bool PaintTextures::beginStroke(const glm::vec3& color, float opacity)
         return false;
     }
     const core::Layer* layer = m_document->findLayer(sets.at(index).activeLayer);
-    if (layer == nullptr || layer->isLocked() || !layer->isAllocated(kPaintChannel)) {
+    if (layer == nullptr || layer->isLocked()) {
         return false;
     }
-    const StrokeTextures* stroke = ensureStrokeTextures(index);
-    if (stroke == nullptr || !ensureLayerTexture(layer->id(), kPaintChannel).valid()
-        || !ensureStrokeGroup(index, layer->id(), stroke->mask).valid()) {
+    const rhi::TextureHandle mask = ensureStrokeMask(index);
+    if (!mask.valid()) {
         return false; // 理由はログに出ている
     }
-    m_strokeTargets.push_back(StrokeTarget{.textureSet = index,
-                                           .materialIndex = sets.at(index).materialIndex,
-                                           .layer = layer->id(),
-                                           .mask = stroke->mask});
+    StrokeTarget target{.textureSet = index,
+                        .materialIndex = sets.at(index).materialIndex,
+                        .layer = layer->id(),
+                        .mask = mask,
+                        .channels = {}};
+    // app が確保したチャンネルだけを塗る（選んでいないチャンネルには触れない。ADR-070）
+    for (const core::ChannelPaint& paint : paints) {
+        if (!layer->isAllocated(paint.channel)) {
+            continue;
+        }
+        if (!ensureStrokeScratch(core::channelFormat(paint.channel)).valid()
+            || !ensureLayerTexture(layer->id(), paint.channel).valid()
+            || !ensureStrokeGroup(index, layer->id(), paint.channel, mask).valid()) {
+            return false; // 理由はログに出ている
+        }
+        target.channels.push_back(paint);
+        if (paint.channel == kDisplayChannel) {
+            m_strokeDisplay = glm::vec4(glm::vec3(paint.value), opacity);
+        }
+    }
+    if (target.channels.empty()) {
+        m_strokeDisplay = glm::vec4(0.0F);
+        return false;
+    }
+    m_strokeTargets.push_back(std::move(target));
     return true;
 }
 
@@ -761,9 +818,9 @@ void PaintTextures::markStrokeDirty() noexcept
 void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
                                        std::span<const std::vector<std::uint32_t>> tiles)
 {
-    // レイヤーとストロークを重ねた結果を書き込み用のテクスチャに描き、変わりうるタイルだけをレイヤーに写す
-    // （レイヤーを読みながら同じレイヤーには描けないため）。写す前と後のタイルを Undo のために残す（ADR-053）
-    const std::uint32_t size = documentTextureSize();
+    // 塗ったチャンネルごとに、レイヤーとストロークを重ねた結果を書き込み用のテクスチャに描き、
+    // 変わりうるタイルだけをレイヤーに写す（レイヤーを読みながら同じレイヤーには描けないため）。
+    // 写す前と後のタイルを Undo のために残す（ADR-053）。どのチャンネルのタイルも、1 回のストロークの変化にまとめる
     for (std::size_t i = 0; i < m_strokeTargets.size(); ++i) {
         const StrokeTarget& target = m_strokeTargets.at(i);
         markDirty(target.textureSet); // 塗っている間のマスクの表示を消す
@@ -773,45 +830,57 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
         if (target_tiles.empty()) {
             continue; // どのタイルも変わらない
         }
-        const rhi::TextureHandle scratch = m_strokeTextures.at(target.textureSet).scratch;
-        const rhi::TextureHandle layer = layerTexture(target.layer, kPaintChannel);
-        const auto group = m_strokeGroups.find(target.layer);
-        if (group == m_strokeGroups.end()
-            || !commands.beginRendering(rhi::TextureRenderDesc{.target = scratch,
-                                                               .clearColor = rhi::Color{},
-                                                               .depthTarget = rhi::TextureHandle{},
-                                                               .clearDepth = std::nullopt})) {
-            continue;
-        }
-        // UV アイランドの外側は埋めない（レイヤーには塗った所だけを残す）
-        const LayerConstants constants{.opacity = glm::vec4(1.0F, 0.0F, 0.0F, 0.0F),
-                                       .stroke = m_stroke};
-        commands.bindPipeline(m_commitPipeline);
-        commands.bindBindGroup(0, group->second);
-        commands.pushConstants(rhi::ShaderStage::Fragment,
-                               0,
-                               std::as_bytes(std::span(&constants, 1)));
-        commands.draw(3, 0);
-        commands.endRendering();
-
-        const std::vector<rhi::Rect2D> rects = tileRects(target_tiles, size);
-        // 書き込む前のタイルを残す（残せなくても、塗るのは続ける。そのストロークは取り消せない）
-        const std::optional<std::size_t> slot = m_undo->recordBefore(commands,
-                                                                     target.textureSet,
-                                                                     target.layer,
-                                                                     kPaintChannel,
-                                                                     layer,
-                                                                     size,
-                                                                     target_tiles);
-        commands.copyTexture(
-            rhi::TextureCopy{.source = scratch, .destination = layer, .regions = rects});
-        if (slot) {
-            m_undo->recordAfter(commands, *slot, scratch);
+        for (const core::ChannelPaint& paint : target.channels) {
+            recordCommitChannel(commands, target, paint, target_tiles);
         }
         m_thumbnails->markDirty(target.layer);
     }
     m_undo->finishStroke();
     m_strokeTargets.clear();
+    m_strokeDisplay = glm::vec4(0.0F);
+}
+
+void PaintTextures::recordCommitChannel(rhi::CommandList& commands,
+                                        const StrokeTarget& target,
+                                        const core::ChannelPaint& paint,
+                                        std::span<const std::uint32_t> tiles)
+{
+    const std::uint32_t size = documentTextureSize();
+    const core::ChannelFormat format = core::channelFormat(paint.channel);
+    const auto format_index = static_cast<std::size_t>(format);
+    const rhi::TextureHandle scratch = m_strokeScratch.at(format_index);
+    const rhi::TextureHandle layer = layerTexture(target.layer, paint.channel);
+    const auto group = m_strokeGroups.find(LayerKey{target.layer, paint.channel});
+    if (!scratch.valid() || !layer.valid() || group == m_strokeGroups.end()
+        || !commands.beginRendering(rhi::TextureRenderDesc{.target = scratch,
+                                                           .clearColor = rhi::Color{},
+                                                           .depthTarget = rhi::TextureHandle{},
+                                                           .clearDepth = std::nullopt})) {
+        return;
+    }
+    // UV アイランドの外側は埋めない（レイヤーには塗った所だけを残す）
+    const LayerConstants constants{.opacity = glm::vec4(1.0F, 0.0F, 0.0F, valueAndAlphaCode(format)),
+                                   .stroke = glm::vec4(glm::vec3(paint.value), m_strokeOpacity)};
+    commands.bindPipeline(m_commitPipelines.at(format_index));
+    commands.bindBindGroup(0, group->second);
+    commands.pushConstants(rhi::ShaderStage::Fragment, 0, std::as_bytes(std::span(&constants, 1)));
+    commands.draw(3, 0);
+    commands.endRendering();
+
+    const std::vector<rhi::Rect2D> rects = tileRects(tiles, size);
+    // 書き込む前のタイルを残す（残せなくても、塗るのは続ける。そのストロークは取り消せない）
+    const std::optional<std::size_t> slot = m_undo->recordBefore(commands,
+                                                                 target.textureSet,
+                                                                 target.layer,
+                                                                 paint.channel,
+                                                                 layer,
+                                                                 size,
+                                                                 tiles);
+    commands.copyTexture(
+        rhi::TextureCopy{.source = scratch, .destination = layer, .regions = rects});
+    if (slot) {
+        m_undo->recordAfter(commands, *slot, scratch);
+    }
 }
 
 void PaintTextures::beginFrame()
@@ -892,10 +961,13 @@ void PaintTextures::destroyLayer(core::LayerId layer_id)
 {
     // テクスチャを指す BindGroup から先に壊す
     m_thumbnails->forget(layer_id);
-    if (const auto group = m_strokeGroups.find(layer_id); group != m_strokeGroups.end()) {
-        m_device->destroyBindGroup(group->second);
-        m_strokeGroups.erase(group);
-    }
+    std::erase_if(m_strokeGroups, [this, layer_id](const auto& entry) {
+        if (entry.first.first != layer_id) {
+            return false;
+        }
+        m_device->destroyBindGroup(entry.second);
+        return true;
+    });
     if (m_layerRead.valid() && m_layerReadKey.first == layer_id) {
         cancelLayerRead(); // 読んでいるテクスチャを壊すので先に
     }
@@ -1061,7 +1133,7 @@ void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& m
     if (m_document != nullptr) {
         m_thumbnails->record(
             commands,
-            [this](core::LayerId layer) { return layerTexture(layer, kPaintChannel); },
+            [this](core::LayerId layer) { return layerTexture(layer, kDisplayChannel); },
             documentTextureSize());
     }
 }
@@ -1214,12 +1286,16 @@ void PaintTextures::cancelLayerRead() noexcept
 rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set, core::LayerId layer) const
 {
     for (const StrokeTarget& target : m_strokeTargets) {
-        if (target.textureSet == texture_set && target.layer == layer) {
-            const auto found = m_strokeGroups.find(layer);
+        // マスクを重ねて表示するのは、ベースカラーを塗っているときだけ
+        if (target.textureSet == texture_set && target.layer == layer
+            && std::ranges::any_of(target.channels, [](const core::ChannelPaint& paint) {
+                   return paint.channel == kDisplayChannel;
+               })) {
+            const auto found = m_strokeGroups.find(LayerKey{layer, kDisplayChannel});
             return found != m_strokeGroups.end() ? found->second : rhi::BindGroupHandle{};
         }
     }
-    const auto found = m_layers.find(LayerKey{layer, kPaintChannel});
+    const auto found = m_layers.find(LayerKey{layer, kDisplayChannel});
     return found != m_layers.end() ? found->second.group : rhi::BindGroupHandle{};
 }
 
@@ -1227,7 +1303,7 @@ bool PaintTextures::ensureBlendSource(std::size_t texture_set)
 {
     const auto& layers = m_document->textureSets().at(texture_set).layers;
     const bool needed = std::ranges::any_of(layers, [](const core::Layer& layer) {
-        return layer.blendMode() == core::BlendMode::Overlay && drawsLayer(layer, kPaintChannel);
+        return layer.blendMode() == core::BlendMode::Overlay && drawsLayer(layer, kDisplayChannel);
     });
     if (!needed || m_blendSourceGroup.valid()) {
         return true;
@@ -1260,7 +1336,7 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
 {
     std::optional<core::BlendMode> bound_mode;
     for (const core::Layer& layer : m_document->textureSets().at(texture_set).layers) {
-        if (!drawsLayer(layer, kPaintChannel)) {
+        if (!drawsLayer(layer, kDisplayChannel)) {
             continue;
         }
         const rhi::BindGroupHandle group = layerGroup(texture_set, layer.id());
@@ -1296,7 +1372,7 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
                                                             1.0F,
                                                             blendCode(mode),
                                                             0.0F),
-                                       .stroke = m_stroke};
+                                       .stroke = m_strokeDisplay};
         commands.bindBindGroup(0, group);
         commands.pushConstants(rhi::ShaderStage::Fragment,
                                0,

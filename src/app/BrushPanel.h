@@ -1,14 +1,20 @@
 #pragma once
 
-// ブラシの設定パネル（#84、F-04、ADR-046）：色・サイズ・不透明度・硬さ
+// ブラシの設定パネル（#84、F-04、ADR-046）：色・サイズ・不透明度・硬さと、塗るチャンネル（#104、F-25、ADR-070）
 //   大きさは直径（画面の論理ピクセル）、不透明度と硬さは百分率、色は sRGB で見せる。
-//   core::Brush（半径・0〜1・リニア）との変換はここで行う
+//   core::Brush（半径・0〜1・リニア）との変換はここで行う。
+//   塗るチャンネルはいくつでも選べる。ラフネス・メタリック・高さは塗る値を百分率で見せる
 
 #include "core/Brush.h"
+#include "core/Channel.h"
 
 #include <QWidget>
 
+#include <array>
+
+class QCheckBox;
 class QColor;
+class QFormLayout;
 class QLineEdit;
 class QSlider;
 class QSpinBox;
@@ -37,6 +43,10 @@ private:
     /// 入力した 16 進の色を使う。読めなければ今の色に戻す
     void applyHexText();
     void showColor(const QColor& color);
+    /// 塗るチャンネルの欄（チェックボックスと値）を作って form に並べる
+    void createChannelRows(QFormLayout* form);
+    /// m_brush の塗るチャンネルを表示する（通知は出さない）
+    void showChannels();
 
     /// 表示の丸め（整数の百分率など）で変えていない項目の値が変わらないよう、元の値を持つ
     core::Brush m_brush;
@@ -50,6 +60,11 @@ private:
     QSpinBox* m_opacitySpin = nullptr;
     QSlider* m_hardnessSlider = nullptr;
     QSpinBox* m_hardnessSpin = nullptr;
+    /// チャンネルごとの欄（channelIndex の順。ブラシで塗れないチャンネルは nullptr）。
+    /// ベースカラーは上の色で塗るので、値の欄は無い
+    std::array<QCheckBox*, core::kChannelCount> m_channelChecks{};
+    std::array<QSlider*, core::kChannelCount> m_channelSliders{};
+    std::array<QSpinBox*, core::kChannelCount> m_channelSpins{};
 };
 
 } // namespace ppa3d::app

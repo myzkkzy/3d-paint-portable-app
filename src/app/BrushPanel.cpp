@@ -2,11 +2,14 @@
 
 #include "app/ColorPicker.h"
 #include "core/Brush.h"
+#include "core/Channel.h"
 #include "core/ColorSpace.h"
 
+#include <QCheckBox>
 #include <QColor>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPalette>
 #include <QRegularExpression>
@@ -19,6 +22,7 @@
 #include <glm/vec3.hpp>
 
 #include <cmath>
+#include <cstddef>
 
 namespace ppa3d::app {
 
@@ -100,6 +104,24 @@ void showPercent(QSlider* slider, QSpinBox* spin, float value)
     spin->setValue(percent);
 }
 
+/// チャンネルの欄の見出し。ブラシで塗れないチャンネルは空（欄を作らない）
+QString channelLabel(core::Channel channel)
+{
+    switch (channel) {
+    case core::Channel::BaseColor:
+        return BrushPanel::tr("Base Color");
+    case core::Channel::Roughness:
+        return BrushPanel::tr("Roughness");
+    case core::Channel::Metallic:
+        return BrushPanel::tr("Metallic");
+    case core::Channel::Height:
+        return BrushPanel::tr("Height");
+    case core::Channel::Normal:
+        break; // 法線を直接描く方法は #109 で作る
+    }
+    return {};
+}
+
 } // namespace
 
 BrushPanel::BrushPanel(QWidget* parent)
@@ -139,6 +161,8 @@ BrushPanel::BrushPanel(QWidget* parent)
     form->addRow(tr("Size"), size.layout);
     form->addRow(tr("Opacity"), opacity.layout);
     form->addRow(tr("Hardness"), hardness.layout);
+    // 塗るチャンネル（#104、ADR-070）。チェックボックスを見出しの列に置き、値のスライダーをほかの行とそろえる
+    createChannelRows(form);
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(m_colorPicker);
     layout->addLayout(form);
@@ -185,6 +209,60 @@ void BrushPanel::setBrush(const core::Brush& brush)
     m_sizeSlider->setValue(sliderPositionFor(m_sizeSpin->value()));
     showPercent(m_opacitySlider, m_opacitySpin, brush.opacity);
     showPercent(m_hardnessSlider, m_hardnessSpin, brush.hardness);
+    showChannels();
+}
+
+void BrushPanel::createChannelRows(QFormLayout* form)
+{
+    form->addRow(new QLabel(tr("Channels"), this));
+    for (const core::Channel channel : core::kChannels) {
+        const QString label = channelLabel(channel);
+        if (label.isEmpty() || !core::isPaintableChannel(channel)) {
+            continue;
+        }
+        const std::size_t index = core::channelIndex(channel);
+        const QString name = QString::fromUtf8(core::channelName(channel));
+        auto* check = new QCheckBox(label, this);
+        check->setObjectName(QStringLiteral("brushChannel_") + name);
+        check->setToolTip(tr("Paint this channel with the brush"));
+        m_channelChecks.at(index) = check;
+        connect(check, &QCheckBox::toggled, this, [this, index](bool checked) {
+            m_brush.channels.enabled.at(index) = checked;
+            emit brushChanged(m_brush);
+        });
+        if (channel == core::Channel::BaseColor) {
+            // ベースカラーは上の色で塗るので、値の欄は無い
+            form->addRow(check, new QLabel(tr("Color above"), this));
+        } else {
+            const SliderRow value = createPercentRow(this, 0);
+            value.spin->setObjectName(QStringLiteral("brushChannelValue_") + name);
+            value.spin->setToolTip(tr("Value painted into this channel"));
+            m_channelSliders.at(index) = value.slider;
+            m_channelSpins.at(index) = value.spin;
+            form->addRow(check, value.layout);
+            connect(value.spin, &QSpinBox::valueChanged, this, [this, index](int percent) {
+                m_brush.channels.values.at(index) = static_cast<float>(percent)
+                                                    / static_cast<float>(kPercent);
+                emit brushChanged(m_brush);
+            });
+        }
+    }
+}
+
+void BrushPanel::showChannels()
+{
+    for (const core::Channel channel : core::kChannels) {
+        const std::size_t index = core::channelIndex(channel);
+        if (QCheckBox* check = m_channelChecks.at(index); check != nullptr) {
+            const QSignalBlocker blocker(check);
+            check->setChecked(m_brush.channels.enabled.at(index));
+        }
+        QSlider* slider = m_channelSliders.at(index);
+        QSpinBox* spin = m_channelSpins.at(index);
+        if (slider != nullptr && spin != nullptr) {
+            showPercent(slider, spin, m_brush.channels.values.at(index));
+        }
+    }
 }
 
 void BrushPanel::changeColor(const QColor& color)

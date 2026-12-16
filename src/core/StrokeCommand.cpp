@@ -7,16 +7,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace ppa3d::core {
 
-std::vector<StrokeLayer> prepareStrokeLayers(Document& document)
+std::vector<StrokeLayer> prepareStrokeLayers(Document& document, std::span<const Channel> channels)
 {
     std::vector<StrokeLayer> layers;
     const std::size_t index = document.activeTextureSet();
-    if (index >= document.textureSets().size()) {
+    if (channels.empty() || index >= document.textureSets().size()) {
         return layers;
     }
     Layer* layer = document.findLayer(document.textureSets().at(index).activeLayer);
@@ -25,8 +26,10 @@ std::vector<StrokeLayer> prepareStrokeLayers(Document& document)
     }
     StrokeLayer stroke_layer{.layer = layer->id(), .allocatedChannels = {}};
     // 初めて確保したチャンネルは、取り消したら手放す（ADR-040）
-    if (layer->allocate(Channel::BaseColor)) {
-        stroke_layer.allocatedChannels.push_back(Channel::BaseColor);
+    for (const Channel channel : channels) {
+        if (layer->allocate(channel)) {
+            stroke_layer.allocatedChannels.push_back(channel);
+        }
     }
     layers.push_back(std::move(stroke_layer));
     return layers;

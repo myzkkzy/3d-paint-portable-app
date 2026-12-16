@@ -8,15 +8,17 @@
 //     無いマテリアル（塗れないモデル・三角形の無いマテリアル）は、1×1 をマテリアルの基本色で塗りつぶす
 //   - ストロークのマスクと書き込み用のテクスチャ（テクスチャセットごと。最初に塗るときに作る。ADR-044）。
 //     塗っている間は、塗る対象のレイヤーの上にマスク × 不透明度でストロークの色を重ねて表示し、
-//     塗り終わったら同じ計算でレイヤーに書き込む
+//     塗り終わったら同じ計算でレイヤーに書き込む。1 回のストロークで、選んだチャンネルをまとめて塗る
+//     （マスクは共通。#104、ADR-070）。書き込み用のテクスチャは形式ごとに 1 枚を使い回す
 //   レイヤーを消しても、テクスチャはすぐには壊さない（Undo で同じ ID のレイヤーが戻ったら、そのまま合成する）。
 //   消したまま履歴から捨てられたら、layerReleaser で頼まれ、GPU が使い終わってから壊す（#90、ADR-054）。
 //   レイヤーの複製・下との結合では、新しいレイヤーの画素を GPU で作る（layerPixelWriter。#210、ADR-064）。
 //   頼まれたら次のフレームで、取り消しのタイルの写しと頼まれた順に記録する。
 //   UV アイランドの外側は、合成のときに一番近い内側の色で埋める（継ぎ目対策。#85、ADR-047、SeamPadding）。
 //   合成し直すのは、印を付けたもの（markDirty）だけ。フレームの描画の前（recordOffscreen）に行う。
-//   MVP で合成・塗るのはベースカラーだけ（ラフネスなどは MVP の後）
+//   表示の合成はベースカラーだけ（ほかのチャンネルの表示は #105・#106）
 
+#include "core/Brush.h"
 #include "core/Channel.h"
 #include "core/Document.h"
 #include "core/Image.h"
@@ -62,6 +64,8 @@ struct StrokeTarget
     core::LayerId layer{};
     /// ストロークのマスク（R8。ドキュメントの解像度）。投影スタンプはここに濃さを書く
     rhi::TextureHandle mask;
+    /// 塗るチャンネルと値（kChannels の順。レイヤーに確保してあるものだけ）
+    std::vector<core::ChannelPaint> channels;
 };
 
 /// 合成のテクスチャの読み戻しの途中経過（#86）
@@ -141,10 +145,10 @@ public:
     // ストローク（#82、ADR-044）
 
     /// ストロークを始める。ドキュメントの塗る対象のテクスチャセット（#94、ADR-065）に、塗る対象のレイヤーがあり、
-    /// ロックされておらず、ベースカラーを確保済み（app が確保する）なら、それを塗る対象にし、
-    /// 必要なテクスチャ（レイヤー・マスク・書き込み用）を作る。塗る対象があれば true。
+    /// ロックされていなければ、それを塗る対象にする。paints のうち、そのレイヤーに確保済み（app が確保する）の
+    /// チャンネルを塗り、必要なテクスチャ（レイヤー・マスク・書き込み用）を作る。塗る対象があれば true。
     /// 塗る対象は今は多くて 1 つだが、strokeTargets は並びのまま扱う
-    [[nodiscard]] bool beginStroke(const glm::vec3& color, float opacity);
+    [[nodiscard]] bool beginStroke(std::span<const core::ChannelPaint> paints, float opacity);
     /// 塗っている最中か
     [[nodiscard]] bool isStroking() const noexcept { return !m_strokeTargets.empty(); }
     /// 今のストロークで塗るテクスチャセット
@@ -258,15 +262,6 @@ private:
     };
     using LayerKey = std::pair<core::LayerId, core::Channel>;
 
-    /// テクスチャセットごとのストロークのテクスチャ（最初に塗るときに作る）
-    struct StrokeTextures
-    {
-        /// ストロークのマスク（R8）
-        rhi::TextureHandle mask;
-        /// 塗り終わったときに、レイヤーとストロークを重ねた結果を書く（それからレイヤーに写す）
-        rhi::TextureHandle scratch;
-    };
-
     /// レイヤーの複製（Copy）・結合（Merge）の頼み（#210、ADR-064）
     struct LayerOperation
     {
@@ -321,17 +316,26 @@ private:
     void destroyComposite(const Composite& composite) noexcept;
     void destroyLayerTexture(const LayerTexture& layer) noexcept;
     void destroyTextures() noexcept;
-    /// texture_set のストロークのテクスチャ（無ければ作る）。作れなければ空
-    [[nodiscard]] const StrokeTextures* ensureStrokeTextures(std::size_t texture_set);
+    /// target の paint のチャンネルに、マスクで重ねた結果を tiles だけ書き込み、Undo のタイルを残す
+    void recordCommitChannel(rhi::CommandList& commands,
+                             const StrokeTarget& target,
+                             const core::ChannelPaint& paint,
+                             std::span<const std::uint32_t> tiles);
+    /// texture_set のストロークのマスク（無ければ作る）。作れなければ無効なハンドル
+    [[nodiscard]] rhi::TextureHandle ensureStrokeMask(std::size_t texture_set);
+    /// format の書き込み用のテクスチャ（無ければ作る）。作れなければ無効なハンドル
+    [[nodiscard]] rhi::TextureHandle ensureStrokeScratch(core::ChannelFormat format);
     /// m_document のテクスチャセットの継ぎ目対策の表を作り直す（size：1 辺のテクセルの数）
     void rebuildPadding(std::uint32_t size);
     /// texture_set の継ぎ目対策の表。無ければ 0 の 1×1（埋めない）
     [[nodiscard]] rhi::TextureHandle seamOffsets(std::size_t texture_set) const noexcept;
-    /// layer のテクスチャと mask を組にした BindGroup（無ければ作る）
+    /// layer の channel のテクスチャと mask を組にした BindGroup（無ければ作る）
     [[nodiscard]] rhi::BindGroupHandle ensureStrokeGroup(std::size_t texture_set,
                                                          core::LayerId layer,
+                                                         core::Channel channel,
                                                          rhi::TextureHandle mask);
-    /// レイヤーを重ねる BindGroup：塗っている最中のレイヤーならマスクとの組、それ以外は空のマスクとの組
+    /// レイヤーを重ねる BindGroup：塗っている最中のレイヤーで、ベースカラーを塗っていればマスクとの組、
+    /// それ以外は空のマスクとの組
     [[nodiscard]] rhi::BindGroupHandle layerGroup(std::size_t texture_set,
                                                   core::LayerId layer) const;
     /// texture_set にオーバーレイで重ねる見えているレイヤーがあれば、直前までの合成結果を写すテクスチャを作る
@@ -362,7 +366,8 @@ private:
     rhi::BindGroupLayoutHandle m_blendSourceLayout;
     /// 合成（core::BlendMode の順。ADR-056）と、塗り終わったときの書き込み（上書き）
     std::array<rhi::PipelineHandle, core::kBlendModeCount> m_blendPipelines{};
-    rhi::PipelineHandle m_commitPipeline;
+    /// 塗り終わったときの書き込み。書き込むチャンネルの形式ごと（core::ChannelFormat の値の順。ADR-070）
+    std::array<rhi::PipelineHandle, core::kChannelFormatCount> m_commitPipelines{};
     /// 下との結合（layer_merge.frag。#210）。set 0 に下、set 1 に上のレイヤーの BindGroup。
     /// パイプラインは書き込むチャンネルの形式ごと（core::ChannelFormat の値の順。ADR-069）
     rhi::ShaderHandle m_mergeShader;
@@ -391,13 +396,18 @@ private:
     /// マテリアルの番号の順
     std::vector<Composite> m_composites;
     std::map<LayerKey, LayerTexture> m_layers;
-    /// テクスチャセットの番号の順（作っていなければ空のハンドル）
-    std::vector<StrokeTextures> m_strokeTextures;
-    /// レイヤーのテクスチャとそのテクスチャセットのマスクの組（塗ったことのあるレイヤーだけ）
-    std::map<core::LayerId, rhi::BindGroupHandle> m_strokeGroups;
+    /// ストロークのマスク（テクスチャセットの番号の順。作っていなければ空のハンドル）
+    std::vector<rhi::TextureHandle> m_strokeMasks;
+    /// 塗り終わったときに、レイヤーとストロークを重ねた結果を書く（それからレイヤーに写す）。
+    /// 形式ごと（core::ChannelFormat の値の順）に、最初に使うときに作り、テクスチャセット・チャンネルの間で使い回す
+    std::array<rhi::TextureHandle, core::kChannelFormatCount> m_strokeScratch{};
+    /// レイヤーのチャンネルのテクスチャとそのテクスチャセットのマスクの組（塗ったことのあるものだけ）
+    std::map<LayerKey, rhi::BindGroupHandle> m_strokeGroups;
     std::vector<StrokeTarget> m_strokeTargets;
-    /// rgb：ストロークの色（リニア）、a：ストロークの不透明度
-    glm::vec4 m_stroke{0.0F};
+    /// ストロークの不透明度
+    float m_strokeOpacity = 0.0F;
+    /// 表示に重ねるストローク。rgb：ベースカラーの色（リニア）、a：不透明度（ベースカラーを塗らなければ 0）
+    glm::vec4 m_strokeDisplay{0.0F};
     /// 途中の読み戻しと、そのテクスチャセットの番号
     rhi::ReadbackHandle m_compositeRead;
     std::size_t m_compositeReadSet = 0;
