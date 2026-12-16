@@ -1,7 +1,9 @@
 # アプリを起動し、そのウィンドウだけを PNG に撮る（PR のスクリーンショット用。ADR-020）
 #
-# ウィンドウを前面に出して大きさを決め、影を除いた枠（DWM の拡張フレーム）の範囲を画面から写す。
-# 撮り終えたらアプリを閉じる。ほかのウィンドウが重なっていると写り込むので、撮る間は操作しないこと。
+# ウィンドウの大きさを決め、アプリにウィンドウの中身を描かせて（PrintWindow の PW_RENDERFULLCONTENT）、
+# 影を除いた枠（DWM の拡張フレーム）の範囲を切り出す。画面から写さないので、ほかのウィンドウが手前に
+# あっても写り込まない（Windows がアプリを前面に出すのを止めることがある）。Vulkan の描画も写る。
+# 撮り終えたらアプリを閉じる。
 # リサイズや最小化などの操作を挟む撮影は、このスクリプトでは扱わない（その場で書く）。
 #
 # Qt の DLL は $env:QT_ROOT_DIR\bin から読む（ビルドと同じ環境変数。配布物（dist/）なら不要）。
@@ -36,9 +38,13 @@ public static class Ppa3dCaptureWin32 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int w, int h, bool repaint);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT rect, int size);
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int SW_RESTORE = 9;
+    // DirectComposition・GPU で描いた中身（Vulkan のスワップチェーン）も描かせる
+    public const uint PW_RENDERFULLCONTENT = 2;
 }
 '@
 # 座標を物理ピクセルでそろえる（高 DPI で枠と画面の座標がずれないように）
@@ -73,7 +79,10 @@ try {
     [Ppa3dCaptureWin32]::SetForegroundWindow($hwnd) | Out-Null
     Start-Sleep -Seconds $WaitSeconds
 
-    # GetWindowRect は見えない影（リサイズ用の枠）を含み、端に背景が写るので DWM の枠を使う
+    # PrintWindow はウィンドウ全体（GetWindowRect。見えない影も含む）を描くので、
+    # 影を除いた DWM の枠の範囲を切り出す
+    $window = New-Object Ppa3dCaptureWin32+RECT
+    if (-not [Ppa3dCaptureWin32]::GetWindowRect($hwnd, [ref]$window)) { throw 'GetWindowRect が失敗しました' }
     $rect = New-Object Ppa3dCaptureWin32+RECT
     $hr = [Ppa3dCaptureWin32]::DwmGetWindowAttribute($hwnd, [Ppa3dCaptureWin32]::DWMWA_EXTENDED_FRAME_BOUNDS,
         [ref]$rect, [System.Runtime.InteropServices.Marshal]::SizeOf($rect))
@@ -81,14 +90,27 @@ try {
     $w = $rect.Right - $rect.Left
     $h = $rect.Bottom - $rect.Top
 
-    $bitmap = New-Object System.Drawing.Bitmap $w, $h
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $whole = New-Object System.Drawing.Bitmap ($window.Right - $window.Left), ($window.Bottom - $window.Top)
+    $bitmap = $null
     try {
-        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+        $graphics = [System.Drawing.Graphics]::FromImage($whole)
+        try {
+            $hdc = $graphics.GetHdc()
+            try {
+                $printed = [Ppa3dCaptureWin32]::PrintWindow($hwnd, $hdc, [Ppa3dCaptureWin32]::PW_RENDERFULLCONTENT)
+            } finally {
+                $graphics.ReleaseHdc($hdc)
+            }
+        } finally {
+            $graphics.Dispose()
+        }
+        if (-not $printed) { throw 'PrintWindow が失敗しました' }
+        $frame = New-Object System.Drawing.Rectangle ($rect.Left - $window.Left), ($rect.Top - $window.Top), $w, $h
+        $bitmap = $whole.Clone($frame, $whole.PixelFormat)
         $bitmap.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
     } finally {
-        $graphics.Dispose()
-        $bitmap.Dispose()
+        if ($bitmap) { $bitmap.Dispose() }
+        $whole.Dispose()
     }
     Write-Host "撮影しました：$outPath（${w}x${h}）"
 } finally {
