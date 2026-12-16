@@ -91,7 +91,7 @@ std::string truncatedPng()
     return {png.begin(), png.end()};
 }
 
-/// テクスチャセット 2 つ。2 つ目にレイヤーを足し、チャンネルを 3 つ確保して設定を変える
+/// テクスチャセット 2 つ。2 つ目にレイヤーを足し、すべてのチャンネルを確保して設定を変える
 Document makeDocument()
 {
     const ppa3d::core::NewDocumentPlan plan{
@@ -108,9 +108,10 @@ Document makeDocument()
     layer->setBlendMode(BlendMode::Multiply);
     layer->setVisible(false);
     layer->setLocked(true);
-    layer->allocate(Channel::BaseColor);
-    layer->allocate(Channel::Roughness);
-    layer->allocate(Channel::Normal);
+    // すべてのチャンネル（RGBA8 sRGB・RG8・RG16・RGBA8。ADR-069）
+    for (const Channel channel : ppa3d::core::kChannels) {
+        layer->allocate(channel);
+    }
     layer->setEnabled(Channel::Roughness, false);
     document.textureSets().at(1).activeLayer = LayerId{2}; // 一番上ではないレイヤーを塗る対象にする
     document.setActiveTextureSet(1); // 1 つ目ではないテクスチャセットに塗る（#94）
@@ -299,11 +300,11 @@ TEST_F(ProjectReaderTest, ReadsBackTheSavedStructure)
 
 TEST_F(ProjectReaderTest, ReadsBackTheSavedPixels)
 {
-    // 画素はテクスチャの形式のまま、値も変わらない（ベースカラー・グレー・法線）
+    // 画素はテクスチャの形式のまま、値も変わらない（ベースカラー・値と不透明度の 8bit と 16bit・法線）
     const Document document = makeDocument();
     const std::filesystem::path project = folder() / "robot.3dppa";
     const std::vector<SavedImage> images = save(document, project, folder() / "robot.glb");
-    ASSERT_EQ(images.size(), 4U);
+    ASSERT_EQ(images.size(), 6U); // 1 つ目のレイヤーのベースカラーと、2 つ目の 5 チャンネル
     ProjectReader reader;
     ASSERT_TRUE(reader.open(project).ok());
     for (const SavedImage& saved : images) {

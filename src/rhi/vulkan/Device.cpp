@@ -192,6 +192,35 @@ std::optional<VkFormat> findDepthFormat(VkPhysicalDevice device)
     });
 }
 
+/// ペイントのレイヤーのテクスチャの形式（ADR-012、ADR-069）。どれも描き込み・混ぜ方・サンプリング・コピーに使う。
+///   RG8 と RG16 は Vulkan の必須の機能ではないので、GPU を選ぶときに確かめる
+constexpr std::array kPaintFormats{
+    VK_FORMAT_R8G8_UNORM,
+    VK_FORMAT_R16G16_UNORM,
+    VK_FORMAT_R8G8B8A8_UNORM,
+    VK_FORMAT_R8G8B8A8_SRGB,
+};
+
+/// ペイントの形式に要る機能が無いものの名前。すべてあれば空
+std::string unsupportedPaintFormat(VkPhysicalDevice device)
+{
+    constexpr VkFormatFeatureFlags kRequired = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+                                               | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+                                               | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+                                               | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+                                               | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT
+                                               | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    for (const VkFormat format : kPaintFormats) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(device, format, &properties);
+        if ((properties.optimalTilingFeatures & kRequired) != kRequired) {
+            return std::format("format {} cannot be rendered to, blended and sampled",
+                               static_cast<int>(format));
+        }
+    }
+    return {};
+}
+
 /// 必須の機能を確かめる。足りないものがあれば理由（英語）を返す
 std::string unsupportedReason(VkPhysicalDevice device,
                               std::uint32_t api_version,
@@ -232,7 +261,7 @@ std::string unsupportedReason(VkPhysicalDevice device,
     if (!depth_format) {
         return "no depth format can be both rendered to and sampled";
     }
-    return {};
+    return unsupportedPaintFormat(device);
 }
 
 PhysicalDeviceReport inspect(VkPhysicalDevice device, std::uint32_t index)

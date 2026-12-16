@@ -45,6 +45,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -257,15 +258,17 @@ public:
                      .rgba = std::move(read.image.pixels)};
     }
 
-    /// プロジェクトの保存と同じく、layer のベースカラーのテクスチャを読む（1 フレーム描いてから）
-    [[nodiscard]] std::optional<Image> readLayer(ppa3d::core::LayerId layer)
+    /// プロジェクトの保存と同じく、layer の channel のテクスチャを読む（1 フレーム描いてから）。
+    /// rgba にはテクスチャの形式のままのバイト列が入る
+    [[nodiscard]] std::optional<Image> readLayer(ppa3d::core::LayerId layer,
+                                                 Channel channel = Channel::BaseColor)
     {
         static_cast<void>(render());
         auto& paint = m_mesh->paintTextures();
-        ppa3d::render::LayerRead read = paint.pollLayer(layer, Channel::BaseColor);
+        ppa3d::render::LayerRead read = paint.pollLayer(layer, channel);
         while (read.status == ppa3d::rhi::ReadbackStatus::Pending) {
             std::this_thread::yield();
-            read = paint.pollLayer(layer, Channel::BaseColor);
+            read = paint.pollLayer(layer, channel);
         }
         if (read.status != ppa3d::rhi::ReadbackStatus::Ready) {
             return std::nullopt;
@@ -275,15 +278,16 @@ public:
                      .rgba = std::move(read.image.pixels)};
     }
 
-    /// テクスチャセット 0 の layer_index 番目のレイヤーのベースカラーを確保し、texels を入れる
+    /// テクスチャセット 0 の layer_index 番目のレイヤーの channel を確保し、texels を入れる
     [[nodiscard]] testing::AssertionResult fillLayer(Document& document,
                                                      std::size_t layer_index,
-                                                     std::span<const std::byte> texels)
+                                                     std::span<const std::byte> texels,
+                                                     Channel channel = Channel::BaseColor)
     {
         ppa3d::core::Layer& layer = document.textureSets().front().layers.at(layer_index);
-        layer.allocate(Channel::BaseColor);
-        const ppa3d::rhi::TextureHandle texture
-            = m_mesh->paintTextures().ensureLayerTexture(layer.id(), Channel::BaseColor);
+        layer.allocate(channel);
+        const ppa3d::rhi::TextureHandle texture = m_mesh->paintTextures()
+                                                      .ensureLayerTexture(layer.id(), channel);
         if (!texture.valid() || !m_device->uploadTexture(texture, texels)) {
             return testing::AssertionFailure() << "cannot fill the layer texture";
         }
@@ -833,5 +837,172 @@ TEST(PaintCompositeTest, MergingOntoAnUnpaintedLayerAppliesTheUpperOpacity)
     const glm::vec4 actual = centerTexel(image.value_or(Image{}));
     EXPECT_TRUE(isNear(glm::vec3(actual), glm::vec3(0.0F, 0.0F, 1.0F)));
     EXPECT_NEAR(actual.a, kQuarter, 1.0F / 255.0F);
+    EXPECT_TRUE(scene.finish());
+}
+
+namespace {
+
+/// RG8・RG16 のテクセル：値と不透明度（0〜1）
+struct ValueTexel
+{
+    float value = 0.0F;
+    float alpha = 1.0F;
+};
+
+/// 16bit の値の下位のバイトを取り出す印と、上位のバイトまでのビット数
+constexpr unsigned kLowByte = 0xFFU;
+constexpr unsigned kByteBits = 8U;
+
+/// texel を並べた RG8 のテクスチャ（kDocumentSize 四方。ADR-069）
+std::vector<std::byte> valueTexels8(ValueTexel texel)
+{
+    constexpr float kMax = 255.0F;
+    constexpr std::size_t kCount = static_cast<std::size_t>(kDocumentSize) * kDocumentSize;
+    std::vector<std::byte> texels(kCount * 2);
+    for (std::size_t i = 0; i < kCount; ++i) {
+        texels.at(i * 2) = static_cast<std::byte>(std::lround(texel.value * kMax));
+        texels.at((i * 2) + 1) = static_cast<std::byte>(std::lround(texel.alpha * kMax));
+    }
+    return texels;
+}
+
+/// texel を並べた RG16 のテクスチャ（リトルエンディアン）
+std::vector<std::byte> valueTexels16(ValueTexel texel)
+{
+    constexpr float kMax = 65535.0F;
+    constexpr std::size_t kCount = static_cast<std::size_t>(kDocumentSize) * kDocumentSize;
+    std::vector<std::byte> texels(kCount * 4);
+    const auto put = [&texels](std::size_t offset, float unit) {
+        const auto bits = static_cast<std::uint16_t>(std::lround(unit * kMax));
+        texels.at(offset) = static_cast<std::byte>(bits & kLowByte);
+        texels.at(offset + 1) = static_cast<std::byte>(bits >> kByteBits);
+    };
+    for (std::size_t i = 0; i < kCount; ++i) {
+        put(i * 4, texel.value);
+        put((i * 4) + 2, texel.alpha);
+    }
+    return texels;
+}
+
+/// 読み戻した RG8・RG16 のテクスチャの中央の値と不透明度（0〜1）
+glm::vec2 centerValue(const Image& image, Channel channel)
+{
+    const std::size_t center = (static_cast<std::size_t>(image.height / 2) * image.width)
+                               + (image.width / 2);
+    if (ppa3d::core::channelFormat(channel) == ppa3d::core::ChannelFormat::Rg16Unorm) {
+        constexpr float kMax = 65535.0F;
+        const auto read16 = [&image](std::size_t offset) {
+            const unsigned low = image.rgba.at(offset);
+            const unsigned high = image.rgba.at(offset + 1);
+            return static_cast<float>(low | (high << kByteBits)) / kMax;
+        };
+        return {read16(center * 4), read16((center * 4) + 2)};
+    }
+    constexpr float kMax = 255.0F;
+    return {static_cast<float>(image.rgba.at(center * 2)) / kMax,
+            static_cast<float>(image.rgba.at((center * 2) + 1)) / kMax};
+}
+
+} // namespace
+
+TEST(PaintCompositeTest, MergingValueChannelsFollowsSourceOver)
+{
+    // ラフネス（RG8）と高さ（RG16）も、値と不透明度で source-over の式で結合する（ADR-069）。
+    // 下：値 0.2・不透明度 0.6、上：値 0.9・不透明度 0.8、上のレイヤーの不透明度 0.5、通常
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr float kLowerValue = 0.2F;
+    constexpr float kLowerAlpha = 0.6F;
+    constexpr float kUpperValue = 0.9F;
+    constexpr float kUpperAlpha = 0.8F;
+    ASSERT_TRUE(scene.fillLayer(document,
+                                0,
+                                valueTexels8({.value = kLowerValue, .alpha = kLowerAlpha}),
+                                Channel::Roughness));
+    ASSERT_TRUE(scene.fillLayer(document,
+                                0,
+                                valueTexels16({.value = kLowerValue, .alpha = kLowerAlpha}),
+                                Channel::Height));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document,
+                                1,
+                                valueTexels8({.value = kUpperValue, .alpha = kUpperAlpha}),
+                                Channel::Roughness));
+    ASSERT_TRUE(scene.fillLayer(document,
+                                1,
+                                valueTexels16({.value = kUpperValue, .alpha = kUpperAlpha}),
+                                Channel::Height));
+    constexpr float kHalf = 0.5F;
+    document.findLayer(upper)->setOpacity(kHalf);
+
+    auto& paint = scene.mesh().paintTextures();
+    ppa3d::core::CommandHistory history;
+    ASSERT_TRUE(mergeDown(history, document, paint, upper));
+    const ppa3d::core::LayerId merged = document.textureSets().at(0).layers.front().id();
+    const float source_alpha = kUpperAlpha * kHalf;
+    const float alpha = source_alpha + (kLowerAlpha * (1.0F - source_alpha));
+    const float value = ((kUpperValue * source_alpha)
+                         + (kLowerValue * kLowerAlpha * (1.0F - source_alpha)))
+                        / alpha;
+    for (const auto& [channel, tolerance] : {std::pair{Channel::Roughness, 1.5F / 255.0F},
+                                             std::pair{Channel::Height, 1.0F / 4096.0F}}) {
+        SCOPED_TRACE(std::string(ppa3d::core::channelName(channel)));
+        const std::optional<Image> image = scene.readLayer(merged, channel);
+        ASSERT_TRUE(image.has_value());
+        const glm::vec2 actual = centerValue(image.value_or(Image{}), channel);
+        EXPECT_NEAR(actual.x, value, tolerance);
+        EXPECT_NEAR(actual.y, alpha, tolerance);
+    }
+    // ベースカラーはどちらも持たないので作らない
+    EXPECT_FALSE(paint.layerTexture(merged, Channel::BaseColor).valid());
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, MergingValueChannelsUsesTheBlendMode)
+{
+    // 下が不透明なら、値にも重ね方の式を使う。乗算：0.5 × 0.4 ＝ 0.2。
+    // 上だけが持つチャンネル（メタリック）は、上の不透明度を掛けて残す
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr float kLowerValue = 0.5F;
+    constexpr float kUpperValue = 0.4F;
+    ASSERT_TRUE(scene.fillLayer(document,
+                                0,
+                                valueTexels16({.value = kLowerValue, .alpha = 1.0F}),
+                                Channel::Height));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document,
+                                1,
+                                valueTexels16({.value = kUpperValue, .alpha = 1.0F}),
+                                Channel::Height));
+    ASSERT_TRUE(scene.fillLayer(document,
+                                1,
+                                valueTexels8({.value = 1.0F, .alpha = 1.0F}),
+                                Channel::Metallic));
+    constexpr float kQuarter = 0.25F;
+    document.findLayer(upper)->setBlendMode(ppa3d::core::BlendMode::Multiply);
+
+    auto& paint = scene.mesh().paintTextures();
+    ppa3d::core::CommandHistory history;
+    ASSERT_TRUE(mergeDown(history, document, paint, upper));
+    const ppa3d::core::LayerId merged = document.textureSets().at(0).layers.front().id();
+    const std::optional<Image> height = scene.readLayer(merged, Channel::Height);
+    ASSERT_TRUE(height.has_value());
+    const glm::vec2 height_value = centerValue(height.value_or(Image{}), Channel::Height);
+    EXPECT_NEAR(height_value.x, kLowerValue * kUpperValue, 1.0F / 4096.0F);
+    EXPECT_NEAR(height_value.y, 1.0F, 1.0F / 4096.0F);
+
+    // 取り消して不透明度を変え、上だけが持つメタリックを確かめる
+    ASSERT_TRUE(history.undo(document));
+    document.findLayer(upper)->setOpacity(kQuarter);
+    ASSERT_TRUE(mergeDown(history, document, paint, upper));
+    const ppa3d::core::LayerId again = document.textureSets().at(0).layers.front().id();
+    const std::optional<Image> metallic = scene.readLayer(again, Channel::Metallic);
+    ASSERT_TRUE(metallic.has_value());
+    const glm::vec2 metallic_value = centerValue(metallic.value_or(Image{}), Channel::Metallic);
+    EXPECT_NEAR(metallic_value.x, 1.0F, 1.0F / 255.0F);
+    EXPECT_NEAR(metallic_value.y, kQuarter, 1.0F / 255.0F);
     EXPECT_TRUE(scene.finish());
 }

@@ -584,6 +584,42 @@ TEST(LayerCommandsTest, MergeDownReplacesTheTwoLayersWithANewOne)
     EXPECT_EQ(writes.merges.at(0).upperBlendMode, BlendMode::Multiply);
 }
 
+TEST(LayerCommandsTest, MergeDownKeepsEveryChannelOfBothLayers)
+{
+    Document document = makeDocument();
+    CommandHistory history;
+    WriteLog writes;
+    const LayerId lower = document.addLayer(0, "Lower", 1);
+    const LayerId upper = document.addLayer(0, "Upper", 2);
+    {
+        auto& layer = *document.findLayer(lower);
+        layer.allocate(Channel::Roughness);
+        layer.allocate(Channel::Height);
+        layer.setEnabled(Channel::Height, false);
+    }
+    {
+        auto& layer = *document.findLayer(upper);
+        layer.allocate(Channel::Height); // 下も持つので、有効／無効は下に合わせる
+        layer.allocate(Channel::Normal);
+        layer.setEnabled(Channel::Normal, false);
+    }
+
+    auto command = std::make_unique<MergeLayerDownCommand>(upper, LayerReleaser{}, writes.writer());
+    const MergeLayerDownCommand* merge = command.get();
+    ASSERT_TRUE(history.execute(std::move(command), document));
+    const auto& layer = *document.findLayer(merge->layer());
+    // ベースカラーはどちらも持たないので確保しない
+    EXPECT_FALSE(layer.isAllocated(Channel::BaseColor));
+    EXPECT_FALSE(layer.isAllocated(Channel::Metallic));
+    EXPECT_TRUE(layer.isAllocated(Channel::Roughness));
+    EXPECT_TRUE(layer.isEnabled(Channel::Roughness));
+    EXPECT_TRUE(layer.isAllocated(Channel::Height));
+    EXPECT_FALSE(layer.isEnabled(Channel::Height));
+    EXPECT_TRUE(layer.isAllocated(Channel::Normal));
+    EXPECT_FALSE(layer.isEnabled(Channel::Normal));
+    EXPECT_EQ(writes.merges.size(), 1U); // チャンネルは render が確保済みのものから選ぶ
+}
+
 TEST(LayerCommandsTest, MergeDownCanBeUndoneAndRedone)
 {
     Document document = makeDocument();

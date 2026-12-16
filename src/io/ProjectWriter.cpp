@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -146,12 +147,11 @@ ProjectError ProjectWriter::addImage(std::string_view name, const core::TextureI
             break;
         case core::ChannelFormat::Rgba8Unorm:
             break;
-        case core::ChannelFormat::R8Unorm:
-            source.components = 1;
+        case core::ChannelFormat::Rg8Unorm:
+            source.components = 2; // 値と不透明度を、グレーとアルファで入れる（ADR-069）
             break;
-        case core::ChannelFormat::R16Unorm:
-            return {.code = ProjectErrorCode::UnsupportedFormat,
-                    .detail = "16-bit images cannot be saved yet"};
+        case core::ChannelFormat::Rg16Unorm:
+            return addImage16(name, image);
         }
         std::vector<std::uint8_t> png;
         if (const ExportError encoded = encodePng(source, png); !encoded.ok()) {
@@ -164,6 +164,26 @@ ProjectError ProjectWriter::addImage(std::string_view name, const core::TextureI
     } catch (...) {
         return {.code = ProjectErrorCode::EncodeFailed, .detail = {}};
     }
+}
+
+ProjectError ProjectWriter::addImage16(std::string_view name, const core::TextureImage& image)
+{
+    // テクスチャの画素は、リトルエンディアンの 16bit の値が R・G の順に並ぶ（値と不透明度。ADR-069）
+    std::vector<std::uint16_t> values(image.pixels.size() / sizeof(std::uint16_t));
+    std::memcpy(values.data(), image.pixels.data(), values.size() * sizeof(std::uint16_t));
+    std::vector<std::uint8_t> png;
+    if (const ExportError encoded = encodePng16(PngSource16{.width = image.width,
+                                                            .height = image.height,
+                                                            .components = 2,
+                                                            .pixels = values,
+                                                            .srgb = false},
+                                                png);
+        !encoded.ok()) {
+        return {.code = toProjectError(encoded.code), .detail = encoded.detail};
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): zip にはバイト列をそのまま渡す
+    const std::string_view bytes(reinterpret_cast<const char*>(png.data()), png.size());
+    return addEntry(name, bytes);
 }
 
 ProjectError ProjectWriter::commit() noexcept

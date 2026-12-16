@@ -19,7 +19,7 @@
 | [009](009-screen-space-projection-paint.md) | ペイントはスクリーン空間投影＋深度による遮蔽判定で行う | 承認 |
 | [010](010-undo-all-operations-tiles.md) | すべての編集操作をタイル単位の Undo 履歴に入れる | 承認 |
 | [011](011-ui-strings-tr.md) | UI 文字列は最初から tr() で書く | 承認 |
-| [012](012-color-space.md) | 色空間はリニアで合成し、ベースカラーは RGBA8 sRGB 形式で保持する | 承認 |
+| [012](012-color-space.md) | 色空間はリニアで合成し、ベースカラーは RGBA8 sRGB 形式で保持する | 承認（ラフネス・メタリック・高さの形式は → 069） |
 | [013](013-normal-channel.md) | 法線は「高さから生成」と「直接編集」の両方に対応する | 承認（タンジェントの計算は → 034） |
 | [014](014-project-file-format.md) | プロジェクトファイルは zip（JSON＋画像）とし、モデルは相対パスで参照する | 承認 |
 | [015](015-versioning.md) | バージョンの付け方と 1.0.0 の定義 | 承認（リリースの時期は 022 で変更） |
@@ -76,6 +76,7 @@
 | [066](066-gpu-memory-budget.md) | GPU メモリの使用量を VMA の budget で表示し、足りなくなりそうなら取り消しの履歴を捨てて空ける | 承認 |
 | [067](067-format-and-lint-tools.md) | 整形・静的解析は LLVM 22 と cmakefmt で行い、ツールのパスは CLAUDE.local.md に持つ | 承認 |
 | [068](068-png16-libpng.md) | 16bit の PNG は libpng で書き、libpng を呼ぶのは C のファイルの中だけにする | 承認 |
+| [069](069-channel-coverage.md) | ラフネス・メタリック・高さのレイヤーは値と不透明度を持つ形式（RG8・RG16）にする | 承認 |
 
 ## テンプレート
 

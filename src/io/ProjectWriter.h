@@ -28,8 +28,6 @@ enum class ProjectErrorCode : std::uint8_t {
     InvalidImage,
     /// PNG に圧縮できない（メモリ不足など）
     EncodeFailed,
-    /// まだ保存できない形式の画像（16bit の高さ。#112）
-    UnsupportedFormat,
     /// 開いていない・commit の後に書こうとした
     NotOpen,
 };
@@ -60,7 +58,8 @@ public:
     [[nodiscard]] ProjectError open() noexcept;
     /// name のエントリーに bytes を書く（圧縮しない。ADR-057）
     [[nodiscard]] ProjectError addEntry(std::string_view name, std::string_view bytes) noexcept;
-    /// image を PNG にして name のエントリーに書く（値はテクスチャの形式のまま。ADR-057）
+    /// image を PNG にして name のエントリーに書く（値はテクスチャの形式のまま。ADR-057）。
+    /// RG の形式（ラフネス・メタリック・高さ）は、値と不透明度をグレーとアルファで入れる（ADR-069）
     [[nodiscard]] ProjectError addImage(std::string_view name,
                                         const core::TextureImage& image) noexcept;
     /// zip を閉じ、一時ファイルで path を置き換える。失敗したら一時ファイルを消す
@@ -75,6 +74,9 @@ public:
     }
 
 private:
+    /// 16bit の画像（RG16）を書く（#112 の libpng）
+    [[nodiscard]] ProjectError addImage16(std::string_view name, const core::TextureImage& image);
+
     struct Archive;
 
     /// zip とファイルを閉じる。閉じるときに書けなければ false

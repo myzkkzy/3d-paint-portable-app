@@ -363,10 +363,11 @@ private:
     /// 合成（core::BlendMode の順。ADR-056）と、塗り終わったときの書き込み（上書き）
     std::array<rhi::PipelineHandle, core::kBlendModeCount> m_blendPipelines{};
     rhi::PipelineHandle m_commitPipeline;
-    /// 下との結合（layer_merge.frag。#210）。set 0 に下、set 1 に上のレイヤーの BindGroup
+    /// 下との結合（layer_merge.frag。#210）。set 0 に下、set 1 に上のレイヤーの BindGroup。
+    /// パイプラインは書き込むチャンネルの形式ごと（core::ChannelFormat の値の順。ADR-069）
     rhi::ShaderHandle m_mergeShader;
-    rhi::PipelineHandle m_mergePipeline;
-    /// ベースカラーの無いレイヤーの代わりに結合で読む、透明な 1×1 と、その BindGroup
+    std::array<rhi::PipelineHandle, core::kChannelFormatCount> m_mergePipelines{};
+    /// チャンネルの無いレイヤーの代わりに結合で読む、透明な 1×1 と、その BindGroup
     rhi::TextureHandle m_emptyLayer;
     rhi::BindGroupHandle m_emptyLayerGroup;
     /// オーバーレイで重ねる前に、直前までの合成結果を写す（ドキュメントの大きさ。使うときだけ作る）

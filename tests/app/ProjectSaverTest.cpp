@@ -224,15 +224,20 @@ TEST(ProjectSaverTest, ReportsWhyItCannotWrite)
     EXPECT_EQ(runToEnd(unwritable), ProjectSaver::Outcome::WriteFailed);
     EXPECT_EQ(unwritable.writeError().code, ppa3d::io::ProjectErrorCode::CreateFailed);
 
-    // 16bit の高さはまだ保存できない（#112）
+    EXPECT_EQ(fileCount(folder), 0);
+}
+
+TEST(ProjectSaverTest, SavesTheSixteenBitHeight)
+{
+    // 16bit の高さ（RG16）も保存できる（#112、ADR-069）
+    const QTemporaryDir folder;
     const QString path = folder.filePath("robot.3dppa");
     ProjectSaver height(readyReader(),
                         path,
                         "{}",
                         {{.layer = LayerId{1}, .channel = Channel::Height}});
-    EXPECT_EQ(runToEnd(height), ProjectSaver::Outcome::WriteFailed);
-    EXPECT_EQ(height.writeError().code, ppa3d::io::ProjectErrorCode::UnsupportedFormat);
-    EXPECT_EQ(fileCount(folder), 0);
+    EXPECT_EQ(runToEnd(height), ProjectSaver::Outcome::Saved);
+    EXPECT_EQ(fileCount(folder), 1);
 }
 
 TEST(ProjectSaverTest, CancelLeavesNoFile)

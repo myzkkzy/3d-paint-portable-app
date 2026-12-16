@@ -7,15 +7,18 @@
 //     co = as × ((1 − ab) × cs + ab × B(cb, cs)) + ab × cb × (1 − as)   （乗算した色。結果は co / ao）
 //   B は重ね方。下が不透明（ab = 1）なら、表示の合成（composite.frag・composite_overlay.frag）と同じ結果になる。
 //   加算は表示と同じく、下が不透明なら min(1, cb + as × cs) になるよう別に計算する
+//   チャンネルごとに結合する（ADR-069）。ラフネス・メタリック・高さは R が値、G が不透明度の形式なので、
+//   値を色の 3 成分に広げて同じ式で計算し、R と G に戻して書く。法線は今は「通常」で重ねる（#109 で法線用の式にする）
 
-// 下のレイヤーと上のレイヤーのベースカラー（ベースカラーが無ければ透明の 1×1）
+// 下のレイヤーと上のレイヤーの同じチャンネル（そのチャンネルが無ければ透明の 1×1）
 layout(set = 0, binding = 0) uniform sampler2D lower_texture;
 layout(set = 1, binding = 0) uniform sampler2D upper_texture;
 
 // render/PaintTextures.cpp の MergeConstants
 layout(push_constant) uniform MergeConstants
 {
-    // x：上のレイヤーの不透明度（0〜1）、y：上のレイヤーの重ね方（core::BlendMode の値）
+    // x：上のレイヤーの不透明度（0〜1）、y：上のレイヤーの重ね方（core::BlendMode の値）、
+    // z：1 なら R が値・G が不透明度の形式（RG8・RG16）、0 なら RGBA
     vec4 settings;
 }
 merge;
@@ -49,8 +52,13 @@ vec3 blendColor(int mode, vec3 backdrop, vec3 source)
 
 void main()
 {
-    const vec4 lower = texture(lower_texture, in_uv);
-    const vec4 upper = texture(upper_texture, in_uv);
+    const bool value_and_alpha = merge.settings.z > 0.5;
+    vec4 lower = texture(lower_texture, in_uv);
+    vec4 upper = texture(upper_texture, in_uv);
+    if (value_and_alpha) {
+        lower = vec4(lower.rrr, lower.g);
+        upper = vec4(upper.rrr, upper.g);
+    }
     const int mode = int(merge.settings.y);
     const float source_alpha = upper.a * merge.settings.x;
     const float backdrop_alpha = lower.a;
@@ -64,5 +72,6 @@ void main()
                             + (backdrop_alpha * blendColor(mode, lower.rgb, upper.rgb));
         premultiplied = (source_alpha * source) + (backdrop_alpha * lower.rgb * (1.0 - source_alpha));
     }
-    out_color = vec4(alpha > 0.0 ? premultiplied / alpha : vec3(0.0), alpha);
+    const vec3 color = alpha > 0.0 ? premultiplied / alpha : vec3(0.0);
+    out_color = value_and_alpha ? vec4(color.r, alpha, 0.0, 0.0) : vec4(color, alpha);
 }
