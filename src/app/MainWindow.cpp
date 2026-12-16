@@ -178,8 +178,6 @@ QString projectErrorText(io::ProjectErrorCode code)
     case io::ProjectErrorCode::EncodeFailed:
         return MainWindow::tr("A layer could not be converted to PNG. There may not be enough "
                               "memory.");
-    case io::ProjectErrorCode::UnsupportedFormat:
-        return MainWindow::tr("A layer has a channel that cannot be saved yet (16-bit height).");
     case io::ProjectErrorCode::InvalidImage:
     case io::ProjectErrorCode::NotOpen:
     case io::ProjectErrorCode::None:

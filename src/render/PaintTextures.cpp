@@ -46,7 +46,7 @@ constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
 /// 細かい段を読めるように異方性フィルタを使い、さらに 1 段細かくする
 constexpr float kMeshMaxAnisotropy = 4.0F;
 constexpr float kMeshMipLodBias = -1.0F;
-/// MVP で塗るチャンネル
+/// MVP で塗るチャンネル（表示の合成もこのチャンネルだけ。ほかのチャンネルは #104〜#106）
 constexpr core::Channel kPaintChannel = core::Channel::BaseColor;
 
 /// composite.frag の push constant（レイヤーごと）
@@ -67,7 +67,8 @@ constexpr std::array kPushConstantRanges{
 /// layer_merge.frag の push constant（#210）
 struct MergeConstants
 {
-    /// x：上のレイヤーの不透明度、y：上のレイヤーの重ね方（core::BlendMode の値）
+    /// x：上のレイヤーの不透明度、y：上のレイヤーの重ね方（core::BlendMode の値）、
+    /// z：1 なら R が値・G が不透明度の形式（ADR-069）
     glm::vec4 settings{1.0F, 0.0F, 0.0F, 0.0F};
 };
 
@@ -159,10 +160,10 @@ rhi::Format toRhiFormat(core::ChannelFormat format) noexcept
     switch (format) {
     case core::ChannelFormat::Rgba8Srgb:
         return rhi::Format::R8G8B8A8Srgb;
-    case core::ChannelFormat::R8Unorm:
-        return rhi::Format::R8Unorm;
-    case core::ChannelFormat::R16Unorm:
-        return rhi::Format::R16Unorm;
+    case core::ChannelFormat::Rg8Unorm:
+        return rhi::Format::R8G8Unorm;
+    case core::ChannelFormat::Rg16Unorm:
+        return rhi::Format::R16G16Unorm;
     case core::ChannelFormat::Rgba8Unorm:
         return rhi::Format::R8G8B8A8Unorm;
     }
@@ -264,7 +265,9 @@ PaintTextures::~PaintTextures()
     m_device->destroyBindGroup(m_emptyLayerGroup);
     m_device->destroyTexture(m_emptyLayer);
     m_device->destroyTexture(m_emptyMask);
-    m_device->destroyPipeline(m_mergePipeline);
+    for (const rhi::PipelineHandle pipeline : m_mergePipelines) {
+        m_device->destroyPipeline(pipeline);
+    }
     m_device->destroyPipeline(m_commitPipeline);
     for (const rhi::PipelineHandle pipeline : m_blendPipelines) {
         m_device->destroyPipeline(pipeline);
@@ -325,7 +328,8 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     if (!m_emptyMask.valid()) {
         throwResourceError("the empty stroke mask");
     }
-    // ベースカラーの無いレイヤーの代わり（作った直後は透明）。継ぎ目対策の表は読まないので空のマスクを結ぶ
+    // チャンネルの無いレイヤーの代わり（作った直後は透明。結合で読む）。どの形式のチャンネルの代わりにもなる
+    // （RG の形式では G が不透明度なので、RGBA の透明の G＝0 は透明になる）。継ぎ目対策の表は読まないので空のマスクを結ぶ
     const rhi::Format layer_format = toRhiFormat(core::channelFormat(kPaintChannel));
     m_emptyLayer = createPaintTexture(*m_device, layer_format, 1, "Paint empty layer");
     if (m_emptyLayer.valid()) {
@@ -373,17 +377,29 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     desc.blend = rhi::BlendState::None;
     desc.name = "Paint stroke commit pipeline";
     m_commitPipeline = m_device->createGraphicsPipeline(desc);
-    // 下との結合（#210）は、下と上のレイヤーを読み、結果を新しいレイヤーに上書きする
+    // 下との結合（#210）は、下と上のレイヤーを読み、結果を新しいレイヤーに上書きする。
+    // チャンネルごとに結合するので、書き込む形式ごとにパイプラインを作る（ADR-069）
     const std::array merge_layouts{m_layerLayout, m_layerLayout};
     desc.fragmentShader = m_mergeShader;
-    desc.targets = rhi::RenderTargetFormats{.color = layer_format};
     desc.bindGroupLayouts = merge_layouts;
     desc.pushConstantRanges = kMergePushConstantRanges;
     desc.blend = rhi::BlendState::None;
-    desc.name = "Paint layer merge pipeline";
-    m_mergePipeline = m_device->createGraphicsPipeline(desc);
+    constexpr std::array kMergeFormats{core::ChannelFormat::Rgba8Srgb,
+                                       core::ChannelFormat::Rg8Unorm,
+                                       core::ChannelFormat::Rg16Unorm,
+                                       core::ChannelFormat::Rgba8Unorm};
+    static_assert(kMergeFormats.size() == core::kChannelFormatCount);
+    for (const core::ChannelFormat format : kMergeFormats) {
+        const std::string name = std::format("Paint layer merge pipeline ({})",
+                                             static_cast<int>(format));
+        desc.targets = rhi::RenderTargetFormats{.color = toRhiFormat(format)};
+        desc.name = name;
+        m_mergePipelines.at(static_cast<std::size_t>(format)) = m_device->createGraphicsPipeline(
+            desc);
+    }
     if (!std::ranges::all_of(m_blendPipelines, &rhi::PipelineHandle::valid)
-        || !m_commitPipeline.valid() || !m_mergePipeline.valid()) {
+        || !m_commitPipeline.valid()
+        || !std::ranges::all_of(m_mergePipelines, &rhi::PipelineHandle::valid)) {
         throwResourceError("the composite pipelines");
     }
 }
@@ -960,38 +976,51 @@ void PaintTextures::recordCopy(rhi::CommandList& commands, const LayerOperation&
 
 void PaintTextures::recordMerge(rhi::CommandList& commands, const LayerOperation& operation)
 {
-    const rhi::TextureHandle target = createLayerTexture(operation.target,
-                                                         kPaintChannel,
-                                                         operation.textureSet);
-    if (!target.valid()) {
-        log::error(kLogCategory,
-                   "Cannot merge layer {} into layer {}",
-                   static_cast<std::uint32_t>(operation.upper),
-                   static_cast<std::uint32_t>(operation.source));
-        return;
+    // どちらかのレイヤーが持つチャンネルを、チャンネルごとに結合する（ADR-069）
+    for (const core::Channel channel : core::kChannels) {
+        const auto source = m_layers.find(LayerKey{operation.source, channel});
+        const auto upper = m_layers.find(LayerKey{operation.upper, channel});
+        if (source == m_layers.end() && upper == m_layers.end()) {
+            continue;
+        }
+        const rhi::TextureHandle target = createLayerTexture(operation.target,
+                                                             channel,
+                                                             operation.textureSet);
+        if (!target.valid()) {
+            log::error(kLogCategory,
+                       "Cannot merge the {} of layer {} into layer {}",
+                       core::channelName(channel),
+                       static_cast<std::uint32_t>(operation.upper),
+                       static_cast<std::uint32_t>(operation.source));
+            continue;
+        }
+        if (!commands.beginRendering(rhi::TextureRenderDesc{.target = target,
+                                                            .clearColor = rhi::Color{},
+                                                            .depthTarget = rhi::TextureHandle{},
+                                                            .clearDepth = std::nullopt})) {
+            continue;
+        }
+        const core::ChannelFormat format = core::channelFormat(channel);
+        const bool value_and_alpha = format == core::ChannelFormat::Rg8Unorm
+                                     || format == core::ChannelFormat::Rg16Unorm;
+        // 法線は今は「通常」で重ねる（#109 で法線用の式にする。ADR-013）
+        const core::BlendMode mode = channel == core::Channel::Normal ? core::BlendMode::Normal
+                                                                      : operation.upperBlendMode;
+        const MergeConstants constants{.settings = glm::vec4(operation.upperOpacity,
+                                                             static_cast<float>(mode),
+                                                             value_and_alpha ? 1.0F : 0.0F,
+                                                             0.0F)};
+        // チャンネルの無いレイヤーは、透明として読む
+        commands.bindPipeline(m_mergePipelines.at(static_cast<std::size_t>(format)));
+        commands.bindBindGroup(0,
+                               source != m_layers.end() ? source->second.group : m_emptyLayerGroup);
+        commands.bindBindGroup(1, upper != m_layers.end() ? upper->second.group : m_emptyLayerGroup);
+        commands.pushConstants(rhi::ShaderStage::Fragment,
+                               0,
+                               std::as_bytes(std::span(&constants, 1)));
+        commands.draw(3, 0);
+        commands.endRendering();
     }
-    // ベースカラーの無いレイヤーは、透明として読む
-    const auto group_of = [this](core::LayerId layer) {
-        const auto found = m_layers.find(LayerKey{layer, kPaintChannel});
-        return found != m_layers.end() ? found->second.group : m_emptyLayerGroup;
-    };
-    if (!commands.beginRendering(rhi::TextureRenderDesc{.target = target,
-                                                        .clearColor = rhi::Color{},
-                                                        .depthTarget = rhi::TextureHandle{},
-                                                        .clearDepth = std::nullopt})) {
-        return;
-    }
-    const MergeConstants constants{
-        .settings = glm::vec4(operation.upperOpacity,
-                              static_cast<float>(operation.upperBlendMode),
-                              0.0F,
-                              0.0F)};
-    commands.bindPipeline(m_mergePipeline);
-    commands.bindBindGroup(0, group_of(operation.source));
-    commands.bindBindGroup(1, group_of(operation.upper));
-    commands.pushConstants(rhi::ShaderStage::Fragment, 0, std::as_bytes(std::span(&constants, 1)));
-    commands.draw(3, 0);
-    commands.endRendering();
 }
 
 std::vector<std::unique_ptr<core::PixelChange>> PaintTextures::takeStrokeChanges()

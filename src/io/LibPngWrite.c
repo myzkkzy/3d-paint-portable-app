@@ -55,7 +55,7 @@ int ppa3dWritePng16(const uint16_t* pixels,
 /* NOLINTEND(bugprone-easily-swappable-parameters) */
 {
     if (pixels == NULL || write == NULL || width == 0 || height == 0
-        || (components != 1 && components != 4)) {
+        || (components != 1 && components != 2 && components != 4)) {
         return 0;
     }
     png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, onError, onWarning);
@@ -66,6 +66,12 @@ int ppa3dWritePng16(const uint16_t* pixels,
     if (info == NULL) {
         png_destroy_write_struct(&png, NULL);
         return 0;
+    }
+    int color_type = PNG_COLOR_TYPE_GRAY;
+    if (components == 2) {
+        color_type = PNG_COLOR_TYPE_GRAY_ALPHA;
+    } else if (components == 4) {
+        color_type = PNG_COLOR_TYPE_RGBA;
     }
     Ppa3dPngSink sink = {write, context};
     /* png と info は setjmp の後で書き換えないので、戻ってきた後もそのまま使える */
@@ -80,7 +86,7 @@ int ppa3dWritePng16(const uint16_t* pixels,
                  width,
                  height,
                  kBitDepth,
-                 components == 4 ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_GRAY,
+                 color_type,
                  PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_DEFAULT,
                  PNG_FILTER_TYPE_DEFAULT);

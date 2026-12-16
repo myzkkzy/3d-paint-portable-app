@@ -481,11 +481,19 @@ bool MergeLayerDownCommand::execute(Document& document)
     m_merged = document.addLayer(m_textureSet, lower.name(), lower_position);
     Layer& merged = *document.findLayer(m_merged);
     copySettings(lower, merged);
-    const bool painted = upper.isAllocated(Channel::BaseColor)
-                         || lower.isAllocated(Channel::BaseColor);
+    // どちらかが確保しているチャンネルを、すべて結合する（ADR-069）。有効／無効は、下のレイヤーが
+    // 確保していれば下に、上だけが確保していれば上に合わせる
+    bool painted = false;
+    for (const Channel channel : kChannels) {
+        if (!upper.isAllocated(channel) && !lower.isAllocated(channel)) {
+            continue;
+        }
+        painted = true;
+        merged.allocate(channel);
+        const Layer& owner = lower.isAllocated(channel) ? lower : upper;
+        merged.setEnabled(channel, owner.isEnabled(channel));
+    }
     if (painted) {
-        merged.allocate(Channel::BaseColor);
-        merged.setEnabled(Channel::BaseColor, lower.isEnabled(Channel::BaseColor));
         if (m_writer.merge) {
             m_writer.merge(LayerMerge{.textureSet = m_textureSet,
                                       .lower = m_lower,

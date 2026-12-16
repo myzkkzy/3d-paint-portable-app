@@ -71,16 +71,16 @@ std::uint32_t bigEndian32(std::span<const std::uint8_t> bytes, std::size_t offse
     return value;
 }
 
-/// 画素の値の数（RGBA なら 4、グレーなら 1）
+/// 画素の値の数（RGBA なら 4、グレーとアルファなら 2）
 int componentsOf(core::ChannelFormat format) noexcept
 {
     switch (format) {
     case core::ChannelFormat::Rgba8Srgb:
     case core::ChannelFormat::Rgba8Unorm:
         return kRgbaComponents;
-    case core::ChannelFormat::R8Unorm:
-    case core::ChannelFormat::R16Unorm:
-        return 1;
+    case core::ChannelFormat::Rg8Unorm:
+    case core::ChannelFormat::Rg16Unorm:
+        return 2; // 値と不透明度（グレーとアルファ。ADR-069）
     }
     return kRgbaComponents;
 }
@@ -112,7 +112,7 @@ ProjectReadError decodePng(std::span<const std::uint8_t> png,
     image.format = format;
     image.width = side;
     image.height = side;
-    if (format == core::ChannelFormat::R16Unorm) {
+    if (format == core::ChannelFormat::Rg16Unorm) {
         stbi_us* pixels
             = stbi_load_16_from_memory(png.data(), length, &width, &height, &components, wanted);
         if (pixels == nullptr) {

@@ -14,9 +14,9 @@ ChannelFormat channelFormat(Channel channel) noexcept
         return ChannelFormat::Rgba8Srgb;
     case Channel::Roughness:
     case Channel::Metallic:
-        return ChannelFormat::R8Unorm;
+        return ChannelFormat::Rg8Unorm;
     case Channel::Height:
-        return ChannelFormat::R16Unorm;
+        return ChannelFormat::Rg16Unorm;
     case Channel::Normal:
         return ChannelFormat::Rgba8Unorm;
     }
@@ -28,10 +28,9 @@ std::uint32_t bytesPerTexel(ChannelFormat format) noexcept
     switch (format) {
     case ChannelFormat::Rgba8Srgb:
     case ChannelFormat::Rgba8Unorm:
+    case ChannelFormat::Rg16Unorm:
         return 4;
-    case ChannelFormat::R8Unorm:
-        return 1;
-    case ChannelFormat::R16Unorm:
+    case ChannelFormat::Rg8Unorm:
         return 2;
     }
     return 4;
