@@ -36,9 +36,6 @@ namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "render";
 
-/// 合成のテクスチャの形式（ベースカラー。ADR-012）
-constexpr rhi::Format kCompositeFormat = rhi::Format::R8G8B8A8Srgb;
-constexpr std::size_t kCompositeTexelBytes = 4;
 /// ストロークのマスクの形式（濃さ 0〜1）
 constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
 /// メッシュが合成のテクスチャを縮めて読むときの設定（#192、ADR-052）。粗いミップマップほど、UV の継ぎ目で
@@ -46,14 +43,15 @@ constexpr rhi::Format kMaskFormat = rhi::Format::R8Unorm;
 /// 細かい段を読めるように異方性フィルタを使い、さらに 1 段細かくする
 constexpr float kMeshMaxAnisotropy = 4.0F;
 constexpr float kMeshMipLodBias = -1.0F;
-/// 表示の合成で重ねるチャンネル（ほかのチャンネルの表示は #105・#106）
-constexpr core::Channel kDisplayChannel = core::Channel::BaseColor;
+/// サムネイルに描くチャンネル（ADR-055）
+constexpr core::Channel kThumbnailChannel = core::Channel::BaseColor;
 
 /// composite.frag の push constant（レイヤーごと）
 struct LayerConstants
 {
     /// x：不透明度、y：UV アイランドの外側を埋めるなら 1、z：重ね方（blendCode）、
-    /// w：1 なら R が値・G が不透明度の形式（valueAndAlphaCode。ADR-070）
+    /// w：0 なら RGBA、1 なら R が値・G が不透明度の形式を読む、2 ならそれを R と G に詰めて書く
+    /// （valueAndAlphaCode。ADR-070、ADR-071）
     glm::vec4 opacity{1.0F, 1.0F, 0.0F, 0.0F};
     /// rgb：ストロークの色（リニア）、a：ストロークの不透明度（塗っていなければ 0）
     glm::vec4 stroke{0.0F};
@@ -78,12 +76,25 @@ constexpr std::array kMergePushConstantRanges{
                            .offset = 0,
                            .size = sizeof(MergeConstants)},
 };
-/// メッシュの set 1：binding 0 に合成のテクスチャ
+/// メッシュの set 1：binding 0〜4 に、core::Channel の順の合成のテクスチャ（#105、ADR-071）
 constexpr std::array kMaterialLayoutEntries{
     rhi::BindGroupLayoutEntry{.binding = 0,
                               .type = rhi::BindingType::SampledTexture,
                               .stages = rhi::ShaderStage::Fragment},
+    rhi::BindGroupLayoutEntry{.binding = 1,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+    rhi::BindGroupLayoutEntry{.binding = 2,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+    rhi::BindGroupLayoutEntry{.binding = 3,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
+    rhi::BindGroupLayoutEntry{.binding = 4,
+                              .type = rhi::BindingType::SampledTexture,
+                              .stages = rhi::ShaderStage::Fragment},
 };
+static_assert(kMaterialLayoutEntries.size() == core::kChannelCount);
 /// 合成の set 0：binding 0 にレイヤー、binding 1 にストロークのマスク、binding 2 に継ぎ目対策の表
 constexpr std::array kLayerLayoutEntries{
     rhi::BindGroupLayoutEntry{.binding = 0,
@@ -171,12 +182,23 @@ rhi::Format toRhiFormat(core::ChannelFormat format) noexcept
     return rhi::Format::Undefined;
 }
 
-/// R が値・G が不透明度の形式（ラフネス・メタリック・高さ。ADR-069）なら 1、RGBA なら 0（シェーダーに渡す印）
-float valueAndAlphaCode(core::ChannelFormat format) noexcept
+/// レイヤーの形式をシェーダーに渡す印（composite_layer.glsl の LayerConstants.opacity.w）。
+/// R が値・G が不透明度の形式（ラフネス・メタリック・高さ。ADR-069）なら、表示の合成では 1（読む）、
+/// 塗り終わったときの書き込み（writes）では 2（R と G に詰めて書く）。RGBA なら 0
+float valueAndAlphaCode(core::ChannelFormat format, bool writes) noexcept
 {
-    return format == core::ChannelFormat::Rg8Unorm || format == core::ChannelFormat::Rg16Unorm
-               ? 1.0F
-               : 0.0F;
+    constexpr float kRead = 1.0F;
+    constexpr float kWrite = 2.0F;
+    if (format != core::ChannelFormat::Rg8Unorm && format != core::ChannelFormat::Rg16Unorm) {
+        return 0.0F;
+    }
+    return writes ? kWrite : kRead;
+}
+
+/// 表示の合成でレイヤーを重ねる重ね方。法線は今は「通常」で重ねる（#109 で法線用の式にする。ADR-013）
+core::BlendMode compositeBlendMode(const core::Layer& layer, core::Channel channel) noexcept
+{
+    return channel == core::Channel::Normal ? core::BlendMode::Normal : layer.blendMode();
 }
 
 /// チャンネルの形式ごとに作るパイプラインの形式（core::ChannelFormat の値の順）
@@ -189,19 +211,6 @@ static_assert(kChannelFormats.size() == core::kChannelFormatCount);
 rhi::Color toColor(const glm::vec4& value) noexcept
 {
     return rhi::Color{.r = value.r, .g = value.g, .b = value.b, .a = value.a};
-}
-
-/// メッシュの set 1 の BindGroup（合成のテクスチャ）
-rhi::BindGroupHandle createMaterialGroup(rhi::Device& device,
-                                         rhi::BindGroupLayoutHandle layout,
-                                         rhi::TextureHandle texture,
-                                         rhi::SamplerHandle sampler,
-                                         std::string_view name)
-{
-    const std::array entries{
-        rhi::BindGroupEntry{.binding = 0, .texture = texture, .sampler = sampler},
-    };
-    return device.createBindGroup(layout, entries, name);
 }
 
 /// 合成の set 0 に結び付けるテクスチャ
@@ -287,8 +296,10 @@ PaintTextures::~PaintTextures()
     for (const rhi::PipelineHandle pipeline : m_commitPipelines) {
         m_device->destroyPipeline(pipeline);
     }
-    for (const rhi::PipelineHandle pipeline : m_blendPipelines) {
-        m_device->destroyPipeline(pipeline);
+    for (const auto& pipelines : m_blendPipelines) {
+        for (const rhi::PipelineHandle pipeline : pipelines) {
+            m_device->destroyPipeline(pipeline);
+        }
     }
     m_device->destroyBindGroupLayout(m_blendSourceLayout);
     m_device->destroyBindGroupLayout(m_layerLayout);
@@ -348,8 +359,10 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     }
     // チャンネルの無いレイヤーの代わり（作った直後は透明。結合で読む）。どの形式のチャンネルの代わりにもなる
     // （RG の形式では G が不透明度なので、RGBA の透明の G＝0 は透明になる）。継ぎ目対策の表は読まないので空のマスクを結ぶ
-    const rhi::Format layer_format = toRhiFormat(core::channelFormat(kDisplayChannel));
-    m_emptyLayer = createPaintTexture(*m_device, layer_format, 1, "Paint empty layer");
+    m_emptyLayer = createPaintTexture(*m_device,
+                                      toRhiFormat(core::ChannelFormat::Rgba8Srgb),
+                                      1,
+                                      "Paint empty layer");
     if (m_emptyLayer.valid()) {
         m_emptyLayerGroup = createLayerGroup(*m_device,
                                              m_layerLayout,
@@ -367,27 +380,33 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     rhi::GraphicsPipelineDesc desc;
     desc.vertexShader = m_vertexShader;
     desc.fragmentShader = m_fragmentShader;
-    desc.targets = rhi::RenderTargetFormats{.color = kCompositeFormat};
     desc.bindGroupLayouts = layouts;
     desc.pushConstantRanges = kPushConstantRanges;
-    // 重ね方ごとの合成（ADR-056）。オーバーレイだけは、直前までの合成結果を set 1 で読むシェーダー
+    // 合成先の形式ごと（#105、ADR-071）・重ね方ごとの合成（ADR-056）。
+    // オーバーレイだけは、直前までの合成結果を set 1 で読むシェーダー
     const std::array overlay_layouts{m_layerLayout, m_blendSourceLayout};
-    constexpr std::array<std::string_view, core::kBlendModeCount>
-        kPipelineNames{"Paint composite pipeline (normal)",
-                       "Paint composite pipeline (multiply)",
-                       "Paint composite pipeline (screen)",
-                       "Paint composite pipeline (overlay)",
-                       "Paint composite pipeline (add)"};
-    for (std::size_t i = 0; i < core::kBlendModeCount; ++i) {
-        const auto mode = static_cast<core::BlendMode>(i);
-        const bool overlay = mode == core::BlendMode::Overlay;
-        desc.fragmentShader = overlay ? m_overlayShader : m_fragmentShader;
-        desc.bindGroupLayouts = overlay
-                                    ? std::span<const rhi::BindGroupLayoutHandle>(overlay_layouts)
-                                    : std::span<const rhi::BindGroupLayoutHandle>(layouts);
-        desc.blend = blendStateFor(mode);
-        desc.name = kPipelineNames.at(i);
-        m_blendPipelines.at(i) = m_device->createGraphicsPipeline(desc);
+    constexpr std::array<std::string_view, core::kBlendModeCount> kModeNames{"normal",
+                                                                             "multiply",
+                                                                             "screen",
+                                                                             "overlay",
+                                                                             "add"};
+    for (const core::ChannelFormat format : kChannelFormats) {
+        desc.targets = rhi::RenderTargetFormats{.color = toRhiFormat(format)};
+        for (std::size_t i = 0; i < core::kBlendModeCount; ++i) {
+            const auto mode = static_cast<core::BlendMode>(i);
+            const bool overlay = mode == core::BlendMode::Overlay;
+            const std::string name = std::format("Paint composite pipeline ({}, {})",
+                                                 static_cast<int>(format),
+                                                 kModeNames.at(i));
+            desc.fragmentShader = overlay ? m_overlayShader : m_fragmentShader;
+            desc.bindGroupLayouts = overlay ? std::span<const rhi::BindGroupLayoutHandle>(
+                                                  overlay_layouts)
+                                            : std::span<const rhi::BindGroupLayoutHandle>(layouts);
+            desc.blend = blendStateFor(mode);
+            desc.name = name;
+            m_blendPipelines.at(static_cast<std::size_t>(format)).at(i)
+                = m_device->createGraphicsPipeline(desc);
+        }
     }
     // 塗り終わったときの書き込みは、レイヤーとストロークを重ねた結果で上書きする。
     // 選んだチャンネルをそれぞれ書き込むので、書き込む形式ごとにパイプラインを作る（ADR-070）
@@ -417,36 +436,32 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
         m_mergePipelines.at(static_cast<std::size_t>(format)) = m_device->createGraphicsPipeline(
             desc);
     }
-    if (!std::ranges::all_of(m_blendPipelines, &rhi::PipelineHandle::valid)
-        || !std::ranges::all_of(m_commitPipelines, &rhi::PipelineHandle::valid)
+    const bool blends = std::ranges::all_of(m_blendPipelines, [](const auto& pipelines) {
+        return std::ranges::all_of(pipelines, &rhi::PipelineHandle::valid);
+    });
+    if (!blends || !std::ranges::all_of(m_commitPipelines, &rhi::PipelineHandle::valid)
         || !std::ranges::all_of(m_mergePipelines, &rhi::PipelineHandle::valid)) {
         throwResourceError("the composite pipelines");
     }
 }
 
 std::optional<PaintTextures::Composite> PaintTextures::createComposite(std::uint32_t material,
-                                                                       rhi::Extent2D size,
-                                                                       rhi::SamplerHandle sampler)
+                                                                       rhi::SamplerHandle sampler,
+                                                                       std::uint32_t size)
 {
-    const std::string texture_name = std::format("Paint composite texture {}", material);
+    // ベースカラーは書き出し・表示に使うので、いつも size で作る。ほかのチャンネルは、レイヤーが確保するまで 1×1
     Composite composite;
-    composite.texture = m_device->createTexture(
-        rhi::TextureDesc{.width = size.width,
-                         .height = size.height,
-                         .format = kCompositeFormat,
-                         .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::ColorTarget
-                                  | rhi::TextureUsage::TransferSource, // 書き出しで読み戻す
-                         .mipLevels = rhi::mipLevelCount(size.width, size.height),
-                         .name = texture_name});
-    if (!composite.texture.valid()) {
-        return std::nullopt;
+    composite.sampler = sampler;
+    for (const core::Channel channel : core::kChannels) {
+        ChannelComposite& entry = composite.channels.at(core::channelIndex(channel));
+        entry.size = channel == core::Channel::BaseColor ? size : 1;
+        entry.texture = createCompositeTexture(material, channel, entry.size);
+        if (!entry.texture.valid()) {
+            destroyComposite(composite);
+            return std::nullopt;
+        }
     }
-    const std::string group_name = std::format("Paint material bind group {}", material);
-    composite.group = createMaterialGroup(*m_device,
-                                          m_materialLayout,
-                                          composite.texture,
-                                          sampler,
-                                          group_name);
+    composite.group = createMaterialGroup(material, composite);
     if (!composite.group.valid()) {
         destroyComposite(composite);
         return std::nullopt;
@@ -454,11 +469,103 @@ std::optional<PaintTextures::Composite> PaintTextures::createComposite(std::uint
     return composite;
 }
 
+rhi::TextureHandle PaintTextures::createCompositeTexture(std::uint32_t material,
+                                                         core::Channel channel,
+                                                         std::uint32_t size)
+{
+    const std::string name = std::format("Paint composite texture {} {}",
+                                         material,
+                                         core::channelName(channel));
+    return m_device->createTexture(
+        rhi::TextureDesc{.width = size,
+                         .height = size,
+                         .format = toRhiFormat(core::channelFormat(channel)),
+                         .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::ColorTarget
+                                  | rhi::TextureUsage::TransferSource, // 書き出しで読み戻す
+                         .mipLevels = rhi::mipLevelCount(size, size),
+                         .name = name});
+}
+
+rhi::BindGroupHandle PaintTextures::createMaterialGroup(std::uint32_t material,
+                                                        const Composite& composite)
+{
+    std::array<rhi::BindGroupEntry, core::kChannelCount> entries{};
+    for (std::size_t i = 0; i < core::kChannelCount; ++i) {
+        entries.at(i) = rhi::BindGroupEntry{.binding = static_cast<std::uint32_t>(i),
+                                            .texture = composite.channels.at(i).texture,
+                                            .sampler = composite.sampler};
+    }
+    const std::string name = std::format("Paint material bind group {}", material);
+    return m_device->createBindGroup(m_materialLayout, entries, name);
+}
+
+bool PaintTextures::growComposite(std::uint32_t material, core::Channel channel)
+{
+    Composite& composite = m_composites.at(material);
+    ChannelComposite& entry = composite.channels.at(core::channelIndex(channel));
+    const std::uint32_t size = documentTextureSize();
+    if (!composite.textureSet || m_document == nullptr || entry.size == size) {
+        return true;
+    }
+    const auto& layers = m_document->textureSets().at(*composite.textureSet).layers;
+    const bool needed = std::ranges::any_of(layers, [channel](const core::Layer& layer) {
+        return layer.isAllocated(channel);
+    });
+    if (!needed) {
+        return true; // 1×1 のまま（ベースの値だけ）
+    }
+    const rhi::TextureHandle texture = createCompositeTexture(material, channel, size);
+    if (!texture.valid()) {
+        log::error(kLogCategory,
+                   "Cannot create the {} x {} {} composite texture of material {}",
+                   size,
+                   size,
+                   core::channelName(channel),
+                   material);
+        return false;
+    }
+    Composite grown = composite;
+    grown.channels.at(core::channelIndex(channel)).texture = texture;
+    const rhi::BindGroupHandle group = createMaterialGroup(material, grown);
+    if (!group.valid()) {
+        log::error(kLogCategory, "Cannot create the bind group of material {}", material);
+        m_device->destroyTexture(texture);
+        return false;
+    }
+    // 前のフレームが前のテクスチャと BindGroup を読んでいるので、使い終わってから壊す
+    m_retiredComposites.push_back(
+        RetiredComposite{.texture = entry.texture, .group = composite.group, .frame = m_frame});
+    entry.texture = texture;
+    entry.size = size;
+    composite.group = group;
+    log::debug(kLogCategory,
+               "Created the {} x {} {} composite of material {}",
+               size,
+               size,
+               core::channelName(channel),
+               material);
+    return true;
+}
+
 void PaintTextures::destroyComposite(const Composite& composite) noexcept
 {
-    // 無効なハンドルは Device が無視する
+    // 無効なハンドルは Device が無視する。テクスチャを指す BindGroup から先に壊す
     m_device->destroyBindGroup(composite.group);
-    m_device->destroyTexture(composite.texture);
+    for (const ChannelComposite& entry : composite.channels) {
+        m_device->destroyTexture(entry.texture);
+    }
+}
+
+void PaintTextures::destroyRetiredComposites(bool all) noexcept
+{
+    std::erase_if(m_retiredComposites, [this, all](const RetiredComposite& retired) {
+        if (!all && retired.frame + rhi::kFramesInFlight > m_frame) {
+            return false;
+        }
+        m_device->destroyBindGroup(retired.group);
+        m_device->destroyTexture(retired.texture);
+        return true;
+    });
 }
 
 void PaintTextures::destroyLayerTexture(const LayerTexture& layer) noexcept
@@ -501,10 +608,12 @@ void PaintTextures::destroyTextures() noexcept
         destroyComposite(composite);
     }
     m_composites.clear();
-    m_device->destroyBindGroup(m_blendSourceGroup); // 写す先のテクスチャを指しているので先に
-    m_blendSourceGroup = rhi::BindGroupHandle{};
-    m_device->destroyTexture(m_blendSource);
-    m_blendSource = rhi::TextureHandle{};
+    destroyRetiredComposites(true); // rebuild・破棄の前に GPU の完了を待っている
+    for (BlendSource& source : m_blendSources) {
+        m_device->destroyBindGroup(source.group); // 写す先のテクスチャを指しているので先に
+        m_device->destroyTexture(source.texture);
+        source = BlendSource{};
+    }
     for (const auto& [key, layer] : m_layers) {
         destroyLayerTexture(layer);
     }
@@ -565,10 +674,9 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
             return draw.materialIndex == material && draw.repeatsTexture;
         });
         std::optional<Composite> composite = createComposite(material,
-                                                             rhi::Extent2D{.width = size,
-                                                                           .height = size},
                                                              repeats ? m_repeatSampler
-                                                                     : m_clampSampler);
+                                                                     : m_clampSampler,
+                                                             size);
         if (!composite) {
             log::error(kLogCategory,
                        "Cannot create the {} x {} composite texture of material {}",
@@ -578,13 +686,18 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
             succeeded = false;
             composite = Composite{}; // 描かない（番号をそろえるために空で入れる）
         }
-        const auto& material_color = core::spanAt(materials, material).baseColor;
-        composite->baseColor = texture_set ? m_document->textureSets()
-                                                 .at(*texture_set)
-                                                 .baseValues.at(core::channelIndex(kDisplayChannel))
-                                           : material_color;
+        // テクスチャセットがあればそのベースの値、無ければマテリアルの基本色と既定の値で始める
+        core::ChannelValues base = core::defaultChannelValues();
+        base.at(core::channelIndex(
+            core::Channel::BaseColor)) = core::spanAt(materials, material).baseColor;
+        if (texture_set) {
+            base = m_document->textureSets().at(*texture_set).baseValues;
+        }
+        for (std::size_t i = 0; i < core::kChannelCount; ++i) {
+            composite->channels.at(i).base = base.at(i);
+            composite->channels.at(i).dirty = true;
+        }
         composite->textureSet = texture_set;
-        composite->dirty = true;
         m_composites.push_back(*composite);
     }
     return succeeded;
@@ -664,9 +777,16 @@ rhi::TextureHandle PaintTextures::layerTexture(core::LayerId layer_id,
 
 void PaintTextures::markDirty(std::size_t texture_set) noexcept
 {
+    for (const core::Channel channel : core::kChannels) {
+        markDirty(texture_set, channel);
+    }
+}
+
+void PaintTextures::markDirty(std::size_t texture_set, core::Channel channel) noexcept
+{
     for (Composite& composite : m_composites) {
         if (composite.textureSet == texture_set) {
-            composite.dirty = true;
+            composite.channels.at(core::channelIndex(channel)).dirty = true;
         }
     }
 }
@@ -674,7 +794,9 @@ void PaintTextures::markDirty(std::size_t texture_set) noexcept
 void PaintTextures::markAllDirty() noexcept
 {
     for (Composite& composite : m_composites) {
-        composite.dirty = true;
+        for (ChannelComposite& entry : composite.channels) {
+            entry.dirty = true;
+        }
     }
 }
 
@@ -748,7 +870,7 @@ bool PaintTextures::beginStroke(std::span<const core::ChannelPaint> paints, floa
 {
     m_strokeTargets.clear();
     m_strokeOpacity = opacity;
-    m_strokeDisplay = glm::vec4(0.0F);
+    m_strokeDisplay = {};
     if (m_document == nullptr) {
         return false;
     }
@@ -783,12 +905,12 @@ bool PaintTextures::beginStroke(std::span<const core::ChannelPaint> paints, floa
             return false; // 理由はログに出ている
         }
         target.channels.push_back(paint);
-        if (paint.channel == kDisplayChannel) {
-            m_strokeDisplay = glm::vec4(glm::vec3(paint.value), opacity);
-        }
+        // 塗っている間は、どのチャンネルの表示にもマスクで重ねる（ADR-071）
+        m_strokeDisplay.at(core::channelIndex(paint.channel)) = glm::vec4(glm::vec3(paint.value),
+                                                                          opacity);
     }
     if (target.channels.empty()) {
-        m_strokeDisplay = glm::vec4(0.0F);
+        m_strokeDisplay = {};
         return false;
     }
     m_strokeTargets.push_back(std::move(target));
@@ -811,7 +933,9 @@ void PaintTextures::recordClearMasks(rhi::CommandList& commands)
 void PaintTextures::markStrokeDirty() noexcept
 {
     for (const StrokeTarget& target : m_strokeTargets) {
-        markDirty(target.textureSet);
+        for (const core::ChannelPaint& paint : target.channels) {
+            markDirty(target.textureSet, paint.channel); // 塗っていないチャンネルは合成し直さない
+        }
     }
 }
 
@@ -823,7 +947,9 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
     // 写す前と後のタイルを Undo のために残す（ADR-053）。どのチャンネルのタイルも、1 回のストロークの変化にまとめる
     for (std::size_t i = 0; i < m_strokeTargets.size(); ++i) {
         const StrokeTarget& target = m_strokeTargets.at(i);
-        markDirty(target.textureSet); // 塗っている間のマスクの表示を消す
+        for (const core::ChannelPaint& paint : target.channels) {
+            markDirty(target.textureSet, paint.channel); // 塗っている間のマスクの表示を消す
+        }
         const std::span<const std::uint32_t> target_tiles = i < tiles.size()
                                                                 ? std::span(core::spanAt(tiles, i))
                                                                 : std::span<const std::uint32_t>{};
@@ -837,7 +963,7 @@ void PaintTextures::recordCommitStroke(rhi::CommandList& commands,
     }
     m_undo->finishStroke();
     m_strokeTargets.clear();
-    m_strokeDisplay = glm::vec4(0.0F);
+    m_strokeDisplay = {};
 }
 
 void PaintTextures::recordCommitChannel(rhi::CommandList& commands,
@@ -859,7 +985,10 @@ void PaintTextures::recordCommitChannel(rhi::CommandList& commands,
         return;
     }
     // UV アイランドの外側は埋めない（レイヤーには塗った所だけを残す）
-    const LayerConstants constants{.opacity = glm::vec4(1.0F, 0.0F, 0.0F, valueAndAlphaCode(format)),
+    const LayerConstants constants{.opacity = glm::vec4(1.0F,
+                                                        0.0F,
+                                                        0.0F,
+                                                        valueAndAlphaCode(format, true)),
                                    .stroke = glm::vec4(glm::vec3(paint.value), m_strokeOpacity)};
     commands.bindPipeline(m_commitPipelines.at(format_index));
     commands.bindBindGroup(0, group->second);
@@ -888,6 +1017,7 @@ void PaintTextures::beginFrame()
     ++m_frame;
     m_undo->beginFrame();
     releaseLayers();
+    destroyRetiredComposites(false);
 }
 
 core::LayerReleaser PaintTextures::layerReleaser() const
@@ -1108,32 +1238,43 @@ std::uint32_t PaintTextures::documentTextureSize() const noexcept
 void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& mesh)
 {
     m_padding->record(commands, mesh);
-    for (Composite& composite : m_composites) {
-        if (!composite.dirty || !composite.texture.valid()) {
-            continue;
+    for (std::uint32_t material = 0; material < m_composites.size(); ++material) {
+        for (const core::Channel channel : core::kChannels) {
+            ChannelComposite& entry = m_composites.at(material).channels.at(
+                core::channelIndex(channel));
+            if (!entry.dirty) {
+                continue;
+            }
+            // 作り直せなければ 1×1 のまま、ベースの値だけで描く（理由はログに出ている）
+            static_cast<void>(growComposite(material, channel));
+            const std::optional<std::size_t> texture_set = m_composites.at(material).textureSet;
+            const rhi::TextureHandle texture = entry.texture;
+            const bool has_layers = texture_set && m_document != nullptr
+                                    && entry.size == documentTextureSize();
+            if (!texture.valid()) {
+                continue;
+            }
+            if (has_layers) {
+                static_cast<void>(ensureBlendSource(*texture_set, channel)); // 作れなければ飛ばす
+            }
+            // ベースの値で塗りつぶしてから、レイヤーを下から重ねる（ADR-039）
+            if (!commands.beginRendering(rhi::TextureRenderDesc{.target = texture,
+                                                                .clearColor = toColor(entry.base),
+                                                                .depthTarget = rhi::TextureHandle{},
+                                                                .clearDepth = std::nullopt})) {
+                continue; // 理由はログに出ている
+            }
+            if (!has_layers || drawLayers(commands, *texture_set, channel, texture)) {
+                commands.endRendering();
+            }
+            commands.generateMipmaps(texture);
+            entry.dirty = false;
         }
-        const bool has_layers = composite.textureSet && m_document != nullptr;
-        if (has_layers) {
-            static_cast<void>(ensureBlendSource(*composite.textureSet)); // 作れなければ飛ばす
-        }
-        // ベースの値で塗りつぶしてから、レイヤーを下から重ねる（ADR-039）
-        if (!commands.beginRendering(
-                rhi::TextureRenderDesc{.target = composite.texture,
-                                       .clearColor = toColor(composite.baseColor),
-                                       .depthTarget = rhi::TextureHandle{},
-                                       .clearDepth = std::nullopt})) {
-            continue; // 理由はログに出ている
-        }
-        if (!has_layers || drawLayers(commands, *composite.textureSet, composite.texture)) {
-            commands.endRendering();
-        }
-        commands.generateMipmaps(composite.texture);
-        composite.dirty = false;
     }
     if (m_document != nullptr) {
         m_thumbnails->record(
             commands,
-            [this](core::LayerId layer) { return layerTexture(layer, kDisplayChannel); },
+            [this](core::LayerId layer) { return layerTexture(layer, kThumbnailChannel); },
             documentTextureSize());
     }
 }
@@ -1150,39 +1291,68 @@ ThumbnailPoll PaintTextures::pollThumbnails()
 
 CompositeRead PaintTextures::pollComposite(std::size_t texture_set)
 {
-    if (m_compositeRead.valid() && m_compositeReadSet != texture_set) {
+    LayerRead read = pollCompositeTexture(texture_set, core::Channel::BaseColor);
+    CompositeRead result{.status = read.status, .image = {}};
+    if (read.status == rhi::ReadbackStatus::Ready) {
+        result.image.width = read.image.width;
+        result.image.height = read.image.height;
+        result.image.pixels = std::move(read.image.pixels);
+    }
+    return result;
+}
+
+LayerRead PaintTextures::pollChannelComposite(std::size_t texture_set, core::Channel channel)
+{
+    return pollCompositeTexture(texture_set, channel);
+}
+
+LayerRead PaintTextures::pollCompositeTexture(std::size_t texture_set, core::Channel channel)
+{
+    if (m_compositeRead.valid()
+        && (m_compositeReadSet != texture_set || m_compositeReadChannel != channel)) {
         cancelCompositeRead();
     }
+    const auto found = std::ranges::find_if(m_composites, [texture_set](const Composite& entry) {
+        return entry.textureSet == texture_set;
+    });
+    if (m_document == nullptr || found == m_composites.end()) {
+        cancelCompositeRead();
+        log::error(kLogCategory, "Texture set {} has no composite to read", texture_set);
+        return LayerRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+    }
+    const ChannelComposite& entry = found->channels.at(core::channelIndex(channel));
     if (!m_compositeRead.valid()) {
-        const auto found = std::ranges::find_if(m_composites, [texture_set](const Composite& entry) {
-            return entry.textureSet == texture_set;
-        });
-        if (m_document == nullptr || found == m_composites.end() || !found->texture.valid()) {
-            log::error(kLogCategory, "Texture set {} has no composite to read", texture_set);
-            return CompositeRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+        if (!entry.texture.valid()) {
+            log::error(kLogCategory,
+                       "Texture set {} has no {} composite to read",
+                       texture_set,
+                       core::channelName(channel));
+            return LayerRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
         }
-        if (found->dirty) {
-            return CompositeRead{}; // 次のフレームの合成を待つ
+        if (entry.dirty) {
+            return LayerRead{}; // 次のフレームの合成を待つ
         }
-        m_compositeRead = m_device->beginReadback(found->texture);
+        m_compositeRead = m_device->beginReadback(entry.texture);
         m_compositeReadSet = texture_set;
-        return CompositeRead{.status = m_compositeRead.valid() ? rhi::ReadbackStatus::Pending
-                                                               : rhi::ReadbackStatus::Failed,
-                             .image = {}};
+        m_compositeReadChannel = channel;
+        return LayerRead{.status = m_compositeRead.valid() ? rhi::ReadbackStatus::Pending
+                                                           : rhi::ReadbackStatus::Failed,
+                         .image = {}};
     }
 
-    CompositeRead read{.status = m_device->readbackStatus(m_compositeRead), .image = {}};
+    LayerRead read{.status = m_device->readbackStatus(m_compositeRead), .image = {}};
     if (read.status == rhi::ReadbackStatus::Pending) {
         return read;
     }
     if (read.status == rhi::ReadbackStatus::Ready) {
-        const std::uint32_t size = core::textureSize(m_document->resolution());
-        read.image.width = size;
-        read.image.height = size;
-        read.image.pixels.resize(std::size_t{size} * size * kCompositeTexelBytes);
+        const core::ChannelFormat format = core::channelFormat(channel);
+        read.image.format = format;
+        read.image.width = entry.size;
+        read.image.height = entry.size;
+        read.image.pixels.resize(std::size_t{entry.size} * entry.size * core::bytesPerTexel(format));
         if (!m_device->copyReadback(m_compositeRead,
                                     std::as_writable_bytes(std::span(read.image.pixels)))) {
-            read = CompositeRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
+            read = LayerRead{.status = rhi::ReadbackStatus::Failed, .image = {}};
         }
     }
     cancelCompositeRead(); // 読み終わった
@@ -1236,8 +1406,11 @@ LayerRead PaintTextures::pollLayer(core::LayerId layer_id, core::Channel channel
     if (!m_layerRead.valid()) {
         // 塗り終わったストロークは、次のフレームでレイヤーに写して合成し直す。それが済むまで待つ
         const bool pending = isStroking() || hasLayerOperations()
-                             || std::ranges::any_of(m_composites, [](const Composite& entry) {
-                                    return entry.dirty && entry.texture.valid(); // 合成するもの
+                             || std::ranges::any_of(m_composites, [](const Composite& composite) {
+                                    return std::ranges::any_of(composite.channels,
+                                                               [](const ChannelComposite& entry) {
+                                                                   return entry.dirty; // 合成するもの
+                                                               });
                                 });
         if (pending) {
             return LayerRead{};
@@ -1283,48 +1456,52 @@ void PaintTextures::cancelLayerRead() noexcept
     m_layerRead = rhi::ReadbackHandle{};
 }
 
-rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set, core::LayerId layer) const
+rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set,
+                                               core::LayerId layer,
+                                               core::Channel channel) const
 {
     for (const StrokeTarget& target : m_strokeTargets) {
-        // マスクを重ねて表示するのは、ベースカラーを塗っているときだけ
+        // 塗っている最中のレイヤーの、塗っているチャンネルには、マスクを重ねて表示する（ADR-071）
         if (target.textureSet == texture_set && target.layer == layer
-            && std::ranges::any_of(target.channels, [](const core::ChannelPaint& paint) {
-                   return paint.channel == kDisplayChannel;
+            && std::ranges::any_of(target.channels, [channel](const core::ChannelPaint& paint) {
+                   return paint.channel == channel;
                })) {
-            const auto found = m_strokeGroups.find(LayerKey{layer, kDisplayChannel});
+            const auto found = m_strokeGroups.find(LayerKey{layer, channel});
             return found != m_strokeGroups.end() ? found->second : rhi::BindGroupHandle{};
         }
     }
-    const auto found = m_layers.find(LayerKey{layer, kDisplayChannel});
+    const auto found = m_layers.find(LayerKey{layer, channel});
     return found != m_layers.end() ? found->second.group : rhi::BindGroupHandle{};
 }
 
-bool PaintTextures::ensureBlendSource(std::size_t texture_set)
+bool PaintTextures::ensureBlendSource(std::size_t texture_set, core::Channel channel)
 {
     const auto& layers = m_document->textureSets().at(texture_set).layers;
-    const bool needed = std::ranges::any_of(layers, [](const core::Layer& layer) {
-        return layer.blendMode() == core::BlendMode::Overlay && drawsLayer(layer, kDisplayChannel);
+    const bool needed = std::ranges::any_of(layers, [channel](const core::Layer& layer) {
+        return compositeBlendMode(layer, channel) == core::BlendMode::Overlay
+               && drawsLayer(layer, channel);
     });
-    if (!needed || m_blendSourceGroup.valid()) {
+    const core::ChannelFormat format = core::channelFormat(channel);
+    BlendSource& source = m_blendSources.at(static_cast<std::size_t>(format));
+    if (!needed || source.group.valid()) {
         return true;
     }
-    // テクスチャセットの間で 1 枚を使い回す（どれもドキュメントの大きさ）
-    m_blendSource = createPaintTexture(*m_device,
-                                       kCompositeFormat,
-                                       documentTextureSize(),
-                                       "Paint blend source"); // 写す先には自動でなる
-    if (m_blendSource.valid()) {
+    // テクスチャセット・同じ形式のチャンネルの間で 1 枚を使い回す（どれもドキュメントの大きさ）
+    const std::string name = std::format("Paint blend source ({})", static_cast<int>(format));
+    source.texture = createPaintTexture(*m_device,
+                                        toRhiFormat(format),
+                                        documentTextureSize(),
+                                        name); // 写す先には自動でなる
+    if (source.texture.valid()) {
         const std::array entries{
-            rhi::BindGroupEntry{.binding = 0, .texture = m_blendSource, .sampler = m_layerSampler},
+            rhi::BindGroupEntry{.binding = 0, .texture = source.texture, .sampler = m_layerSampler},
         };
-        m_blendSourceGroup = m_device->createBindGroup(m_blendSourceLayout,
-                                                       entries,
-                                                       "Paint blend source bind group");
+        source.group = m_device->createBindGroup(m_blendSourceLayout, entries, name + " bind group");
     }
-    if (!m_blendSourceGroup.valid()) {
-        log::error(kLogCategory, "Cannot create the blend source texture for overlay layers");
-        m_device->destroyTexture(m_blendSource);
-        m_blendSource = rhi::TextureHandle{};
+    if (!source.group.valid()) {
+        log::error(kLogCategory, "Cannot create the {} for overlay layers", name);
+        m_device->destroyTexture(source.texture);
+        source = BlendSource{};
         return false;
     }
     return true;
@@ -1332,26 +1509,30 @@ bool PaintTextures::ensureBlendSource(std::size_t texture_set)
 
 bool PaintTextures::drawLayers(rhi::CommandList& commands,
                                std::size_t texture_set,
+                               core::Channel channel,
                                rhi::TextureHandle composite) const
 {
+    const core::ChannelFormat format = core::channelFormat(channel);
+    const auto format_index = static_cast<std::size_t>(format);
+    const BlendSource& source = m_blendSources.at(format_index);
     std::optional<core::BlendMode> bound_mode;
     for (const core::Layer& layer : m_document->textureSets().at(texture_set).layers) {
-        if (!drawsLayer(layer, kDisplayChannel)) {
+        if (!drawsLayer(layer, channel)) {
             continue;
         }
-        const rhi::BindGroupHandle group = layerGroup(texture_set, layer.id());
+        const rhi::BindGroupHandle group = layerGroup(texture_set, layer.id(), channel);
         if (!group.valid()) {
             continue; // 確保済みでも、まだテクスチャを作っていない（塗っていない）
         }
-        const core::BlendMode mode = layer.blendMode();
+        const core::BlendMode mode = compositeBlendMode(layer, channel);
         if (mode == core::BlendMode::Overlay) {
-            if (!m_blendSourceGroup.valid()) {
+            if (!source.group.valid()) {
                 continue; // 写す先を作れなかった（ログに出ている）
             }
             // 描画を区切って直前までの合成結果を写し、それを読みながら上書きで描く（ADR-056）
             commands.endRendering();
             commands.copyTexture(
-                rhi::TextureCopy{.source = composite, .destination = m_blendSource, .regions = {}});
+                rhi::TextureCopy{.source = composite, .destination = source.texture, .regions = {}});
             if (!commands.beginRendering(rhi::TextureRenderDesc{.target = composite,
                                                                 .clearColor = std::nullopt,
                                                                 .depthTarget = rhi::TextureHandle{},
@@ -1361,18 +1542,19 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
             bound_mode.reset();
         }
         if (bound_mode != mode) {
-            commands.bindPipeline(m_blendPipelines.at(static_cast<std::size_t>(mode)));
+            commands.bindPipeline(
+                m_blendPipelines.at(format_index).at(static_cast<std::size_t>(mode)));
             bound_mode = mode;
             if (mode == core::BlendMode::Overlay) {
-                commands.bindBindGroup(1, m_blendSourceGroup);
+                commands.bindBindGroup(1, source.group);
             }
         }
-        // 塗っている最中のレイヤーなら、マスクでストロークの色を重ねる（それ以外はマスクが 0）
+        // 塗っている最中のレイヤーなら、マスクでストロークの色・値を重ねる（それ以外はマスクが 0）
         const LayerConstants constants{.opacity = glm::vec4(layer.opacity(),
                                                             1.0F,
                                                             blendCode(mode),
-                                                            0.0F),
-                                       .stroke = m_strokeDisplay};
+                                                            valueAndAlphaCode(format, false)),
+                                       .stroke = m_strokeDisplay.at(core::channelIndex(channel))};
         commands.bindBindGroup(0, group);
         commands.pushConstants(rhi::ShaderStage::Fragment,
                                0,

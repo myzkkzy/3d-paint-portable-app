@@ -356,7 +356,8 @@ private:
     /// 不透明度のスライダーをドラッグしているレイヤーと、ドラッグを始める前の不透明度
     core::LayerId m_opacityDragLayer{};
     float m_opacityDragStart = 1.0F;
-    QLabel* m_gpuLabel = nullptr; ///< ステータスバーの GPU 名と Vulkan・ドライバの版
+    QLabel* m_gpuLabel = nullptr;     ///< ステータスバーの GPU 名と Vulkan・ドライバの版
+    QLabel* m_channelLabel = nullptr; ///< 1 チャンネルだけを表示しているときの、その名前（#105）
     /// GPU メモリの使用量（#102）と、それを更新するタイマー（親子関係で所有する）
     QLabel* m_gpuMemoryLabel = nullptr;
     QTimer* m_gpuMemoryTimer = nullptr;

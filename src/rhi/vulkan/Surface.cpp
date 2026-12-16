@@ -644,7 +644,8 @@ void Surface::recordFrame(VkCommandBuffer command_buffer,
                                .frameIndex = m_frameIndex,
                                .camera = frame.camera,
                                .brushCursor = frame.brushCursor,
-                               .stroke = frame.stroke};
+                               .stroke = frame.stroke,
+                               .displayChannel = frame.displayChannel};
 
     const bool measured = m_timer != nullptr && frame.timingId.has_value();
     if (measured) {

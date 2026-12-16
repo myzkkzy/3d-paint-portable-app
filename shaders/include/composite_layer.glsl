@@ -2,6 +2,7 @@
 //   composite.frag と composite_overlay.frag が読む。レイヤーの色（塗っている最中ならストロークを重ねた色）と、
 //   レイヤーの不透明度を掛けた不透明度を返す。
 //   ラフネス・メタリック・高さは R が値・G が不透明度の形式なので、値を色の 3 成分に広げて扱う（#104、ADR-070）。
+//   表示の合成先（#105、ADR-071）はレイヤーと同じ形式で、R に値を混ぜる（G は使わない）。
 //   UV アイランドの外側は、一番近い内側のテクセルを読んで埋める（継ぎ目対策。レイヤーには書き込まない）
 
 #include "seam.glsl"
@@ -17,7 +18,9 @@ layout(set = 0, binding = 2) uniform sampler2D seam_offsets;
 layout(push_constant) uniform LayerConstants
 {
     // x：レイヤーの不透明度（0〜1）、y：UV アイランドの外側を埋めるなら 1、埋めないなら 0、
-    // z：重ね方（kBlendNormal など。composite.frag が使う）、w：1 なら R が値・G が不透明度の形式（RG8・RG16）
+    // z：重ね方（kBlendNormal など。composite.frag が使う）、
+    // w：0 なら RGBA、1 なら R が値・G が不透明度の形式（RG8・RG16）を読む、
+    //    2 ならそれに加えて、値と不透明度を R と G に詰めて書く（塗り終わったときの書き込み）
     vec4 opacity;
     // rgb：ストロークの色（リニア。R が値の形式なら 3 成分とも値）、a：ストロークの不透明度（塗っていなければ 0）
     vec4 stroke;
@@ -36,6 +39,12 @@ const int kBlendAdd = 3;
 bool isValueAndAlpha()
 {
     return layer.opacity.w > 0.5;
+}
+
+// 値と不透明度を R と G に詰めて書くか（塗り終わったときの書き込み。表示の合成では混ぜた値を R に書く）
+bool writesValueAndAlpha()
+{
+    return layer.opacity.w > 1.5;
 }
 
 // 読むテクセルの UV。アイランドの外側なら、一番近い内側のテクセル

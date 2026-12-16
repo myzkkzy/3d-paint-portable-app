@@ -328,6 +328,18 @@ public:
         }
         return read;
     }
+    /// テクスチャセットの channel の合成のテクスチャを読む（読めるまで繰り返し調べる。#105）
+    [[nodiscard]] ppa3d::render::LayerRead readChannelComposite(std::size_t texture_set,
+                                                                ppa3d::core::Channel channel)
+    {
+        ppa3d::render::LayerRead read = m_mesh->paintTextures().pollChannelComposite(texture_set,
+                                                                                     channel);
+        while (read.status == ReadbackStatus::Pending) {
+            std::this_thread::yield();
+            read = m_mesh->paintTextures().pollChannelComposite(texture_set, channel);
+        }
+        return read;
+    }
     [[nodiscard]] ppa3d::render::PaintTextures& paintTextures() { return m_mesh->paintTextures(); }
 
     /// 描画先 → renderer → device → instance の順に壊し、Validation Layer などの問題があれば失敗にする
@@ -1280,6 +1292,52 @@ TEST(PaintStrokeTest, StrokePaintsOnlyTheSelectedChannels)
     static_cast<void>(scene.render(camera));
     EXPECT_EQ(read(Channel::Roughness).pixels, roughness.pixels);
     EXPECT_EQ(read(Channel::Height).pixels, height.pixels);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintStrokeTest, PaintedChannelsAreShownWhilePainting)
+{
+    // 塗っている間は、塗っているチャンネルの合成にマスクでストロークの値を重ねて見せる（ADR-071）。
+    // 塗っていないチャンネル（ベースカラー）の合成は変えない。塗り終わると、レイヤーに書いた値で同じ表示になる
+    StrokeScene scene(makeSeamQuads(kLeftIsland, kRightIsland));
+    ASSERT_TRUE(scene.bindDocument());
+    ppa3d::core::Layer& layer = *scene.document().findLayer(
+        scene.document().textureSets().at(0).activeLayer);
+    layer.allocate(Channel::Roughness);
+    const Camera camera;
+    StrokeFrame stroke = singleFrameStroke({BrushStamp{.center = project(camera, glm::vec3(0.0F)),
+                                                       .radius = kHugeRadius}},
+                                           1.0F,
+                                           1.0F);
+    constexpr float kRoughness = 0.25F;
+    constexpr int kRoughnessByte = 64; // 0.25 × 255 = 63.75
+    stroke.channels = paintChannels({{Channel::Roughness, kRoughness}});
+    stroke.ends = false;
+    static_cast<void>(scene.render(camera));
+    const ppa3d::render::LayerRead before = scene.readChannelComposite(0, Channel::BaseColor);
+    ASSERT_EQ(before.status, ReadbackStatus::Ready);
+
+    static_cast<void>(scene.render(camera, stroke));
+    ASSERT_TRUE(scene.paintTextures().isStroking());
+    const ppa3d::render::LayerRead painting = scene.readChannelComposite(0, Channel::Roughness);
+    ASSERT_EQ(painting.status, ReadbackStatus::Ready);
+    EXPECT_EQ(painting.image.width, scene.paintTextures().documentTextureSize());
+    EXPECT_EQ(islandTexel(painting.image).at(0), kRoughnessByte);
+    // レイヤーにはまだ書いていない（塗っている途中は、レイヤーの読み戻しを始めない）
+    EXPECT_EQ(scene.paintTextures().pollLayer(layer.id(), Channel::Roughness).status,
+              ReadbackStatus::Pending);
+    const ppa3d::render::LayerRead base_color = scene.readChannelComposite(0, Channel::BaseColor);
+    ASSERT_EQ(base_color.status, ReadbackStatus::Ready);
+    EXPECT_EQ(base_color.image.pixels, before.image.pixels);
+
+    StrokeFrame end{.begins = false, .ends = true, .stamps = {}, .color = kRed};
+    end.channels = stroke.channels;
+    static_cast<void>(scene.render(camera, end));
+    static_cast<void>(scene.render(camera));
+    ASSERT_FALSE(scene.paintTextures().isStroking());
+    const ppa3d::render::LayerRead painted = scene.readChannelComposite(0, Channel::Roughness);
+    ASSERT_EQ(painted.status, ReadbackStatus::Ready);
+    EXPECT_EQ(painted.image.pixels, painting.image.pixels);
     EXPECT_TRUE(scene.finish());
 }
 

@@ -116,6 +116,7 @@ public:
                          .camera = ppa3d::core::Camera{},
                          .brushCursor = std::nullopt,
                          .stroke = std::nullopt,
+                         .displayChannel = std::nullopt,
                          .timingId = std::nullopt};
     }
 

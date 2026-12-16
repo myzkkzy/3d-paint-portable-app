@@ -13,6 +13,7 @@
 
 #include "core/Bounds.h"
 #include "core/Brush.h"
+#include "core/Channel.h"
 #include "core/MeshBvh.h"
 #include "core/OrbitCamera.h"
 #include "core/StrokeInterpolator.h"
@@ -77,6 +78,13 @@ public:
     /// false にしたとき塗っている最中なら、そのストロークを終える
     void setPaintEnabled(bool enabled);
     [[nodiscard]] bool isPaintEnabled() const noexcept { return m_paintEnabled; }
+
+    /// 1 チャンネルだけを表示するなら、そのチャンネル。空ならマテリアルの表示（#105、ADR-071）
+    void setDisplayChannel(std::optional<core::Channel> channel);
+    [[nodiscard]] std::optional<core::Channel> displayChannel() const noexcept
+    {
+        return m_displayChannel;
+    }
 
     /// 塗っている最中ならストロークを終え、まだ描いていないストロークをすぐに描く
     /// （書き出しの前に、塗った分をすべてテクスチャに入れる。#86）
@@ -159,6 +167,7 @@ private:
     /// 塗っているストロークのブラシ（ストロークの間は変えない）
     core::Brush m_strokeBrush;
     bool m_paintEnabled = false;
+    std::optional<core::Channel> m_displayChannel;
     /// 塗っているストロークの補間（物理ピクセル）
     core::StrokeInterpolator m_strokeInterpolator;
     /// 次に描くフレームに載せるストローク（塗っていないフレームでは空）

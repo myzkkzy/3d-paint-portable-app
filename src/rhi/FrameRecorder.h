@@ -7,6 +7,7 @@
 
 #include "core/Brush.h"
 #include "core/Camera.h"
+#include "core/Channel.h"
 #include "rhi/Types.h"
 
 #include <cstdint>
@@ -31,6 +32,8 @@ struct FrameContext
     std::optional<core::BrushCursor> brushCursor;
     /// このフレームで塗るストローク（#82、ADR-044）。塗らなければ空。recordOffscreen で塗る
     std::optional<core::StrokeFrame> stroke;
+    /// 1 チャンネルだけを表示するなら、そのチャンネル（#105、ADR-071）。空ならマテリアルの表示
+    std::optional<core::Channel> displayChannel;
 };
 
 /// dynamic rendering の内側の描画を記録する（描く中身）。

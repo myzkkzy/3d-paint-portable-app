@@ -164,6 +164,7 @@ gtest_discover_tests(ppa3d_shader_tests PROPERTIES LABELS "shaders")
 add_executable(
     ppa3d_app_tests
     app/BrushPanelTest.cpp
+    app/ChannelViewMenuTest.cpp
     app/ExportNamesTest.cpp
     app/GpuMemoryTest.cpp
     app/LayerPanelTest.cpp
@@ -175,6 +176,8 @@ add_executable(
     app/StartupOptionsTest.cpp
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/BrushPanel.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ChannelViewMenu.h
+    ${CMAKE_SOURCE_DIR}/src/app/ChannelViewMenu.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.h
     ${CMAKE_SOURCE_DIR}/src/app/ColorPicker.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ExportNames.h
