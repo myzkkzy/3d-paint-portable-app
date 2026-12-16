@@ -1,13 +1,15 @@
-// ブラシの設定パネル（#84、ADR-046）。画面は出さない（QT_QPA_PLATFORM=offscreen。tests/CMakeLists.txt）
+// ブラシの設定パネル（#84、ADR-046）と、塗るチャンネルの欄（#104、ADR-070）。画面は出さない（QT_QPA_PLATFORM=offscreen。tests/CMakeLists.txt）
 
 #include "app/BrushPanel.h"
 #include "app/ColorPicker.h"
 #include "core/Brush.h"
+#include "core/Channel.h"
 #include "core/ColorSpace.h"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 #include <QCoreApplication>
 #include <QLineEdit>
@@ -25,6 +27,8 @@ namespace {
 using ppa3d::app::BrushPanel;
 using ppa3d::app::ColorPicker;
 using ppa3d::core::Brush;
+using ppa3d::core::Channel;
+using ppa3d::core::channelIndex;
 
 constexpr float kTolerance = 1e-5F;
 constexpr int kPickerWidth = 200;
@@ -194,4 +198,40 @@ int main(int argc, char** argv)
     const QApplication app(argc, argv); // ウィジェットより先に要る
     testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+TEST(BrushPanelTest, ChannelsCanBeSelectedAndGivenValues)
+{
+    BrushPanel panel;
+    // 既定はベースカラーだけ。法線は選べない（#109 まで）
+    auto* base_color = panel.findChild<QCheckBox*>("brushChannel_baseColor");
+    auto* roughness = panel.findChild<QCheckBox*>("brushChannel_roughness");
+    ASSERT_NE(base_color, nullptr);
+    ASSERT_NE(roughness, nullptr);
+    EXPECT_TRUE(base_color->isChecked());
+    EXPECT_FALSE(roughness->isChecked());
+    EXPECT_EQ(panel.findChild<QCheckBox*>("brushChannel_normal"), nullptr);
+    EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_roughness")->value(), 50);
+    EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_metallic")->value(), 0);
+
+    const auto checked = collectChanges(panel, [&] { roughness->setChecked(true); });
+    ASSERT_EQ(checked.size(), 1U);
+    EXPECT_TRUE(checked.at(0).channels.enabled.at(channelIndex(Channel::Roughness)));
+    EXPECT_TRUE(checked.at(0).channels.enabled.at(channelIndex(Channel::BaseColor)));
+
+    constexpr int kPercent = 30;
+    const auto valued = enterValue(panel, "brushChannelValue_roughness", kPercent);
+    ASSERT_EQ(valued.size(), 1U);
+    EXPECT_NEAR(valued.at(0).channels.values.at(channelIndex(Channel::Roughness)), 0.3F, kTolerance);
+
+    // setBrush は通知を出さずに表示だけを変える
+    Brush brush;
+    brush.channels.enabled.at(channelIndex(Channel::BaseColor)) = false;
+    brush.channels.enabled.at(channelIndex(Channel::Height)) = true;
+    constexpr float kHeight = 0.8F;
+    brush.channels.values.at(channelIndex(Channel::Height)) = kHeight;
+    EXPECT_TRUE(collectChanges(panel, [&] { panel.setBrush(brush); }).empty());
+    EXPECT_FALSE(base_color->isChecked());
+    EXPECT_TRUE(panel.findChild<QCheckBox*>("brushChannel_height")->isChecked());
+    EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_height")->value(), 80);
 }

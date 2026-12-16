@@ -13,7 +13,7 @@
 
 namespace ppa3d::core {
 
-/// 描けるチャンネル（ADR-008）。MVP で描けるのはベースカラーだけ
+/// 描けるチャンネル（ADR-008）。ブラシで塗れるのは法線以外（isPaintableChannel。ADR-070）
 enum class Channel : std::uint8_t {
     BaseColor,
     Roughness,

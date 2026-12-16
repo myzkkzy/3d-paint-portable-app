@@ -1,6 +1,6 @@
 // Undo のタイル（#89、ADR-053）を、ラフネス（RG8）と高さ（RG16）のレイヤーで確かめる（ADR-069）。
-// 今のストロークはベースカラーにしか塗らないので、ストロークの書き込み（PaintTextures::recordCommitStroke）と
-// 同じ順に UndoTiles を直接呼ぶ。GPU が必要なので gpu ラベル
+// 形式ごとの違いだけを確かめるため、ストロークの書き込み（PaintTextures::recordCommitStroke）と
+// 同じ順に UndoTiles を直接呼ぶ（ストロークを通した確かめは PaintStrokeTest。ADR-070）。GPU が必要なので gpu ラベル
 
 #include "render/UndoTiles.h"
 #include "core/Channel.h"

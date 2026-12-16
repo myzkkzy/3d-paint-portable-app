@@ -706,10 +706,16 @@ void MainWindow::prepareStroke()
     if (!m_document) {
         return;
     }
-    // 塗る対象のテクスチャセットの塗る対象のレイヤーに、ベースカラーを確保する。
-    // render が塗るのと同じレイヤーだけを選ぶ（ADR-044、ADR-065）
+    // 塗る対象のテクスチャセットの塗る対象のレイヤーに、ブラシで選んだチャンネルを確保する（#104、ADR-070）。
+    // render が塗るのと同じレイヤー・チャンネルだけを選ぶ（ADR-044、ADR-065）
     m_strokeInProgress = true;
-    m_strokeLayers = core::prepareStrokeLayers(*m_document);
+    const core::Brush brush = m_brushPanel->brush();
+    std::vector<core::Channel> channels;
+    for (const core::ChannelPaint& paint :
+         core::channelPaints(core::clampPaintChannels(brush.channels), brush.color)) {
+        channels.push_back(paint.channel);
+    }
+    m_strokeLayers = core::prepareStrokeLayers(*m_document, channels);
     // 塗る対象のテクスチャセットの塗る対象がロックしてあって塗れない（ADR-063）。塗れない理由を知らせる
     if (const core::Layer* layer = activeLayer(); layer != nullptr && layer->isLocked()) {
         statusBar()->showMessage(tr("\"%1\" is locked and cannot be painted")

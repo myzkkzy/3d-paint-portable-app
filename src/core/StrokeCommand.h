@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace ppa3d::core {
@@ -44,10 +45,11 @@ struct StrokeLayer
     std::vector<Channel> allocatedChannels;
 };
 
-/// ストロークを始める前に、塗るレイヤーのベースカラーを確保する（F-17。MVP で塗るのはベースカラーだけ）。
+/// ストロークを始める前に、塗るレイヤーの channels（塗るチャンネル。#104、ADR-070）を確保する（F-17）。
 /// 塗るのは、塗る対象のテクスチャセット（ADR-065）の、ロックしていない塗る対象のレイヤーだけ。
-/// render（PaintTextures::beginStroke）と同じ条件で選ぶ（ADR-044）。塗るレイヤーが無ければ空
-[[nodiscard]] std::vector<StrokeLayer> prepareStrokeLayers(Document& document);
+/// render（PaintTextures::beginStroke）と同じ条件で選ぶ（ADR-044）。塗るレイヤー・チャンネルが無ければ空
+[[nodiscard]] std::vector<StrokeLayer> prepareStrokeLayers(Document& document,
+                                                           std::span<const Channel> channels);
 
 /// ブラシのストローク 1 回分。1 回のストロークは、テクスチャセットごとの塗る対象のレイヤーを
 /// まとめて塗る（ADR-044）ので、それらをまとめて 1 回で取り消す（ADR-053）

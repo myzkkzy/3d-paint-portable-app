@@ -1,25 +1,37 @@
-// ブラシの半径を [ ] で変える（#80、ADR-042）。不透明度・硬さと、硬さによる濃さの落ち方（#82、ADR-044）
+// ブラシの半径を [ ] で変える（#80、ADR-042）。不透明度・硬さと、硬さによる濃さの落ち方（#82、ADR-044）。
+// 塗るチャンネルの選択（#104、ADR-070）
 
 #include "core/Brush.h"
+#include "core/Channel.h"
 
 #include <gtest/gtest.h>
 
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <array>
+#include <cmath>
 #include <limits>
+#include <vector>
 
 namespace {
 
 using ppa3d::core::Brush;
 using ppa3d::core::brushFalloff;
 using ppa3d::core::BrushStamp;
+using ppa3d::core::Channel;
+using ppa3d::core::channelIndex;
+using ppa3d::core::ChannelPaint;
+using ppa3d::core::channelPaints;
 using ppa3d::core::clampBrushHardness;
 using ppa3d::core::clampBrushOpacity;
 using ppa3d::core::clampBrushRadius;
+using ppa3d::core::clampPaintChannels;
 using ppa3d::core::kDefaultBrushRadius;
 using ppa3d::core::kMaxBrushRadius;
 using ppa3d::core::kMinBrushRadius;
+using ppa3d::core::PaintChannels;
 using ppa3d::core::ScreenRect;
 using ppa3d::core::stampBounds;
 using ppa3d::core::stepBrushRadius;
@@ -154,4 +166,55 @@ TEST(BrushTest, StampBoundsAreEmptyOutsideTheScreen)
     EXPECT_FALSE(stampBounds(kLeft, kScreen).has_value());
     EXPECT_FALSE(stampBounds(kBelow, kScreen).has_value());
     EXPECT_FALSE(stampBounds({}, kScreen).has_value());
+}
+
+TEST(PaintChannelsTest, DefaultPaintsOnlyTheBaseColor)
+{
+    const std::vector<ChannelPaint> paints = channelPaints(PaintChannels{},
+                                                           glm::vec3(0.25F, 0.5F, 0.75F));
+    ASSERT_EQ(paints.size(), 1U);
+    EXPECT_EQ(paints.at(0).channel, Channel::BaseColor);
+    EXPECT_EQ(paints.at(0).value, glm::vec4(0.25F, 0.5F, 0.75F, 1.0F));
+}
+
+TEST(PaintChannelsTest, PaintsTheSelectedChannelsInChannelOrder)
+{
+    PaintChannels channels;
+    channels.enabled.at(channelIndex(Channel::BaseColor)) = false;
+    channels.enabled.at(channelIndex(Channel::Height)) = true;
+    channels.enabled.at(channelIndex(Channel::Roughness)) = true;
+    constexpr float kRoughness = 0.2F;
+    constexpr float kHeight = 0.9F;
+    channels.values.at(channelIndex(Channel::Roughness)) = kRoughness;
+    channels.values.at(channelIndex(Channel::Height)) = kHeight;
+    const std::vector<ChannelPaint> paints = channelPaints(channels, glm::vec3(1.0F));
+    ASSERT_EQ(paints.size(), 2U);
+    EXPECT_EQ(paints.at(0).channel, Channel::Roughness);
+    EXPECT_EQ(paints.at(0).value, glm::vec4(glm::vec3(kRoughness), 1.0F));
+    EXPECT_EQ(paints.at(1).channel, Channel::Height);
+    EXPECT_EQ(paints.at(1).value, glm::vec4(glm::vec3(kHeight), 1.0F));
+}
+
+TEST(PaintChannelsTest, NormalCannotBePaintedYet)
+{
+    PaintChannels channels;
+    channels.enabled.fill(false);
+    channels.enabled.at(channelIndex(Channel::Normal)) = true;
+    EXPECT_TRUE(channelPaints(channels, glm::vec3(1.0F)).empty());
+    EXPECT_FALSE(clampPaintChannels(channels).enabled.at(channelIndex(Channel::Normal)));
+}
+
+TEST(PaintChannelsTest, ClampKeepsValuesInRange)
+{
+    PaintChannels channels;
+    constexpr float kAbove = 1.5F;
+    constexpr float kBelow = -0.5F;
+    channels.values.at(channelIndex(Channel::Roughness)) = kAbove;
+    channels.values.at(channelIndex(Channel::Metallic)) = kBelow;
+    channels.values.at(channelIndex(Channel::Height)) = std::nanf("");
+    const PaintChannels clamped = clampPaintChannels(channels);
+    EXPECT_EQ(clamped.values.at(channelIndex(Channel::Roughness)), 1.0F);
+    EXPECT_EQ(clamped.values.at(channelIndex(Channel::Metallic)), 0.0F);
+    EXPECT_EQ(clamped.values.at(channelIndex(Channel::Height)), ppa3d::core::kDefaultPaintHeight);
+    EXPECT_EQ(clamped.enabled, channels.enabled);
 }

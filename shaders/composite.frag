@@ -8,7 +8,8 @@
 //     スクリーン：色 × a × (1 − dst) + dst          （Screen。色 × a を出す）
 //     加算：      色 × a + dst                      （Additive。色 × a を出す）
 //   オーバーレイは下の色で式が変わるので、composite_overlay.frag で行う。
-//   塗り終わったとき、通常と同じ出力を（不透明度 1・上書きで）レイヤーに書き込む
+//   塗り終わったとき、通常と同じ出力を（不透明度 1・上書きで）レイヤーに書き込む。
+//   R が値・G が不透明度の形式（#104、ADR-070）では、値と不透明度を R と G に戻して書く
 
 #include "composite_layer.glsl"
 
@@ -22,6 +23,8 @@ void main()
         out_color = vec4(mix(vec3(1.0), source.rgb, source.a), source.a);
     } else if (mode == kBlendScreen || mode == kBlendAdd) {
         out_color = vec4(source.rgb * source.a, source.a);
+    } else if (isValueAndAlpha()) {
+        out_color = vec4(source.r, source.a, 0.0, 0.0);
     } else {
         out_color = source;
     }

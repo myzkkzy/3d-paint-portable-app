@@ -201,6 +201,23 @@ pwsh tools/performance/measure-strokes.ps1 -Exe build/windows-msvc-release/3DPPA
 ログの `latency`・`interval`・`cpu`・`gpu` は、左から中央値 / 95 パーセンタイル / 最大（ミリ秒）。
 `cpu` は描画の関数にかかった時間で、垂直同期を待つ時間を含む。
 
+### 塗るチャンネルを実際の入力で確かめる（ADR-070）
+
+ブラシの「塗るチャンネル」を、本物のマウス・キー入力で確かめる。
+チャンネルの選択は UI Automation で部品の名前から操作する。塗る操作はマウスで、取り消し・やり直し・保存はキーで行う。
+途中ごとに保存したプロジェクトのレイヤー画像を比べて、次を確かめる。
+
+- ラフネスだけを選んで塗ってもベースカラーが変わらないこと
+- ラフネスが選んだ値になること
+- 取り消し・やり直しで戻ること
+- ログに警告・エラーが無いこと
+
+マウスとキーボードが自動で動くので、実行の間（1 分ほど）は PC に触らない。すべて通れば終了コード 0、どれかが失敗すれば 1。
+
+```powershell
+pwsh tools/checks/check-paint-channels.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/paint-channels -Gpu 2
+```
+
 ## 7. テスト方針
 
 | 対象 | 方法 | 実行場所 |

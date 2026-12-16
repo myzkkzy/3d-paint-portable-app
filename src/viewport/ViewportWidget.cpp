@@ -270,7 +270,8 @@ void ViewportWidget::setBrush(const core::Brush& brush)
     m_brush = core::Brush{.radius = core::clampBrushRadius(brush.radius),
                           .color = brush.color,
                           .opacity = core::clampBrushOpacity(brush.opacity),
-                          .hardness = core::clampBrushHardness(brush.hardness)};
+                          .hardness = core::clampBrushHardness(brush.hardness),
+                          .channels = core::clampPaintChannels(brush.channels)};
     update();
 }
 
@@ -352,7 +353,8 @@ core::StrokeFrame& ViewportWidget::pendingStroke()
                                             .stamps = {},
                                             .color = m_strokeBrush.color,
                                             .opacity = m_strokeBrush.opacity,
-                                            .hardness = m_strokeBrush.hardness};
+                                            .hardness = m_strokeBrush.hardness,
+                                            .channels = m_strokeBrush.channels};
     }
     return *m_pendingStroke;
 }

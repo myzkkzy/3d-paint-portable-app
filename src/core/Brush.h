@@ -2,11 +2,16 @@
 
 // ブラシ（#80、#82、ADR-009、ADR-042、ADR-044）
 //   ブラシは画面上の円で当てる（ADR-009）ので、大きさは画面の論理ピクセルの半径で持つ。
-//   色・不透明度・硬さを変える画面はブラシの設定パネル（#84）で作る
+//   色・不透明度・硬さを変える画面はブラシの設定パネル（#84）で作る。
+//   ストロークで塗るチャンネルは、いくつでも同時に選べる（#104、ADR-070）。マスク・不透明度・硬さはどのチャンネルでも共通
+
+#include "core/Channel.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
+#include <array>
 #include <optional>
 #include <span>
 #include <vector>
@@ -22,6 +27,41 @@ constexpr float kBrushRadiusStep = 1.25F;
 /// 不透明度と硬さの既定値（0〜1）
 constexpr float kDefaultBrushOpacity = 1.0F;
 constexpr float kDefaultBrushHardness = 0.8F;
+/// ラフネス・メタリック・高さで塗る値の既定値（0〜1。ADR-070）
+constexpr float kDefaultPaintRoughness = 0.5F;
+constexpr float kDefaultPaintMetallic = 0.0F;
+constexpr float kDefaultPaintHeight = 0.5F;
+
+/// ストロークで塗るチャンネルと、ベースカラー以外で塗る値（#104、ADR-070）
+struct PaintChannels
+{
+    /// チャンネルごとに塗るか（channelIndex の順）。既定はベースカラーだけ
+    std::array<bool, kChannelCount> enabled{true, false, false, false, false};
+    /// ラフネス・メタリック・高さで塗る値（0〜1。channelIndex の順）。ベースカラーは Brush::color で塗るので使わない
+    std::array<float, kChannelCount> values{0.0F,
+                                            kDefaultPaintRoughness,
+                                            kDefaultPaintMetallic,
+                                            kDefaultPaintHeight,
+                                            0.0F};
+};
+
+/// channel をブラシで塗れるか。法線を直接描く方法は #109 で決めるので、それまでは塗れない（ADR-070）
+[[nodiscard]] bool isPaintableChannel(Channel channel) noexcept;
+
+/// 1 回のストロークで 1 つのチャンネルに塗る値
+struct ChannelPaint
+{
+    Channel channel = Channel::BaseColor;
+    /// 塗る値。ベースカラーは rgb にリニアの色、ほかは rgb のどれにも同じ値（a は使わない）
+    glm::vec4 value{0.0F};
+};
+
+/// channels で選んでいて塗れるチャンネルと、その値（kChannels の順）。color はベースカラーの色（リニア）
+[[nodiscard]] std::vector<ChannelPaint> channelPaints(const PaintChannels& channels,
+                                                      const glm::vec3& color);
+
+/// 選択と値を整える（塗れないチャンネルの選択を外し、値を 0〜1 に収める。NaN は既定値にする）
+[[nodiscard]] PaintChannels clampPaintChannels(const PaintChannels& channels) noexcept;
 
 /// ブラシの設定
 struct Brush
@@ -34,6 +74,8 @@ struct Brush
     float opacity = kDefaultBrushOpacity;
     /// 硬さ（0〜1）。円の中で濃さが落ち始める位置（半径に対する割合）。1 なら縁まで同じ濃さ
     float hardness = kDefaultBrushHardness;
+    /// 塗るチャンネルと値
+    PaintChannels channels{};
 };
 
 /// radius を範囲に収める
@@ -97,6 +139,8 @@ struct StrokeFrame
     glm::vec3 color{0.0F};
     float opacity = kDefaultBrushOpacity;
     float hardness = kDefaultBrushHardness;
+    /// 塗るチャンネルと値（ストロークの間は変えない）
+    PaintChannels channels{};
 };
 
 } // namespace ppa3d::core

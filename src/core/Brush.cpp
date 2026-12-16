@@ -1,11 +1,17 @@
 #include "core/Brush.h"
 
+#include "core/Channel.h"
+
 #include <glm/common.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace ppa3d::core {
 
@@ -34,6 +40,39 @@ float clampBrushOpacity(float opacity) noexcept
 float clampBrushHardness(float hardness) noexcept
 {
     return clampUnit(hardness, kDefaultBrushHardness);
+}
+
+bool isPaintableChannel(Channel channel) noexcept
+{
+    return channel != Channel::Normal;
+}
+
+std::vector<ChannelPaint> channelPaints(const PaintChannels& channels, const glm::vec3& color)
+{
+    std::vector<ChannelPaint> paints;
+    for (const Channel channel : kChannels) {
+        const std::size_t index = channelIndex(channel);
+        if (!channels.enabled.at(index) || !isPaintableChannel(channel)) {
+            continue;
+        }
+        const glm::vec4 value = channel == Channel::BaseColor
+                                    ? glm::vec4(color, 1.0F)
+                                    : glm::vec4(glm::vec3(channels.values.at(index)), 1.0F);
+        paints.push_back(ChannelPaint{.channel = channel, .value = value});
+    }
+    return paints;
+}
+
+PaintChannels clampPaintChannels(const PaintChannels& channels) noexcept
+{
+    const PaintChannels defaults;
+    PaintChannels clamped;
+    for (const Channel channel : kChannels) {
+        const std::size_t index = channelIndex(channel);
+        clamped.enabled.at(index) = channels.enabled.at(index) && isPaintableChannel(channel);
+        clamped.values.at(index) = clampUnit(channels.values.at(index), defaults.values.at(index));
+    }
+    return clamped;
 }
 
 float brushFalloff(float distance, float radius, float hardness) noexcept

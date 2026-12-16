@@ -11,6 +11,7 @@
 
 #include <glm/vec4.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -34,6 +35,21 @@ using ppa3d::core::prepareStrokeLayers;
 using ppa3d::core::StrokeCommand;
 using ppa3d::core::StrokeLayer;
 using ppa3d::core::TextureResolution;
+
+/// ベースカラーだけを塗るストローク
+constexpr std::array kBaseColorOnly{Channel::BaseColor};
+
+/// layer に確保してあるチャンネル（kChannels の順）
+std::vector<Channel> allocatedChannels(const Layer& layer)
+{
+    std::vector<Channel> channels;
+    for (const Channel channel : ppa3d::core::kChannels) {
+        if (layer.isAllocated(channel)) {
+            channels.push_back(channel);
+        }
+    }
+    return channels;
+}
 
 /// テクスチャセット 1 つの小さなドキュメント
 Document makeDocument()
@@ -395,7 +411,7 @@ TEST(StrokeCommandTest, PrepareAllocatesOnlyTheTargetTextureSet)
     const LayerId body = document.textureSets().at(0).activeLayer;
     const LayerId head = document.textureSets().at(1).activeLayer;
 
-    const std::vector<StrokeLayer> first = prepareStrokeLayers(document);
+    const std::vector<StrokeLayer> first = prepareStrokeLayers(document, kBaseColorOnly);
     ASSERT_EQ(first.size(), 1U);
     EXPECT_EQ(first.at(0).layer, head);
     EXPECT_EQ(first.at(0).allocatedChannels, std::vector<Channel>{Channel::BaseColor});
@@ -403,16 +419,43 @@ TEST(StrokeCommandTest, PrepareAllocatesOnlyTheTargetTextureSet)
     EXPECT_FALSE(document.findLayer(body)->isAllocated(Channel::BaseColor));
 
     // 2 回目は確保済みなので、新しく確保したチャンネルは無い
-    const std::vector<StrokeLayer> second = prepareStrokeLayers(document);
+    const std::vector<StrokeLayer> second = prepareStrokeLayers(document, kBaseColorOnly);
     ASSERT_EQ(second.size(), 1U);
     EXPECT_TRUE(second.at(0).allocatedChannels.empty());
+}
+
+TEST(StrokeCommandTest, PrepareAllocatesOnlyTheSelectedChannels)
+{
+    Document document = makeDocument();
+    const LayerId layer = activeLayer(document).id();
+    constexpr std::array kSelected{Channel::Roughness, Channel::Height};
+    const std::vector<StrokeLayer> layers = prepareStrokeLayers(document, kSelected);
+    ASSERT_EQ(layers.size(), 1U);
+    EXPECT_EQ(layers.at(0).layer, layer);
+    EXPECT_EQ(layers.at(0).allocatedChannels,
+              (std::vector<Channel>{Channel::Roughness, Channel::Height}));
+    EXPECT_EQ(allocatedChannels(activeLayer(document)), layers.at(0).allocatedChannels);
+
+    // 取り消すと、このストロークで確保したチャンネルを手放し、やり直すと確保し直す
+    StrokeCommand command(layers, nullptr);
+    command.undo(document);
+    EXPECT_TRUE(allocatedChannels(activeLayer(document)).empty());
+    command.redo(document);
+    EXPECT_EQ(allocatedChannels(activeLayer(document)), layers.at(0).allocatedChannels);
+}
+
+TEST(StrokeCommandTest, PrepareWithoutChannelsPaintsNothing)
+{
+    Document document = makeDocument();
+    EXPECT_TRUE(prepareStrokeLayers(document, {}).empty());
+    EXPECT_TRUE(allocatedChannels(activeLayer(document)).empty());
 }
 
 TEST(StrokeCommandTest, PrepareSkipsALockedLayer)
 {
     Document document = makeDocument();
     activeLayer(document).setLocked(true);
-    EXPECT_TRUE(prepareStrokeLayers(document).empty());
+    EXPECT_TRUE(prepareStrokeLayers(document, kBaseColorOnly).empty());
     EXPECT_FALSE(activeLayer(document).isAllocated(Channel::BaseColor));
 }
 
