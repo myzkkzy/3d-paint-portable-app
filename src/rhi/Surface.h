@@ -6,6 +6,7 @@
 
 #include "core/Brush.h"
 #include "core/Camera.h"
+#include "core/Channel.h"
 #include "rhi/Types.h"
 
 #include <chrono>
@@ -36,6 +37,8 @@ struct FrameDesc
     std::optional<core::BrushCursor> brushCursor;
     /// このフレームで塗るストローク（#82、ADR-044）。塗らなければ空
     std::optional<core::StrokeFrame> stroke;
+    /// 1 チャンネルだけを表示するなら、そのチャンネル（#105、ADR-071）。空ならマテリアルの表示
+    std::optional<core::Channel> displayChannel;
     /// GPU の処理を測るフレームに付ける番号（#87）。結果は takeFrameTimings で受け取る。測らなければ空
     std::optional<std::uint64_t> timingId;
 };

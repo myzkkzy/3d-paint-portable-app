@@ -2,6 +2,7 @@
 
 #include "app/AutosaveStore.h"
 #include "app/BrushPanel.h"
+#include "app/ChannelViewMenu.h"
 #include "app/ExportNames.h"
 #include "app/GpuMemory.h"
 #include "app/LayerPanel.h"
@@ -671,6 +672,17 @@ void MainWindow::createMenus()
     QAction* frame_action = view_menu->addAction(tr("&Frame All"));
     frame_action->setShortcut(QKeySequence(Qt::Key_F));
     connect(frame_action, &QAction::triggered, m_viewport, &viewport::ViewportWidget::frameScene);
+    // 1 チャンネルだけの表示（#105、F-27、ADR-071）
+    auto* channel_menu = new ChannelViewMenu(view_menu);
+    view_menu->addMenu(channel_menu);
+    connect(channel_menu,
+            &ChannelViewMenu::channelChanged,
+            this,
+            [this](std::optional<core::Channel> channel) {
+                m_viewport->setDisplayChannel(channel);
+                m_channelLabel->setText(ChannelViewMenu::statusText(channel));
+                m_channelLabel->setVisible(channel.has_value());
+            });
     view_menu->addSeparator();
     view_menu->addAction(m_brushDock->toggleViewAction()); // 閉じたパネルを出し直せるように
     view_menu->addAction(m_layerDock->toggleViewAction());
@@ -2094,6 +2106,11 @@ void MainWindow::createStatusBar()
     // GPU メモリの使用量（#102）。GPU 名の左に出す
     m_gpuMemoryLabel = new QLabel(this);
     m_gpuMemoryLabel->setObjectName("gpuMemory");
+    // 1 チャンネルだけを表示しているときの表示の名前（#105）。マテリアルの表示では隠す
+    m_channelLabel = new QLabel(this);
+    m_channelLabel->setObjectName("displayChannel");
+    m_channelLabel->setVisible(false);
+    statusBar()->addPermanentWidget(m_channelLabel);
     statusBar()->addPermanentWidget(m_gpuMemoryLabel);
     statusBar()->addPermanentWidget(m_gpuLabel);
     statusBar()->showMessage(tr("Ready"));

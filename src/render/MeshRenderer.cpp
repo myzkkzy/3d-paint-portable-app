@@ -50,8 +50,10 @@ struct FrameUniforms
     glm::vec4 lightIntensity{0.0F};
     /// ブラシカーソル（#80、ADR-042。物理ピクセル）。xy：中心、z：半径、w：線の太さ（0 なら描かない）
     glm::vec4 brushCursor{0.0F};
+    /// x：表示（0 ならマテリアル、1 以上なら core::Channel の値 + 1 のチャンネルだけ。#105、ADR-071）
+    glm::vec4 display{0.0F};
 };
-static_assert(sizeof(FrameUniforms) == sizeof(glm::mat4) + (sizeof(glm::vec4) * 3));
+static_assert(sizeof(FrameUniforms) == sizeof(glm::mat4) + (sizeof(glm::vec4) * 4));
 
 /// カーソルを UBO の形にする（無ければ線の太さ 0 で、描かない）
 glm::vec4 brushCursorUniform(const std::optional<core::BrushCursor>& cursor) noexcept
@@ -60,6 +62,13 @@ glm::vec4 brushCursorUniform(const std::optional<core::BrushCursor>& cursor) noe
         return glm::vec4(0.0F);
     }
     return {cursor->center, cursor->radius, cursor->lineWidth};
+}
+
+/// 表示を UBO の形にする（mesh.frag の kDisplayMaterial など）
+glm::vec4 displayUniform(const std::optional<core::Channel>& channel) noexcept
+{
+    const float code = channel ? static_cast<float>(core::channelIndex(*channel) + 1) : 0.0F;
+    return {code, 0.0F, 0.0F, 0.0F};
 }
 
 /// 位置（binding 0）・法線（binding 1）・UV（binding 2）は別のバッファで渡す（core::Mesh と同じ持ち方。ADR-026）
@@ -445,7 +454,8 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
                                                              lighting.diffuse,
                                                              0.0F,
                                                              0.0F),
-                                 .brushCursor = brushCursorUniform(frame.brushCursor)};
+                                 .brushCursor = brushCursorUniform(frame.brushCursor),
+                                 .display = displayUniform(frame.displayChannel)};
     if (!m_device->writeBuffer(m_frameBuffers.at(frame.frameIndex),
                                std::as_bytes(std::span(&uniforms, 1)),
                                0)) {

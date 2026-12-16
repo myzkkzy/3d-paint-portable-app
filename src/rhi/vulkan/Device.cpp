@@ -193,6 +193,7 @@ std::optional<VkFormat> findDepthFormat(VkPhysicalDevice device)
 }
 
 /// ペイントのレイヤーのテクスチャの形式（ADR-012、ADR-069）。どれも描き込み・混ぜ方・サンプリング・コピーに使う。
+///   チャンネルごとの合成（ADR-071）は同じ形式でミップマップを縮小コピーで作るので、blit にも使う。
 ///   RG8 と RG16 は Vulkan の必須の機能ではないので、GPU を選ぶときに確かめる
 constexpr std::array kPaintFormats{
     VK_FORMAT_R8G8_UNORM,
@@ -209,7 +210,9 @@ std::string unsupportedPaintFormat(VkPhysicalDevice device)
                                                | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                                | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
                                                | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT
-                                               | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+                                               | VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+                                               | VK_FORMAT_FEATURE_BLIT_SRC_BIT
+                                               | VK_FORMAT_FEATURE_BLIT_DST_BIT;
     for (const VkFormat format : kPaintFormats) {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(device, format, &properties);

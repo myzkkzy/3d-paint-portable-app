@@ -6,12 +6,15 @@
 #   2. ベースカラーを外し、ラフネスだけを選んで（値 75%）縦に塗る → 2-roughness.3dppa
 #   3. Ctrl+Z で取り消す                                         → 3-undone.3dppa
 #   4. Ctrl+Y でやり直す                                         → 4-redone.3dppa
+#   5. 「表示 > チャンネル > ラフネス」に切り替え、画面を撮る（#105）  → roughness-view.png
 # 保存したファイルのレイヤー画像を読み、次を確かめる。
 #   - ベースカラーは 1 の横のストロークで塗られ、1〜4 のファイルではまったく同じ
 #     （2 の縦のストロークは、ベースカラーが透明な所も通るが、色を変えない）
 #   - 2 と 4 のラフネスは、塗った所が選んだ値（75% → 191）で、2 と 4 は同じ画素
 #   - 3 のラフネスは、どこにも塗られていない
 #   - メタリック・高さは、どのファイルにも塗られていない
+#   - ラフネスだけの表示で、縦のストロークの所は選んだ値（191）の灰色、塗っていない所は既定（0.5 → 128）の
+#     灰色に見え、ステータスバーに "Channel: Roughness" が出る。マテリアルに戻すと消える
 #   - この起動の分のログに、警告・エラー（Validation Layer を含む）が無い
 #
 # チャンネルの選択と値は UI Automation で部品の名前から操作する（座標を使わない）。
@@ -46,6 +49,7 @@ New-Item -ItemType Directory -Force $OutDir | Out-Null
 $outPath = (Resolve-Path $OutDir).Path
 
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -AssemblyName System.IO.Compression
 Add-Type @'
@@ -74,6 +78,14 @@ public static class Ppa3dCheck {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hwnd, EnumProc proc, IntPtr param);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT rect, int size);
+
+    // 影を除いたウィンドウの枠（DWM の拡張フレーム）
+    public static RECT Bounds(IntPtr hwnd) {
+        RECT rect;
+        DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(RECT)));
+        return rect;
+    }
 
     public static uint ProcessOf(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
     public static uint ProcessAt(int x, int y) { POINT p; p.X = x; p.Y = y; return ProcessOf(WindowFromPoint(p)); }
@@ -307,6 +319,43 @@ function Test-SameImage($A, $B) {
     return [System.Linq.Enumerable]::SequenceEqual([int[]]$A.Samples, [int[]]$B.Samples)
 }
 
+# ステータスバーの表示のチャンネルの文字（隠れていれば空）
+function Get-StatusChannel {
+    try { $label = Find-Control 'displayChannel' } catch { return '' } # 隠れた部品は UI Automation に出ないことがある
+    if ($label.Current.IsOffscreen) { return '' }
+    return $label.Current.Name
+}
+
+# 画面の (x, y) の画素の灰色の値（R・G・B の平均。0〜255）。カーソルの輪が写らないよう、ほかの所へ動かしてから読む
+function Get-ScreenGray([int]$X, [int]$Y) {
+    if ([Ppa3dCheck]::ProcessAt($X, $Y) -ne $script:appPid) { throw "Another window is at ($X, $Y)" }
+    $bitmap = New-Object System.Drawing.Bitmap 1, 1
+    try {
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $graphics.CopyFromScreen($X, $Y, 0, 0, $bitmap.Size)
+        $graphics.Dispose()
+        $color = $bitmap.GetPixel(0, 0)
+        if ([Math]::Max([Math]::Abs($color.R - $color.G), [Math]::Abs($color.G - $color.B)) -gt 2) {
+            Write-Host "     pixel ($X, $Y) is not gray: $color"
+        }
+        return [int](($color.R + $color.G + $color.B) / 3)
+    } finally { $bitmap.Dispose() }
+}
+
+# アプリのウィンドウの範囲を画面から撮る（前面にあることを確かめてから）
+function Save-WindowShot([string]$Name) {
+    Assert-AppInFront
+    $rect = [Ppa3dCheck]::Bounds($script:window)
+    $bitmap = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+    try {
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+        $graphics.Dispose()
+        $bitmap.Save((Join-Path $outPath $Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+    Write-Host "saved $Name"
+}
+
 $savedSettings = if (Test-Path $settings) { [System.IO.File]::ReadAllBytes($settings) } else { $null }
 $savedPath = $env:PATH
 $script:process = $null
@@ -362,6 +411,22 @@ try {
     Save-ProjectAs '3-undone.3dppa'
     Send-Keys '^y' 1500
     Save-ProjectAs '4-redone.3dppa'
+
+    # 5. ラフネスだけの表示（アクセラレータで 表示 > チャンネル > ラフネス）
+    Send-Keys '%v' 300
+    Send-Keys 'c' 300
+    Send-Keys 'r' 1500
+    Expect 'Status bar shows the roughness view' ((Get-StatusChannel) -eq 'Channel: Roughness') "(got '$(Get-StatusChannel)')"
+    $expected = [Math]::Round($RoughnessPercent / 100.0 * 255.0)
+    $painted = Get-ScreenGray $cx ($cy + [int]($reach / 2))
+    $unpainted = Get-ScreenGray ($cx + [int]($reach / 2)) $cy
+    Expect "Painted roughness looks $expected gray" ([Math]::Abs($painted - $expected) -le 2) "(got $painted)"
+    Expect 'Unpainted roughness looks 128 gray' ([Math]::Abs($unpainted - 128) -le 2) "(got $unpainted)"
+    Save-WindowShot 'roughness-view.png'
+    Send-Keys '%v' 300
+    Send-Keys 'c' 300
+    Send-Keys 'm' 1000
+    Expect 'Material view hides the channel name' ((Get-StatusChannel) -eq '') "(got '$(Get-StatusChannel)')"
 } finally {
     $env:PATH = $savedPath
     if ($script:process -and -not $script:process.HasExited) {

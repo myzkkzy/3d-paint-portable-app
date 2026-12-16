@@ -3,7 +3,8 @@
 // モデル（core::Model）を、カメラ・深度テスト・簡単なライティングで描く（#31、#34、ADR-025、ADR-028）
 //   rhi の抽象（rhi::Device・rhi::CommandList）だけで描く（#36、ADR-030）。
 //   カメラの行列とライティングはフレームごとの UBO（set 0、binding 0）で渡す。
-//   色は、マテリアルごとの合成のテクスチャ（set 1、binding 0。PaintTextures。#81、ADR-043）を UV で読む。
+//   色は、マテリアルごとの合成のテクスチャ（set 1、binding 0〜4 にチャンネルごと。PaintTextures。#81、ADR-043）を
+//   UV で読む。1 チャンネルだけの表示（#105、ADR-071）では、陰を付けずにそのチャンネルの値を出す。
 
 #include "core/Brush.h"
 #include "core/Mesh.h"

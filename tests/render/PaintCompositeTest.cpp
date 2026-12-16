@@ -238,6 +238,32 @@ public:
         return m_offscreen->render(*m_mesh, kBackground, camera);
     }
 
+    /// 1 チャンネルだけの表示で描く（#105）
+    [[nodiscard]] Image renderChannel(Channel channel)
+    {
+        return m_offscreen
+            ->render(*m_mesh, kBackground, Camera{}, std::nullopt, std::nullopt, channel);
+    }
+
+    /// 1 フレーム描いて合成し、テクスチャセット 0 の channel の合成のテクスチャを読む（#105）。
+    /// rgba にはテクスチャの形式のままのバイト列が入る
+    [[nodiscard]] std::optional<Image> readChannelComposite(Channel channel)
+    {
+        static_cast<void>(render());
+        auto& paint = m_mesh->paintTextures();
+        ppa3d::render::LayerRead read = paint.pollChannelComposite(0, channel);
+        while (read.status == ppa3d::rhi::ReadbackStatus::Pending) {
+            std::this_thread::yield();
+            read = paint.pollChannelComposite(0, channel);
+        }
+        if (read.status != ppa3d::rhi::ReadbackStatus::Ready) {
+            return std::nullopt;
+        }
+        return Image{.width = read.image.width,
+                     .height = read.image.height,
+                     .rgba = std::move(read.image.pixels)};
+    }
+
     [[nodiscard]] std::string gpuName() const { return m_device->gpu().name; }
 
     /// 1 フレーム描いて合成し、書き出しと同じく合成のテクスチャ（テクスチャセット 0）を読み戻す
@@ -1004,5 +1030,216 @@ TEST(PaintCompositeTest, MergingValueChannelsUsesTheBlendMode)
     const glm::vec2 metallic_value = centerValue(metallic.value_or(Image{}), Channel::Metallic);
     EXPECT_NEAR(metallic_value.x, 1.0F, 1.0F / 255.0F);
     EXPECT_NEAR(metallic_value.y, kQuarter, 1.0F / 255.0F);
+    EXPECT_TRUE(scene.finish());
+}
+
+namespace {
+
+/// 合成の値の比較の余裕。8bit は 1 段と GPU ごとの丸め、16bit はそれより細かい
+constexpr float kValueTolerance8 = 2.0F / 255.0F;
+constexpr float kValueTolerance16 = 1.0F / 1024.0F;
+
+/// 読み戻した RGBA8（UNORM）の中央のテクセルの成分（0〜255）
+std::array<int, 4> centerBytes(const Image& image)
+{
+    const std::size_t offset = ((static_cast<std::size_t>(image.height / 2) * image.width)
+                                + (image.width / 2))
+                               * kBytesPerTexel;
+    return {image.rgba.at(offset),
+            image.rgba.at(offset + 1),
+            image.rgba.at(offset + 2),
+            image.rgba.at(offset + 3)};
+}
+
+/// ドキュメントのテクスチャセット 0 のベースの値を変える（setDocument の前に呼ぶ）
+void setBaseValue(Document& document, Channel channel, const glm::vec4& value)
+{
+    document.textureSets().front().baseValues.at(ppa3d::core::channelIndex(channel)) = value;
+}
+
+} // namespace
+
+TEST(PaintCompositeTest, ChannelCompositesStayOneTexelUntilALayerHasTheChannel)
+{
+    // チャンネルごとの合成（#105、ADR-071）。ベースカラー以外は、どのレイヤーも確保していなければ
+    // ベースの値の 1×1 のまま（オンボード GPU のメモリを使わない）。確保したら、ドキュメントの大きさで作り直す
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    const std::optional<Image> base_color = scene.readChannelComposite(Channel::BaseColor);
+    ASSERT_TRUE(base_color.has_value());
+    EXPECT_EQ(base_color.value_or(Image{}).width, kDocumentSize);
+
+    const std::optional<Image> roughness = scene.readChannelComposite(Channel::Roughness);
+    ASSERT_TRUE(roughness.has_value());
+    EXPECT_EQ(roughness.value_or(Image{}).width, 1U);
+    constexpr float kMiddle = 0.5F; // 既定のラフネスと高さ（ADR-039）
+    EXPECT_NEAR(centerValue(roughness.value_or(Image{}), Channel::Roughness).x,
+                kMiddle,
+                kValueTolerance8);
+    const std::optional<Image> height = scene.readChannelComposite(Channel::Height);
+    ASSERT_TRUE(height.has_value());
+    EXPECT_EQ(height.value_or(Image{}).width, 1U);
+    EXPECT_NEAR(centerValue(height.value_or(Image{}), Channel::Height).x,
+                kMiddle,
+                kValueTolerance16);
+    // 平らな法線 (0.5, 0.5, 1)
+    const std::optional<Image> normal = scene.readChannelComposite(Channel::Normal);
+    ASSERT_TRUE(normal.has_value());
+    EXPECT_EQ(normal.value_or(Image{}).width, 1U);
+    const std::array<int, 4> flat = centerBytes(normal.value_or(Image{}));
+    EXPECT_NEAR(flat.at(0), 128, 1);
+    EXPECT_NEAR(flat.at(1), 128, 1);
+    EXPECT_EQ(flat.at(2), kFull);
+
+    constexpr float kRoughness = 0.3F;
+    ASSERT_TRUE(scene.fillLayer(document,
+                                0,
+                                valueTexels8({.value = kRoughness, .alpha = 1.0F}),
+                                Channel::Roughness));
+    const std::optional<Image> grown = scene.readChannelComposite(Channel::Roughness);
+    ASSERT_TRUE(grown.has_value());
+    EXPECT_EQ(grown.value_or(Image{}).width, kDocumentSize);
+    EXPECT_NEAR(centerValue(grown.value_or(Image{}), Channel::Roughness).x,
+                kRoughness,
+                kValueTolerance8);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, ValueChannelsAreCompositedWithOpacityAndBlendMode)
+{
+    // ラフネス（RG8）と高さ（RG16）も、ベースの値から始めてレイヤーの値を不透明度で重ねる（ADR-071）。
+    // 下：値 0.2・不透明度 0.6、上：値 0.9・不透明度 0.8・レイヤーの不透明度 0.5。
+    // 上を乗算にしてから通常に戻す。隠したレイヤーのメタリックは重ねない
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    constexpr float kBaseRoughness = 0.25F;
+    setBaseValue(document, Channel::Roughness, glm::vec4(kBaseRoughness, 0.0F, 0.0F, 1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr float kLowerValue = 0.2F;
+    constexpr float kLowerAlpha = 0.6F;
+    constexpr float kUpperValue = 0.9F;
+    constexpr float kUpperAlpha = 0.8F;
+    constexpr float kHalf = 0.5F;
+    for (const std::size_t index : {std::size_t{0}, std::size_t{1}}) {
+        const ValueTexel texel = index == 0
+                                     ? ValueTexel{.value = kLowerValue, .alpha = kLowerAlpha}
+                                     : ValueTexel{.value = kUpperValue, .alpha = kUpperAlpha};
+        if (index == 1) {
+            static_cast<void>(document.addLayer(0, "Upper", 1));
+        }
+        ASSERT_TRUE(scene.fillLayer(document, index, valueTexels8(texel), Channel::Roughness));
+        ASSERT_TRUE(scene.fillLayer(document, index, valueTexels16(texel), Channel::Height));
+    }
+    const ppa3d::core::LayerId hidden = document.addLayer(0, "Hidden", 2);
+    ASSERT_TRUE(scene.fillLayer(document, 2, valueTexels8({.value = 1.0F}), Channel::Metallic));
+    document.findLayer(hidden)->setVisible(false);
+    // レイヤーを足すと並びが動くので、足し終えてから参照を取る
+    ppa3d::core::Layer& upper = document.textureSets().front().layers.at(1);
+    upper.setOpacity(kHalf);
+    // レイヤーの重ね方は、ラフネスにも高さにも効く
+    upper.setBlendMode(ppa3d::core::BlendMode::Multiply);
+    scene.mesh().paintTextures().markDirty(0);
+
+    const float upper_alpha = kUpperAlpha * kHalf;
+    const float lower_roughness = (kLowerValue * kLowerAlpha)
+                                  + (kBaseRoughness * (1.0F - kLowerAlpha));
+    const float multiplied_roughness = lower_roughness
+                                       * ((1.0F - upper_alpha) + (kUpperValue * upper_alpha));
+    const std::optional<Image> roughness = scene.readChannelComposite(Channel::Roughness);
+    ASSERT_TRUE(roughness.has_value());
+    EXPECT_NEAR(centerValue(roughness.value_or(Image{}), Channel::Roughness).x,
+                multiplied_roughness,
+                kValueTolerance8);
+    constexpr float kBaseHeight = 0.5F;
+    const float lower_height = (kLowerValue * kLowerAlpha) + (kBaseHeight * (1.0F - kLowerAlpha));
+    const std::optional<Image> height = scene.readChannelComposite(Channel::Height);
+    ASSERT_TRUE(height.has_value());
+    EXPECT_NEAR(centerValue(height.value_or(Image{}), Channel::Height).x,
+                lower_height * ((1.0F - upper_alpha) + (kUpperValue * upper_alpha)),
+                kValueTolerance16);
+
+    // 通常に戻すと、source-over の式になる
+    upper.setBlendMode(ppa3d::core::BlendMode::Normal);
+    scene.mesh().paintTextures().markDirty(0);
+    const std::optional<Image> normal_blend = scene.readChannelComposite(Channel::Roughness);
+    ASSERT_TRUE(normal_blend.has_value());
+    EXPECT_NEAR(centerValue(normal_blend.value_or(Image{}), Channel::Roughness).x,
+                (kUpperValue * upper_alpha) + (lower_roughness * (1.0F - upper_alpha)),
+                kValueTolerance8);
+
+    // 隠したレイヤーにしかないメタリックは、ベースの値（0）のまま
+    const std::optional<Image> metallic = scene.readChannelComposite(Channel::Metallic);
+    ASSERT_TRUE(metallic.has_value());
+    EXPECT_NEAR(centerValue(metallic.value_or(Image{}), Channel::Metallic).x,
+                0.0F,
+                kValueTolerance8);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, OverlayWorksOnValueChannels)
+{
+    // オーバーレイは、直前までの合成結果をチャンネルの形式で写して読む（ADR-056、ADR-071）。
+    // 下が 0.25（< 0.5）なので 2sd：2 × 0.6 × 0.25 = 0.3
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    constexpr float kBase = 0.25F;
+    setBaseValue(document, Channel::Roughness, glm::vec4(kBase, 0.0F, 0.0F, 1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr float kValue = 0.6F;
+    ASSERT_TRUE(scene.fillLayer(document, 0, valueTexels8({.value = kValue}), Channel::Roughness));
+    document.textureSets().front().layers.front().setBlendMode(ppa3d::core::BlendMode::Overlay);
+    scene.mesh().paintTextures().markDirty(0);
+    const std::optional<Image> roughness = scene.readChannelComposite(Channel::Roughness);
+    ASSERT_TRUE(roughness.has_value());
+    EXPECT_NEAR(centerValue(roughness.value_or(Image{}), Channel::Roughness).x,
+                2.0F * kValue * kBase,
+                kValueTolerance8);
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, NormalsAreCompositedWithTheNormalBlend)
+{
+    // 法線は、レイヤーの重ね方にかかわらず通常で重ねる（専用の式は #109。ADR-013、ADR-071）
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr Texel kTilted{.red = 200, .green = 100, .blue = kFull};
+    ASSERT_TRUE(scene.fillLayer(document, 0, solidTexels(kTilted), Channel::Normal));
+    document.textureSets().front().layers.front().setBlendMode(ppa3d::core::BlendMode::Multiply);
+    scene.mesh().paintTextures().markDirty(0);
+    const std::optional<Image> normal = scene.readChannelComposite(Channel::Normal);
+    ASSERT_TRUE(normal.has_value());
+    EXPECT_EQ(centerBytes(normal.value_or(Image{})),
+              (std::array<int, 4>{kTilted.red, kTilted.green, kTilted.blue, kFull}));
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, SingleChannelViewsShowTheStoredValues)
+{
+    // 1 チャンネルの表示（#105、F-27、ADR-071）は陰を付けず、テクスチャの値がそのまま画面の値になる。
+    // ラフネス 0.4 は 102 の灰色、平らな法線は (128, 128, 255)、ベースカラーは陰の無い色
+    PaintScene scene;
+    constexpr float kDark = 0.25F;
+    Document document = makeDocument(glm::vec4(kDark, kDark, kDark, 1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    constexpr float kRoughness = 0.4F;
+    ASSERT_TRUE(
+        scene.fillLayer(document, 0, valueTexels8({.value = kRoughness}), Channel::Roughness));
+
+    constexpr int kRoughnessByte = 102; // 0.4 × 255
+    const std::array<int, 4> roughness = centerBytes(scene.renderChannel(Channel::Roughness));
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_NEAR(roughness.at(i), kRoughnessByte, 1) << "component " << i;
+    }
+    const std::array<int, 4> metallic = centerBytes(scene.renderChannel(Channel::Metallic));
+    EXPECT_EQ(metallic.at(0), 0);
+    const std::array<int, 4> normal = centerBytes(scene.renderChannel(Channel::Normal));
+    EXPECT_NEAR(normal.at(0), 128, 2);
+    EXPECT_NEAR(normal.at(1), 128, 2);
+    EXPECT_EQ(normal.at(2), kFull);
+    const std::array<int, 4> height = centerBytes(scene.renderChannel(Channel::Height));
+    EXPECT_NEAR(height.at(0), 128, 2);
+    EXPECT_TRUE(centerIsNear(scene.renderChannel(Channel::BaseColor), 2, glm::vec3(kDark)));
     EXPECT_TRUE(scene.finish());
 }

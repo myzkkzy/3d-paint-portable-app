@@ -9,6 +9,8 @@ qt_add_executable(
     StartupOptions.cpp
     BrushPanel.h
     BrushPanel.cpp
+    ChannelViewMenu.h
+    ChannelViewMenu.cpp
     ColorPicker.h
     ColorPicker.cpp
     ExportNames.h

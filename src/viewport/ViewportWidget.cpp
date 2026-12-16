@@ -275,6 +275,12 @@ void ViewportWidget::setBrush(const core::Brush& brush)
     update();
 }
 
+void ViewportWidget::setDisplayChannel(std::optional<core::Channel> channel)
+{
+    m_displayChannel = channel;
+    update();
+}
+
 void ViewportWidget::setPaintEnabled(bool enabled)
 {
     m_paintEnabled = enabled;
@@ -500,6 +506,7 @@ void ViewportWidget::renderFrame()
     }
     frame.camera = m_camera.camera();
     frame.brushCursor = brushCursor();
+    frame.displayChannel = m_displayChannel;
     // 描けなかったフレーム（最小化など）のストロークは捨てる。始めを捨てたストロークは render が塗らない
     frame.stroke = std::exchange(m_pendingStroke, std::nullopt);
 

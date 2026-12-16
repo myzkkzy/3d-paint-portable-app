@@ -1,7 +1,10 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 // メッシュ（#34、#81、ADR-028、ADR-043）。平行光源＋環境光の拡散反射（Lambert）で、
 //   マテリアルの合成のテクスチャ（ペイントしたベースカラー）の色に陰を付ける
 //   計算はリニアで行い、swapchain の sRGB 形式が書き込み時に sRGB に戻す（ADR-012）
+//   1 チャンネルの表示（#105、ADR-071）では陰を付けず、テクスチャに入っている値をそのまま画面の値にする
+//   （ラフネス 0.5 は 128 の灰色、法線は法線マップの色）
 //   ブラシカーソル（#80、ADR-042）：画面上の円（ブラシが当たる範囲。ADR-009）の輪を、モデルの表面にだけ重ねる
 
 layout(set = 0, binding = 0) uniform FrameUniforms
@@ -11,12 +14,29 @@ layout(set = 0, binding = 0) uniform FrameUniforms
     vec4 lightIntensity;
     // ブラシカーソル（物理ピクセル。左上が原点）。xy：中心、z：半径、w：線の太さ（0 なら描かない）
     vec4 brushCursor;
+    // x：表示（0 ならマテリアル、1〜5 なら core::Channel の値 + 1 のチャンネルだけ）
+    vec4 display;
 }
 frame;
 
-// 描く区分（Submesh）のマテリアルの合成のテクスチャ（render/PaintTextures.h）。
-//   sRGB の形式なので、読むとリニアになる（ADR-012）。マテリアルの基本色は合成の始めに入っているので、ここでは掛けない
+#include "color.glsl"
+
+// 描く区分（Submesh）のマテリアルの、チャンネルごとの合成のテクスチャ（render/PaintTextures.h。core::Channel の順）。
+//   ベースカラーは sRGB の形式なので、読むとリニアになる（ADR-012）。マテリアルの基本色は合成の始めに入っているので、
+//   ここでは掛けない。ラフネス・メタリック・高さは R に値がある。法線は 0〜1 に詰めた向き
 layout(set = 1, binding = 0) uniform sampler2D base_color_texture;
+layout(set = 1, binding = 1) uniform sampler2D roughness_texture;
+layout(set = 1, binding = 2) uniform sampler2D metallic_texture;
+layout(set = 1, binding = 3) uniform sampler2D height_texture;
+layout(set = 1, binding = 4) uniform sampler2D normal_texture;
+
+// frame.display.x の値
+const int kDisplayMaterial = 0;
+const int kDisplayBaseColor = 1;
+const int kDisplayRoughness = 2;
+const int kDisplayMetallic = 3;
+const int kDisplayHeight = 4;
+const int kDisplayNormal = 5;
 
 layout(location = 0) in vec3 in_normal;
 layout(location = 1) in vec2 in_uv;
@@ -48,8 +68,33 @@ vec3 drawBrushCursor(vec3 color)
     return mix(color, kCursorLineColor, line);
 }
 
+// 1 チャンネルだけの表示の色（リニア）。テクスチャの値が、そのまま画面の値になるようにする
+vec3 channelColor(int display)
+{
+    if (display == kDisplayBaseColor) {
+        return texture(base_color_texture, in_uv).rgb;
+    }
+    if (display == kDisplayNormal) {
+        return srgbToLinear(texture(normal_texture, in_uv).rgb);
+    }
+    float value = 0.0;
+    if (display == kDisplayRoughness) {
+        value = texture(roughness_texture, in_uv).r;
+    } else if (display == kDisplayMetallic) {
+        value = texture(metallic_texture, in_uv).r;
+    } else {
+        value = texture(height_texture, in_uv).r;
+    }
+    return vec3(srgbToLinear(value));
+}
+
 void main()
 {
+    const int display = int(frame.display.x + 0.5);
+    if (display != kDisplayMaterial) {
+        out_color = vec4(drawBrushCursor(channelColor(display)), 1.0);
+        return;
+    }
     // 補間で長さが 1 でなくなるので正規化する。裏から見ている面（背面カリングを切ったとき）は法線を返す
     vec3 normal = normalize(in_normal);
     if (!gl_FrontFacing) {

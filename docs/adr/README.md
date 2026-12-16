@@ -78,6 +78,7 @@
 | [068](068-png16-libpng.md) | 16bit の PNG は libpng で書き、libpng を呼ぶのは C のファイルの中だけにする | 承認 |
 | [069](069-channel-coverage.md) | ラフネス・メタリック・高さのレイヤーは値と不透明度を持つ形式（RG8・RG16）にする | 承認 |
 | [070](070-paint-channel-selection.md) | ストロークで塗るチャンネルは、いくつでも同時に選べるようにする | 承認 |
+| [071](071-channel-composites-and-view.md) | 合成をチャンネルごとに持ち、1 チャンネルだけを表示できるようにする | 承認 |
 
 ## テンプレート
 
