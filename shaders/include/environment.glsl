@@ -31,14 +31,27 @@ vec3 toEnvironment(vec3 direction, vec2 rotation)
 }
 
 // environment の向き direction の光を、ミップマップの段 lod で読む。
-// u は繰り返し（サンプラーの Repeat）、v は上下の端の画素の中心で止める（真上と真下が混ざらないように）
+// u は繰り返し（サンプラーの Repeat）、v は上下の端の画素の中心で止める（真上と真下が混ざらないように）。
+// 極（真上・真下）では u が決まらず、極の近くでは向きのわずかな誤差で u が大きく変わる。
+// 端の行の画素は u ごとに値が違うので、そのまま読むと GPU の計算精度で明るさが変わる点ができる。
+// そこで、極から端の行の中心までの間は、u に依らない極の値（端の行を 4 か所読んだ平均）に、
+// 極に近いほど寄せる
 vec3 sampleEquirect(sampler2D environment, vec3 direction, float lod)
 {
-    vec2 uv = equirectUv(direction);
+    const vec2 uv = equirectUv(direction);
     const int level = clamp(int(ceil(lod)), 0, textureQueryLevels(environment) - 1);
-    const float rows = float(textureSize(environment, level).y);
-    uv.y = clamp(uv.y, 0.5 / rows, 1.0 - (0.5 / rows));
-    return textureLod(environment, uv, lod).rgb;
+    const float edge = 0.5 / float(textureSize(environment, level).y);
+    const float edge_v = uv.y < 0.5 ? edge : 1.0 - edge;
+    const vec3 color = textureLod(environment, vec2(uv.x, clamp(uv.y, edge, 1.0 - edge)), lod).rgb;
+    const float to_pole = min(uv.y, 1.0 - uv.y);
+    if (to_pole >= edge) {
+        return color;
+    }
+    vec3 pole = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        pole += textureLod(environment, vec2(float(i) * 0.25, edge_v), lod).rgb;
+    }
+    return mix(pole * 0.25, color, to_pole / edge);
 }
 
 #endif

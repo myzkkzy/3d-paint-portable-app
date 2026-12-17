@@ -33,6 +33,9 @@ ADR-072 では、IBL が入るまでの仮の光（カメラについて回る�
   - 鏡面反射：512 × 256 の RGBA16F、6 段の mip。段 i がラフネス i/5。GGX の重点サンプリング（128 本）を、サンプルの立体角に合った mip から読む（filtered importance sampling）。ラフネス 0 は写すだけ
   - 拡散反射：64 × 32 の RGBA16F。半球の放射照度 ÷ π（コサインで重み付けした格子で積分する）
   - BRDF の表：128 × 128 の RG16F。横が N·V、縦がラフネスで、(A, B) を持つ（split-sum。256 本）。ADR-072 の近似式（EnvBRDFApprox）を置き換える。遮蔽は ADR-072 と同じ height-correlated Smith
+  - 正距円筒を読むときは、v を上下の端の行の中心で止める。極（真上・真下）では u が決まらず、極の近くでは向きのわずかな誤差で u が大きく変わる。
+    そこで、極から端の行の中心までの間は、u に依らない極の値（端の行を 4 か所読んだ平均）に、極に近いほど寄せる。
+    寄せないと、極を向く所（球の上下・真上を向いた面）の明るさが GPU の計算精度で変わり、まだらな点が出る（lavapipe の CI で見つかった）
   - RHI に `R16G16Float`・`R16G16B16A16Float` の形式と、mip の段を描画先にする `TextureRenderDesc::mipLevel` を足す
 - **表示（mesh.frag）**
   - `specular = F0·A + B`、`拡散反射 = 拡散の色 × (1 − specular) × 放射照度`、`鏡面反射 = specular × 前計算した環境（lod = roughness × 5）`
