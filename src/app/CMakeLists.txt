@@ -50,6 +50,19 @@ target_link_libraries(
 # 実行ファイルの隣の shaders/ に .spv を作る（#26）
 add_dependencies(ppa3d_app ppa3d_shaders)
 
+# 環境光の HDRI（#107、ADR-073）。実行ファイルの隣の environments/ から読む。
+#   ビルドフォルダからもそのまま起動できるよう、ビルドのたびに写す（配布物には下の install で入れる）
+set(PPA3D_ENVIRONMENT_FILES ${CMAKE_SOURCE_DIR}/assets/environments/studio_small_09_1k.hdr)
+add_custom_command(
+    TARGET ppa3d_app
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:ppa3d_app>/environments
+    COMMAND
+        ${CMAKE_COMMAND} -E copy_if_different ${PPA3D_ENVIRONMENT_FILES}
+        $<TARGET_FILE_DIR:ppa3d_app>/environments
+    VERBATIM
+)
+
 # ---------------------------------------------------------------------------
 # ポータブル配布: cmake --install <build> --prefix dist/3DPPA
 #   exe と同じフォルダに Qt の DLL / プラグインを配置する（windeployqt 相当）
@@ -98,6 +111,8 @@ include(InstallRequiredSystemLibraries)
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/README.txt DESTINATION .)
 
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/licenses/ DESTINATION licenses)
+
+install(FILES ${PPA3D_ENVIRONMENT_FILES} DESTINATION environments)
 
 # vcpkg の依存ライブラリのライセンス：各ポートの share/<port>/copyright を licenses/third-party/<port>.txt に置く
 #   vcpkg は configure の最初（toolchain）でインストールするので、ここで一覧を取れる

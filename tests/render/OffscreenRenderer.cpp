@@ -200,7 +200,8 @@ Image OffscreenRenderer::render(rhi::FrameRecorder& recorder,
                                 const core::Camera& camera,
                                 const std::optional<core::BrushCursor>& brush_cursor,
                                 const std::optional<core::StrokeFrame>& stroke,
-                                const std::optional<core::Channel>& display_channel)
+                                const std::optional<core::Channel>& display_channel,
+                                float environment_rotation)
 {
     if (!m_depth) {
         throw std::runtime_error("The offscreen target has no depth buffer");
@@ -216,7 +217,13 @@ Image OffscreenRenderer::render(rhi::FrameRecorder& recorder,
     begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(m_commandBuffer, &begin_info), "vkBeginCommandBuffer");
-    record(recorder, clear_color, camera, brush_cursor, stroke, display_channel);
+    record(recorder,
+           clear_color,
+           camera,
+           brush_cursor,
+           stroke,
+           display_channel,
+           environment_rotation);
     check(vkEndCommandBuffer(m_commandBuffer), "vkEndCommandBuffer");
 
     VkCommandBufferSubmitInfo command_info{};
@@ -254,7 +261,8 @@ void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
                                const core::Camera& camera,
                                const std::optional<core::BrushCursor>& brush_cursor,
                                const std::optional<core::StrokeFrame>& stroke,
-                               const std::optional<core::Channel>& display_channel) const
+                               const std::optional<core::Channel>& display_channel,
+                               float environment_rotation) const
 {
     const VkExtent2D extent{.width = m_desc.width, .height = m_desc.height};
     // 1 フレームずつ描いて完了を待つので、いつもフレーム 0 を使う
@@ -264,7 +272,8 @@ void OffscreenRenderer::record(rhi::FrameRecorder& recorder,
                                     .camera = camera,
                                     .brushCursor = brush_cursor,
                                     .stroke = stroke,
-                                    .displayChannel = display_channel};
+                                    .displayChannel = display_channel,
+                                    .environmentRotation = environment_rotation};
     rhi::vk::CommandList commands(*m_device, m_commandBuffer);
     // 画面に描く前に、テクスチャへの描画（ペイントの合成など。#81）を記録する
     recorder.recordOffscreen(commands, context);

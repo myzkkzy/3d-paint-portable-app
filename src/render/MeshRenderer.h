@@ -1,14 +1,17 @@
 #pragma once
 
-// モデル（core::Model）を、カメラ・深度テスト・簡単なライティングで描く（#31、#34、ADR-025、ADR-028）
+// モデル（core::Model）を、カメラ・深度テスト・PBR のライティングで描く（#31、#34、ADR-025、ADR-072、ADR-073）
 //   rhi の抽象（rhi::Device・rhi::CommandList）だけで描く（#36、ADR-030）。
-//   カメラの行列とライティングはフレームごとの UBO（set 0、binding 0）で渡す。
+//   カメラの行列と環境光の回転・露出はフレームごとの UBO（set 0、binding 0）で渡す。
 //   色は、マテリアルごとの合成のテクスチャ（set 1、binding 0〜4 にチャンネルごと。PaintTextures。#81、ADR-043）を
-//   UV で読む。1 チャンネルだけの表示（#105、ADR-071）では、陰を付けずにそのチャンネルの値を出す。
+//   UV で読む。光は HDRI の環境光だけ（set 2。EnvironmentLighting。#107）。
+//   1 チャンネルだけの表示（#105、ADR-071）では、陰を付けずにそのチャンネルの値を出す。
 
 #include "core/Brush.h"
+#include "core/Lighting.h"
 #include "core/Mesh.h"
 #include "core/StrokeTiles.h"
+#include "render/EnvironmentLighting.h"
 #include "render/GpuMesh.h"
 #include "render/PaintTextures.h"
 #include "render/StrokePainter.h"
@@ -43,12 +46,16 @@ class MeshRenderer final : public rhi::FrameRecorder
     };
 
 public:
-    /// shader_dir の mesh.vert.spv・mesh.frag.spv・合成のシェーダーを読み、model の位置・法線・UV・
+    /// shader_dir の mesh.vert.spv・mesh.frag.spv・合成と環境光のシェーダーを読み、model の位置・法線・UV・
     /// インデックスを GPU に送る。合成のテクスチャは、ドキュメントが無いとき（マテリアルの基本色の 1×1）で作る。
+    /// environment は環境光の HDRI（#107）。nullptr・使えない画像なら一様な環境で照らす。前計算は最初の recordOffscreen で行う。
     /// シェーダーを読めなければ rhi::InitError（ShaderLoadFailed）、model が空か壊れている（core::isValid）・
     /// バッファや BindGroup を作れなければ rhi::InitError（ResourceCreateFailed）を投げる。pipeline は prepare で作る
     [[nodiscard]] static std::unique_ptr<MeshRenderer> create(
-        rhi::Device& device, const std::filesystem::path& shader_dir, const core::Model& model);
+        rhi::Device& device,
+        const std::filesystem::path& shader_dir,
+        const core::Model& model,
+        const core::EnvironmentImage* environment = nullptr);
 
     MeshRenderer(Key /*key*/, rhi::Device& device)
         : m_device(&device)
@@ -63,10 +70,11 @@ public:
     /// 形式が前回と同じなら何もしない。違えば GPU の処理の完了を待ってから pipeline を作り直す。
     /// 深度テストを使い、裏向きの面は描かない
     [[nodiscard]] bool prepare(const rhi::RenderTargetFormats& formats) override;
+    /// 最初のフレームなら、環境光の前計算をする（#107）。
     /// frame.stroke があれば、ストロークを塗る（始めなら深度とマスクの用意、スタンプ、終わりならレイヤーへの書き込み）。
     /// それから、合成し直す印の付いたマテリアルの合成のテクスチャを作り直す
     void recordOffscreen(rhi::CommandList& commands, const rhi::FrameContext& frame) override;
-    /// frame.camera の行列とライティングを frame.frameIndex の UBO に書いてから、区分ごとに描く
+    /// frame.camera の行列と環境光の回転を frame.frameIndex の UBO に書いてから、区分ごとに描く
     void record(rhi::CommandList& commands, const rhi::FrameContext& frame) override;
 
     /// 描くモデルを替える（「ファイル > 開く」。#35）。新しいモデルを GPU に送ってから、
@@ -83,6 +91,11 @@ public:
 
     /// ペイントのテクスチャ（塗る処理・テストが、レイヤーのテクスチャを引くのに使う）
     [[nodiscard]] PaintTextures& paintTextures() noexcept { return *m_paint; }
+    /// 環境光（テストが前計算の結果を確かめるのに使う）
+    [[nodiscard]] const EnvironmentLighting& environmentLighting() const noexcept
+    {
+        return *m_environment;
+    }
 
 private:
     /// model を GPU に送る。送れなければ std::nullopt（作りかけのバッファは壊す。理由はログに出す）
@@ -110,6 +123,8 @@ private:
     std::unique_ptr<PaintTextures> m_paint;
     /// 深度パスと投影スタンプ（m_paint より先に壊す）
     std::unique_ptr<StrokePainter> m_stroke;
+    /// 環境光の HDRI と前計算の結果（#107）
+    std::unique_ptr<EnvironmentLighting> m_environment;
     /// フレームごとの UBO（カメラとライティング。CPU から書く。
     /// GPU が前のフレームで読んでいる間に書き換えないよう分ける）と、それを指す BindGroup
     std::array<rhi::BufferHandle, rhi::kFramesInFlight> m_frameBuffers{};

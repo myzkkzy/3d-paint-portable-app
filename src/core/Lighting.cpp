@@ -1,36 +1,89 @@
 #include "core/Lighting.h"
 
-#include "core/Camera.h"
-
-#include <glm/geometric.hpp>
+#include <glm/common.hpp>
+#include <glm/ext/scalar_constants.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 namespace ppa3d::core {
 
 namespace {
 
-/// 光源の向きのカメラの座標での割合（後ろ 1 に対して、上へ・左へどれだけ傾けるか）
-constexpr float kLightUpRatio = 0.6F;
-constexpr float kLightLeftRatio = 0.4F;
+/// 一様な環境の画像の大きさ（ミップマップを作れるよう 1×1 にはしない）
+constexpr std::uint32_t kUniformWidth = 8;
+constexpr std::uint32_t kUniformHeight = 4;
+
+// Khronos PBR Neutral の定数（https://github.com/KhronosGroup/ToneMapping の仕様）
+/// これより明るい所を 1 に寄せ始める
+constexpr float kStartCompression = 0.8F - 0.04F;
+/// 寄せた分だけ白へ寄せる割合
+constexpr float kDesaturation = 0.15F;
+/// 暗い所を下げる量の上限と、それを使い始める明るさ
+constexpr float kMaxOffset = 0.04F;
+constexpr float kOffsetKnee = 0.08F;
+constexpr float kOffsetCurve = 6.25F;
 
 } // namespace
 
-ViewLighting viewLighting(const Camera& camera)
+bool isValid(const EnvironmentImage& image) noexcept
 {
-    // カメラの前・右・上（カメラの位置と注視点が同じなどで決まらなければ、既定の向きにする）
-    const glm::vec3 offset = camera.target - camera.position;
-    const glm::vec3 side = glm::cross(offset, camera.up);
-    if (glm::dot(offset, offset) <= 0.0F || glm::dot(side, side) <= 0.0F) {
-        return ViewLighting{.ambient = kAmbientIntensity, .directional = kDirectionalIntensity};
+    return image.width > 0 && image.height > 0
+           && image.pixels.size() == static_cast<std::size_t>(image.width) * image.height;
+}
+
+EnvironmentImage makeUniformEnvironment(const glm::vec3& radiance)
+{
+    return EnvironmentImage{.width = kUniformWidth,
+                            .height = kUniformHeight,
+                            .pixels = std::vector<glm::vec3>(static_cast<std::size_t>(kUniformWidth)
+                                                                 * kUniformHeight,
+                                                             radiance)};
+}
+
+float wrapEnvironmentRotation(float radians) noexcept
+{
+    constexpr auto kPi = glm::pi<float>();
+    constexpr float kTwoPi = 2.0F * kPi;
+    float wrapped = std::fmod(radians + kPi, kTwoPi);
+    if (wrapped <= 0.0F) {
+        wrapped += kTwoPi;
     }
-    const glm::vec3 forward = glm::normalize(offset);
-    const glm::vec3 right = glm::normalize(side);
-    const glm::vec3 screen_up = glm::cross(right, forward);
-    // カメラの後ろ（表面から見てカメラの側）を基本に、少し左上へ傾ける
-    const glm::vec3 to_light = -forward + (screen_up * kLightUpRatio) - (right * kLightLeftRatio);
-    return ViewLighting{.directionToLight = glm::normalize(to_light),
-                        .ambient = kAmbientIntensity,
-                        .directional = kDirectionalIntensity};
+    return wrapped - kPi;
+}
+
+glm::vec2 environmentUv(const glm::vec3& direction, float rotation)
+{
+    constexpr auto kPi = glm::pi<float>();
+    // 縦の軸のまわりに −rotation 回す（環境を rotation 回すのと同じ）
+    const float cosine = std::cos(rotation);
+    const float sine = std::sin(rotation);
+    const float x_env = (cosine * direction.x) - (sine * direction.z);
+    const float z_env = (sine * direction.x) + (cosine * direction.z);
+    const float u_coord = (std::atan2(x_env, -z_env) / (2.0F * kPi)) + 0.5F;
+    const float v_coord = std::acos(std::clamp(direction.y, -1.0F, 1.0F)) / kPi;
+    return {u_coord, v_coord};
+}
+
+glm::vec3 toneMapPbrNeutral(const glm::vec3& color)
+{
+    const float darkest = std::min({color.r, color.g, color.b});
+    const float offset = darkest < kOffsetKnee ? darkest - (kOffsetCurve * darkest * darkest)
+                                               : kMaxOffset;
+    glm::vec3 result = color - offset;
+    const float peak = std::max({result.r, result.g, result.b});
+    if (peak < kStartCompression) {
+        return result;
+    }
+    constexpr float kRange = 1.0F - kStartCompression;
+    const float new_peak = 1.0F - (kRange * kRange / (peak + kRange - kStartCompression));
+    result *= new_peak / peak;
+    const float whiten = 1.0F - (1.0F / ((kDesaturation * (peak - new_peak)) + 1.0F));
+    return glm::mix(result, glm::vec3(new_peak), whiten);
 }
 
 } // namespace ppa3d::core

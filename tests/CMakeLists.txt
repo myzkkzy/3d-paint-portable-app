@@ -33,12 +33,21 @@ gtest_discover_tests(ppa3d_core_tests PROPERTIES LABELS "core")
 # io：モデルの読み込みなど（GPU 不要）。CI でも実行する
 #   テストモデルは assets/test/models/（LFS。tools/test-models/make_gltf_models.py で作る）
 add_executable(
-    ppa3d_io_tests io/AssimpImporterTest.cpp io/PngWriterTest.cpp io/ProjectJsonTest.cpp
-    io/ProjectReaderTest.cpp io/ProjectWriterTest.cpp
+    ppa3d_io_tests
+    io/AssimpImporterTest.cpp
+    io/EnvironmentReaderTest.cpp
+    io/PngWriterTest.cpp
+    io/ProjectJsonTest.cpp
+    io/ProjectReaderTest.cpp
+    io/ProjectWriterTest.cpp
 )
+# 同梱の環境光の HDRI（#107）
+set(PPA3D_ENVIRONMENT_FILE "${CMAKE_SOURCE_DIR}/assets/environments/studio_small_09_1k.hdr")
 target_compile_definitions(
     ppa3d_io_tests
-    PRIVATE PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
+    PRIVATE
+        PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
+        PPA3D_ENVIRONMENT_FILE="${PPA3D_ENVIRONMENT_FILE}"
 )
 # 書いたプロジェクトファイルを読み直して確かめるため、zip・JSON・PNG を読むライブラリを直接使う
 find_package(zip CONFIG REQUIRED)
@@ -129,6 +138,9 @@ add_executable(
     ppa3d_render_gpu_tests
     render/ReferenceImage.h
     render/ReferenceImage.cpp
+    render/TestEnvironment.h
+    render/TestEnvironment.cpp
+    render/EnvironmentLightingTest.cpp
     render/OffscreenDepthTest.cpp
     render/OffscreenMeshTest.cpp
     render/OffscreenTriangleTest.cpp
@@ -144,6 +156,7 @@ target_compile_definitions(
         PPA3D_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-shaders"
         PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
         PPA3D_TEST_OUTPUT_DIR="${CMAKE_BINARY_DIR}/test-output"
+        PPA3D_ENVIRONMENT_FILE="${PPA3D_ENVIRONMENT_FILE}"
 )
 add_dependencies(ppa3d_render_gpu_tests ppa3d_shaders ppa3d_test_shaders)
 target_link_libraries(

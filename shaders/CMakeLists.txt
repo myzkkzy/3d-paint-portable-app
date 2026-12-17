@@ -31,11 +31,16 @@ ppa3d_add_shaders(
         seam_offset.frag
         thumbnail.frag
         layer_merge.frag
+        env_prefilter.frag
+        env_irradiance.frag
+        brdf_lut.frag
 )
 # インクルードファイルは IDE で見えるようにするだけ（依存は depfile で追跡する）
 target_sources(
     ppa3d_shaders
-    PRIVATE include/color.glsl include/composite_layer.glsl include/seam.glsl
+    PRIVATE
+        include/color.glsl include/composite_layer.glsl include/seam.glsl include/pbr.glsl
+        include/environment.glsl include/ibl_sampling.glsl
 )
 
 get_target_property(_ppa3d_shader_outputs ppa3d_shaders PPA3D_SHADER_OUTPUTS)

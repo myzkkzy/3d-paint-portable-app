@@ -7,10 +7,8 @@ layout(set = 0, binding = 0) uniform FrameUniforms
 {
     // ワールド座標 → Vulkan のクリップ座標（reverse-Z・y の反転込み。ADR-025）
     mat4 viewProjection;
-    // xyz：表面から光源へ向かう向き（ワールド座標、長さ 1）。w は使わない
-    vec4 directionToLight;
-    // x：環境光の強さ、y：平行光源の強さ（ADR-028）
-    vec4 lightIntensity;
+    // 環境光（mesh.frag だけが使う。#107、ADR-073）
+    vec4 environment;
     // ブラシカーソル（mesh.frag だけが使う）
     vec4 brushCursor;
 }

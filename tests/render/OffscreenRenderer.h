@@ -49,14 +49,16 @@ public:
 
     /// clear_color（リニア）と深度（reverse-Z の 0）でクリアしてから recorder で描き、GPU の完了を待って読み戻す。
     /// brush_cursor はブラシカーソル（#80。描画先の物理ピクセル）、stroke はこのフレームで塗るストローク（#82）、
-    /// display_channel は 1 チャンネルだけを表示するときのチャンネル（#105）。
+    /// display_channel は 1 チャンネルだけを表示するときのチャンネル（#105）、
+    /// environment_rotation は環境光（HDRI）を縦の軸のまわりに回す角度（ラジアン。#107）。
     /// recorder.prepare に描画先の形式（色と、Device::depthFormat() の深度）を渡してから記録する。失敗したら std::runtime_error を投げる
     [[nodiscard]] Image render(rhi::FrameRecorder& recorder,
                                const rhi::Color& clear_color,
                                const core::Camera& camera = core::Camera{},
                                const std::optional<core::BrushCursor>& brush_cursor = std::nullopt,
                                const std::optional<core::StrokeFrame>& stroke = std::nullopt,
-                               const std::optional<core::Channel>& display_channel = std::nullopt);
+                               const std::optional<core::Channel>& display_channel = std::nullopt,
+                               float environment_rotation = 0.0F);
 
 private:
     void destroy() noexcept;
@@ -65,7 +67,8 @@ private:
                 const core::Camera& camera,
                 const std::optional<core::BrushCursor>& brush_cursor,
                 const std::optional<core::StrokeFrame>& stroke,
-                const std::optional<core::Channel>& display_channel) const;
+                const std::optional<core::Channel>& display_channel,
+                float environment_rotation) const;
 
     const rhi::vk::Device* m_device = nullptr;
     OffscreenDesc m_desc;

@@ -3,6 +3,8 @@
 add_library(
     ppa3d_render
     STATIC
+        EnvironmentLighting.h
+        EnvironmentLighting.cpp
         LayerThumbnails.h
         LayerThumbnails.cpp
         MeshRenderer.h

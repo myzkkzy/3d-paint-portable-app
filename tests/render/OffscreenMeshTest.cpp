@@ -4,7 +4,7 @@
 //   基準画像の作り直しは render/ReferenceImage.h
 //
 //   正しく描けていれば、斜め上から見た立方体の 3 面（+X 赤・+Y 緑・+Z 青）だけが見え、
-//   光の向き（カメラの左上・後ろ。ADR-028）に応じて面ごとに明るさが違う。
+//   同梱の HDRI の環境光（#107、ADR-073）で、面の向きごとに明るさが違う。
 //   カリングや投影の向きを間違えると、奥の面（水色・紫・黄）が見えたり、上下が逆になったりする
 
 #include "core/Brush.h"
@@ -20,13 +20,13 @@
 #include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
 #include "render/ReferenceImage.h"
+#include "render/TestEnvironment.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
 
 #include <gtest/gtest.h>
 
-#include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
@@ -73,6 +73,8 @@ Camera obliqueCamera()
 /// 明るさの比較の余裕（リニア）。sRGB の 8bit への丸めと GPU ごとの差を見込む
 constexpr float kLitMargin = 0.05F;
 constexpr float kLitTolerance = 0.02F;
+/// 一様な環境の明るさ（トーンマップで 0.04 下げるだけの範囲。#107）
+constexpr float kUniformRadiance = 0.5F;
 
 /// 描画先（sRGB の 8bit）の値をリニアに戻す
 float linearFromSrgb8(std::uint8_t value)
@@ -104,7 +106,8 @@ TEST(OffscreenMeshTest, CubeMatchesReferenceImage)
         gpu_name = device->gpu().name;
         const auto mesh = MeshRenderer::create(*device,
                                                PPA3D_SHADER_DIR,
-                                               ppa3d::core::makeCubeModel());
+                                               ppa3d::core::makeCubeModel(),
+                                               &ppa3d::test::studioEnvironment());
         {
             // 描画先は renderer より先に破棄する（どちらも device より先）
             OffscreenRenderer offscreen(*device, kOffscreen);
@@ -134,7 +137,7 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
     ASSERT_TRUE(result.model.has_value());
     const ppa3d::core::Model& model = *result.model;
 
-    // 三角形の重心を斜め上から見る（光はカメラの側から当たるので、上向きの面は明るい）
+    // 三角形の重心を斜め上から見る。一様な環境で照らすので、法線が作れていれば基本色 × 環境の明るさになる
     const glm::vec3 centroid{1.0F / 3.0F, 0.0F, -1.0F / 3.0F};
     const glm::vec3 eye_offset{0.0F, 1.5F, 1.0F};
     Camera camera;
@@ -147,7 +150,9 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
         const LogSession session(capture.config());
         const auto instance = Instance::create(ppa3d::test::testInstanceDesc(true));
         const auto device = Device::create(*instance, DeviceDesc{});
-        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model);
+        const ppa3d::core::EnvironmentImage environment = ppa3d::core::makeUniformEnvironment(
+            glm::vec3(kUniformRadiance));
+        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model, &environment);
         {
             OffscreenRenderer offscreen(*device, kOffscreen);
             actual = offscreen.render(*mesh, kReferenceClearColor, camera);
@@ -158,20 +163,17 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
     ASSERT_EQ(actual.width, kOffscreen.width);
     ASSERT_EQ(actual.height, kOffscreen.height);
 
-    // 画面の中央（重心）は背景ではなく、環境光だけのときより明るい（平行光源が当たっている）
+    // 画面の中央（重心）は背景ではなく、基本色を環境の明るさで照らした色になる（法線が無いと黒くなる）。
+    // 非金属の鏡面反射（F0 0.04 と、斜めから見た分の Fresnel）が少し足されるので、明るい側の許容を広くとる
     const std::size_t center = (static_cast<std::size_t>(actual.height / 2) * actual.width)
                                + (actual.width / 2);
     const std::uint8_t red = actual.rgba.at(center * 4);
-    const ppa3d::core::ViewLighting lighting = ppa3d::core::viewLighting(camera);
     const float base = model.materials.front().baseColor.r;
-    const float ambient_only = base * lighting.ambient;
-    const float expected = base
-                           * (lighting.ambient
-                              + (lighting.directional
-                                 * glm::dot(glm::vec3(0.0F, 1.0F, 0.0F),
-                                            lighting.directionToLight)));
-    EXPECT_GT(linearFromSrgb8(red), ambient_only + kLitMargin);
-    EXPECT_NEAR(linearFromSrgb8(red), expected, kLitTolerance);
+    const float expected = ppa3d::core::toneMapPbrNeutral(glm::vec3(base * kUniformRadiance)).r;
+    EXPECT_GT(linearFromSrgb8(red), kReferenceClearColor.r + kLitMargin);
+    constexpr float kSpecularAllowance = 0.08F;
+    EXPECT_GE(linearFromSrgb8(red), expected - kLitTolerance);
+    EXPECT_LE(linearFromSrgb8(red), expected + kSpecularAllowance);
 }
 
 TEST(OffscreenMeshTest, SetModelReplacesDrawnModelAndKeepsItOnFailure)
@@ -193,7 +195,8 @@ TEST(OffscreenMeshTest, SetModelReplacesDrawnModelAndKeepsItOnFailure)
         gpu_name = device->gpu().name;
         const auto mesh = MeshRenderer::create(*device,
                                                PPA3D_SHADER_DIR,
-                                               ppa3d::core::makeCubeModel());
+                                               ppa3d::core::makeCubeModel(),
+                                               &ppa3d::test::studioEnvironment());
         OffscreenRenderer offscreen(*device, kOffscreen);
         // 空のモデルには替えられず、立方体のまま
         EXPECT_FALSE(mesh->setModel(ppa3d::core::Model{}));
