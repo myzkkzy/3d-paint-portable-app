@@ -96,6 +96,7 @@ ordered_json textureSetJson(const core::TextureSet& texture_set)
                         {"name", texture_set.name},
                         {"baseValues", baseValuesJson(texture_set.baseValues)},
                         {"activeLayer", static_cast<std::uint32_t>(texture_set.activeLayer)},
+                        {"heightStrength", texture_set.heightStrength},
                         {"layers", layers}};
 }
 
@@ -296,13 +297,14 @@ core::TextureSet parseTextureSet(const json& object, std::size_t position)
     if (!object.is_object()) {
         throw ContentError("a texture set is not an object");
     }
-    core::TextureSet set{.materialIndex = *indexOr(object,
-                                                   "materialIndex",
-                                                   static_cast<std::uint32_t>(position)),
-                         .name = valueOr<std::string>(object, "name", {}),
-                         .baseValues = parseBaseValues(object),
-                         .layers = {},
-                         .activeLayer = {}};
+    core::TextureSet
+        set{.materialIndex = *indexOr(object, "materialIndex", static_cast<std::uint32_t>(position)),
+            .name = valueOr<std::string>(object, "name", {}),
+            .baseValues = parseBaseValues(object),
+            .layers = {},
+            .activeLayer = {},
+            // 無ければ（#108 より前のファイル）既定の強さ。範囲は Document::restore で収める
+            .heightStrength = valueOr(object, "heightStrength", core::kDefaultHeightStrength)};
     const auto layers = object.find("layers");
     if (layers != object.end() && !layers->is_null()) {
         if (!layers->is_array()) {
