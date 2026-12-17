@@ -49,6 +49,8 @@ constexpr TextureResolution kResolution = TextureResolution::Size256;
 constexpr std::uint8_t kStep = 3;
 /// 足したレイヤーの不透明度
 constexpr float kOpacity = 0.25F;
+/// 2 つ目のテクスチャセットの、高さから作る法線の強さ（#108。既定と違う値）
+constexpr float kHeightStrength = 3.5F;
 /// 保存したモデルの頂点数
 constexpr std::size_t kVertexCount = 4321;
 /// PNG ではないデータのバイト数
@@ -114,6 +116,7 @@ Document makeDocument()
     }
     layer->setEnabled(Channel::Roughness, false);
     document.textureSets().at(1).activeLayer = LayerId{2}; // 一番上ではないレイヤーを塗る対象にする
+    document.textureSets().at(1).heightStrength = kHeightStrength;
     document.setActiveTextureSet(1); // 1 つ目ではないテクスチャセットに塗る（#94）
     return document;
 }
@@ -218,10 +221,11 @@ std::string describe(const Document& document)
                                    document.nextLayerId(),
                                    document.activeTextureSet());
     for (const ppa3d::core::TextureSet& set : document.textureSets()) {
-        text += std::format("set {} name {} active {}\n",
+        text += std::format("set {} name {} active {} height strength {}\n",
                             set.materialIndex,
                             set.name,
-                            static_cast<std::uint32_t>(set.activeLayer));
+                            static_cast<std::uint32_t>(set.activeLayer),
+                            set.heightStrength);
         for (const glm::vec4& value : set.baseValues) {
             text += std::format("  base {} {} {} {}\n", value.x, value.y, value.z, value.w);
         }

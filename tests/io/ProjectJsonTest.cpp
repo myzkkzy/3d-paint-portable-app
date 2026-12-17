@@ -35,6 +35,8 @@ using ppa3d::io::ProjectDescription;
 
 /// 足したレイヤーの不透明度
 constexpr float kOpacity = 0.75F;
+/// 2 つ目のテクスチャセットの、高さから作る法線の強さ（#108。既定と違う値）
+constexpr float kHeightStrength = 2.5F;
 
 /// UTF-8 の文字列（u8"" は char8_t なので、std::string と比べられるようにする）
 std::string utf8(std::u8string_view text)
@@ -62,6 +64,7 @@ Document makeDocument()
     layer->allocate(Channel::Roughness);
     layer->setEnabled(Channel::Roughness, false);
     document.setActiveTextureSet(1); // 1 つ目ではないテクスチャセットに塗る（#94）
+    document.textureSets().at(1).heightStrength = kHeightStrength;
     return document;
 }
 
@@ -134,6 +137,8 @@ TEST(ProjectJsonTest, WritesTheDocumentStructureAndSettings)
     EXPECT_EQ(base.at("metallic"), 0.0);
     EXPECT_EQ(base.at("height"), 0.5);
     EXPECT_EQ(base.at("normal"), json::array({0.5, 0.5, 1.0}));
+    EXPECT_EQ(sets[0].at("heightStrength"), ppa3d::core::kDefaultHeightStrength);
+    EXPECT_EQ(sets[1].at("heightStrength"), kHeightStrength);
 
     const json& layers = sets[1].at("layers");
     ASSERT_EQ(layers.size(), 2U); // 先頭が一番下

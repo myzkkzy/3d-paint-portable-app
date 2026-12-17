@@ -135,6 +135,10 @@ private:
     void previewLayerOpacity(core::LayerId layer, float opacity);
     /// 確定した不透明度を 1 回の操作として履歴に入れる
     void setLayerOpacity(core::LayerId layer, float opacity);
+    /// 高さから作る法線の強さ（#108、ADR-074）。ドラッグの間は値を直接変えて表示だけを変え、
+    /// 確定したら 1 回の操作として履歴に入れる
+    void previewHeightStrength(std::size_t texture_set, float strength);
+    void setHeightStrength(std::size_t texture_set, float strength);
     /// ブレンドモードを 1 回の操作として履歴に入れる（#92）
     void setLayerBlendMode(core::LayerId layer, core::BlendMode mode);
     /// 名前の変更・ロック・並べ替え（#93、F-40、ADR-063）を 1 回の操作として履歴に入れる
@@ -356,6 +360,9 @@ private:
     /// 不透明度のスライダーをドラッグしているレイヤーと、ドラッグを始める前の不透明度
     core::LayerId m_opacityDragLayer{};
     float m_opacityDragStart = 1.0F;
+    /// 高さの強さのスライダーをドラッグしているテクスチャセットと、ドラッグを始める前の強さ
+    std::optional<std::size_t> m_heightDragSet;
+    float m_heightDragStart = core::kDefaultHeightStrength;
     QLabel* m_gpuLabel = nullptr;     ///< ステータスバーの GPU 名と Vulkan・ドライバの版
     QLabel* m_channelLabel = nullptr; ///< 1 チャンネルだけを表示しているときの、その名前（#105）
     /// GPU メモリの使用量（#102）と、それを更新するタイマー（親子関係で所有する）

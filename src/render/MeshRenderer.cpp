@@ -2,11 +2,13 @@
 
 #include "core/Brush.h"
 #include "core/Camera.h"
+#include "core/Document.h"
 #include "core/Lighting.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/PathText.h"
 #include "core/StrokeTiles.h"
+#include "core/Tangents.h"
 #include "render/ShaderLoading.h"
 #include "render/StrokePainter.h"
 #include "rhi/CommandList.h"
@@ -40,6 +42,19 @@ namespace {
 namespace log = core::log;
 
 constexpr std::string_view kLogCategory = "render";
+
+/// mesh.frag の push constant（描く区分ごと。#108、ADR-074）。
+///   x：高さから作る法線の深さ（高さの差 1.0 が UV の何単位の深さか。強さ × core::kHeightDepthPerStrength）
+struct MaterialConstants
+{
+    glm::vec4 height{0.0F};
+};
+
+constexpr std::array kMaterialPushConstants{
+    rhi::PushConstantRange{.stages = rhi::ShaderStage::Fragment,
+                           .offset = 0,
+                           .size = sizeof(MaterialConstants)},
+};
 
 /// mesh.vert・mesh.frag の UBO（std140）。mat4 と vec4 だけなので隙間はない
 struct FrameUniforms
@@ -75,11 +90,13 @@ glm::vec4 displayUniform(const std::optional<core::Channel>& channel) noexcept
     return {code, 0.0F, 0.0F, 0.0F};
 }
 
-/// 位置（binding 0）・法線（binding 1）・UV（binding 2）は別のバッファで渡す（core::Mesh と同じ持ち方。ADR-026）
+/// 位置（binding 0）・法線（binding 1）・UV（binding 2）・タンジェント（binding 3）は別のバッファで渡す
+/// （core::Mesh と同じ持ち方。ADR-026、ADR-074）
 constexpr std::array kVertexBindings{
     rhi::VertexBinding{.binding = 0, .stride = sizeof(glm::vec3)},
     rhi::VertexBinding{.binding = 1, .stride = sizeof(glm::vec3)},
     rhi::VertexBinding{.binding = 2, .stride = sizeof(glm::vec2)},
+    rhi::VertexBinding{.binding = 3, .stride = sizeof(glm::vec4)},
 };
 constexpr std::array kVertexAttributes{
     rhi::VertexAttribute{.location = 0,
@@ -93,6 +110,10 @@ constexpr std::array kVertexAttributes{
     rhi::VertexAttribute{.location = 2,
                          .binding = 2,
                          .format = rhi::Format::R32G32Float,
+                         .offset = 0},
+    rhi::VertexAttribute{.location = 3,
+                         .binding = 3,
+                         .format = rhi::Format::R32G32B32A32Float,
                          .offset = 0},
 };
 /// set 0：binding 0 にフレームの UBO（カメラは頂点シェーダー、ライティングはフラグメントシェーダーで使う）
@@ -113,6 +134,17 @@ template<class T>
 std::span<const std::byte> asBytes(const std::vector<T>& data)
 {
     return std::as_bytes(std::span(data));
+}
+
+/// GPU に送るタンジェント。mesh に無ければ、仮の (1, 0, 0, 1) で埋める。
+///   UV が無いモデルは塗れず高さの合成が 1×1 なので、仮の向きでも法線は傾かない。
+///   読み込んだモデル（io）と組み込みの形（core/Primitives）は、いつもタンジェントを計算してある（ADR-034、ADR-074）
+std::vector<glm::vec4> tangentsOf(const core::Mesh& mesh)
+{
+    if (mesh.hasTangents()) {
+        return mesh.tangents;
+    }
+    return std::vector<glm::vec4>(mesh.positions.size(), glm::vec4(1.0F, 0.0F, 0.0F, 1.0F));
 }
 
 /// data を入れる GPU のバッファを作って送る。送れなければ作ったバッファも壊して無効なハンドルを返す
@@ -240,11 +272,16 @@ std::optional<GpuMesh> MeshRenderer::uploadModel(const core::Model& model)
                               asBytes(mesh.hasUvs() ? mesh.uvs : no_uvs),
                               rhi::BufferUsage::Vertex,
                               "Mesh UV buffer");
+    gpu.tangents = createAndUpload(*m_device,
+                                   asBytes(tangentsOf(mesh)),
+                                   rhi::BufferUsage::Vertex,
+                                   "Mesh tangent buffer");
     gpu.indices = createAndUpload(*m_device,
                                   asBytes(mesh.indices),
                                   rhi::BufferUsage::Index,
                                   "Mesh index buffer");
-    if (!gpu.positions.valid() || !gpu.normals.valid() || !gpu.uvs.valid() || !gpu.indices.valid()) {
+    if (!gpu.positions.valid() || !gpu.normals.valid() || !gpu.uvs.valid() || !gpu.tangents.valid()
+        || !gpu.indices.valid()) {
         log::error(kLogCategory, "Cannot upload the model to the GPU");
         destroyModel(gpu);
         return std::nullopt;
@@ -271,6 +308,7 @@ void MeshRenderer::destroyModel(const GpuMesh& model) noexcept
 {
     // 無効なハンドルは Device が無視する
     m_device->destroyBuffer(model.indices);
+    m_device->destroyBuffer(model.tangents);
     m_device->destroyBuffer(model.uvs);
     m_device->destroyBuffer(model.normals);
     m_device->destroyBuffer(model.positions);
@@ -364,6 +402,7 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
     desc.vertexBindings = kVertexBindings;
     desc.vertexAttributes = kVertexAttributes;
     desc.bindGroupLayouts = layouts;
+    desc.pushConstantRanges = kMaterialPushConstants;
     desc.cullMode = rhi::CullMode::Back;
     desc.name = "Mesh pipeline";
     m_pipeline = m_device->createGraphicsPipeline(desc);
@@ -484,7 +523,10 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
                                        .height = static_cast<float>(extent.height)});
     commands.setScissor(rhi::Rect2D{.extent = extent});
 
-    const std::array vertex_buffers{m_model.positions, m_model.normals, m_model.uvs};
+    const std::array vertex_buffers{m_model.positions,
+                                    m_model.normals,
+                                    m_model.uvs,
+                                    m_model.tangents};
     commands.bindVertexBuffers(0, vertex_buffers);
     commands.bindIndexBuffer(m_model.indices, rhi::IndexType::Uint32);
     for (const MeshDraw& draw : m_model.draws) {
@@ -493,6 +535,15 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
             continue; // 合成のテクスチャを作れなかった（理由はログに出ている）
         }
         commands.bindBindGroup(1, material);
+        const MaterialConstants constants{
+            .height = glm::vec4(m_paint->heightStrength(draw.materialIndex)
+                                    * core::kHeightDepthPerStrength,
+                                0.0F,
+                                0.0F,
+                                0.0F)};
+        commands.pushConstants(rhi::ShaderStage::Fragment,
+                               0,
+                               std::as_bytes(std::span(&constants, 1)));
         commands.drawIndexed(draw.indexCount, draw.firstIndex, 0);
     }
 }

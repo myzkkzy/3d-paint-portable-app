@@ -3,7 +3,8 @@
 // メッシュ（#34、#81、ADR-028、ADR-043）。マテリアルの合成のテクスチャ（ペイントしたベースカラー・ラフネス・
 //   メタリック）を、メタリック／ラフネスの PBR（#106、ADR-072。pbr.glsl）で、HDRI の環境光（IBL）だけで照らす
 //   （#107、ADR-073）。環境はワールドに固定し、縦の軸のまわりに回せる。前計算は render/EnvironmentLighting
-//   法線マップ・高さはまだ使わない（#108、#109）
+//   高さの合成から法線を作り、タンジェント空間で面の法線を傾ける（#108、ADR-074。height_normal.glsl）。
+//   法線チャンネルの合成はまだ使わない（#109）
 //   計算はリニアで行い、露出を掛けて Khronos PBR Neutral でトーンマップしてから、swapchain の sRGB 形式が
 //   書き込み時に sRGB に戻す（ADR-012）
 //   1 チャンネルの表示（#105、ADR-071）では陰を付けず、テクスチャに入っている値をそのまま画面の値にする
@@ -26,6 +27,7 @@ frame;
 
 #include "color.glsl"
 #include "environment.glsl"
+#include "height_normal.glsl"
 #include "pbr.glsl"
 
 // 描く区分（Submesh）のマテリアルの、チャンネルごとの合成のテクスチャ（render/PaintTextures.h。core::Channel の順）。
@@ -43,6 +45,14 @@ layout(set = 2, binding = 0) uniform sampler2D specular_environment;
 layout(set = 2, binding = 1) uniform sampler2D diffuse_environment;
 layout(set = 2, binding = 2) uniform sampler2D brdf_table;
 
+// 描く区分ごとの値（render/MeshRenderer.cpp の MaterialConstants）
+layout(push_constant) uniform MaterialConstants
+{
+    // x：高さから作る法線の深さ（高さの差 1.0 が UV の何単位の深さか。0 なら平ら）
+    vec4 height;
+}
+material;
+
 // frame.display.x の値
 const int kDisplayMaterial = 0;
 const int kDisplayBaseColor = 1;
@@ -54,6 +64,7 @@ const int kDisplayNormal = 5;
 layout(location = 0) in vec3 in_normal;
 layout(location = 1) in vec2 in_uv;
 layout(location = 2) in vec3 in_position;
+layout(location = 3) in vec4 in_tangent;
 
 layout(location = 0) out vec4 out_color;
 
@@ -80,6 +91,28 @@ vec3 drawBrushCursor(vec3 color)
                                     distance_to_ring);
     color = mix(color, kCursorEdgeColor, edge * kCursorEdgeOpacity);
     return mix(color, kCursorLineColor, line);
+}
+
+// タンジェントが法線とほぼ平行なとき（仮のタンジェント）は、高さで法線を傾けない
+const float kMinTangentLength = 1.0e-4;
+
+// 面の法線 normal を、高さの合成から作ったタンジェント空間の法線で傾ける
+vec3 applyHeight(vec3 normal)
+{
+    const float depth = material.height.x;
+    if (depth <= 0.0) {
+        return normal;
+    }
+    // 補間でずれたタンジェントを、法線に直交させる（Gram-Schmidt）
+    const vec3 tangent = in_tangent.xyz - (normal * dot(normal, in_tangent.xyz));
+    const float tangent_length = length(tangent);
+    if (tangent_length < kMinTangentLength) {
+        return normal;
+    }
+    const vec3 unit_tangent = tangent / tangent_length;
+    const vec3 bitangent = (in_tangent.w < 0.0 ? -1.0 : 1.0) * cross(normal, unit_tangent);
+    const vec3 local = heightToTangentNormal(height_texture, in_uv, depth);
+    return normalize((unit_tangent * local.x) + (bitangent * local.y) + (normal * local.z));
 }
 
 // 1 チャンネルだけの表示の色（リニア）。テクスチャの値が、そのまま画面の値になるようにする
@@ -114,6 +147,7 @@ void main()
     if (!gl_FrontFacing) {
         normal = -normal;
     }
+    normal = applyHeight(normal);
     const vec4 base_color = texture(base_color_texture, in_uv);
     PbrSurface surface;
     surface.baseColor = base_color.rgb;

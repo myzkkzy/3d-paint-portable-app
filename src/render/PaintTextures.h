@@ -132,6 +132,9 @@ public:
 
     /// material 番目のマテリアルの BindGroup（set 1）。無ければ無効なハンドル
     [[nodiscard]] rhi::BindGroupHandle materialGroup(std::uint32_t material) const noexcept;
+    /// material 番目のマテリアルの、高さから作る法線の強さ（テクスチャセットの値。#108、ADR-074）。
+    /// ドキュメント・テクスチャセットが無ければ既定の値
+    [[nodiscard]] float heightStrength(std::uint32_t material) const noexcept;
 
     /// layer_id のレイヤーの channel のテクスチャ（ドキュメントの解像度。ミップマップなし）。
     /// 無ければ作る（作った直後は透明）。ドキュメントが無い・作れなければ無効なハンドル（理由はログに出す）

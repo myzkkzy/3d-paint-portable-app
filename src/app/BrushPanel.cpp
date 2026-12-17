@@ -104,6 +104,27 @@ void showPercent(QSlider* slider, QSpinBox* spin, float value)
     spin->setValue(percent);
 }
 
+/// 中の値 0〜1 の幅に対する、-1〜1 で見せる値の幅
+constexpr float kSignedScale = 2.0F;
+
+/// 高さは凹凸なので、平らを 0% として -100%〜100% で見せる（中の値は 0〜1 で平らは 0.5。ADR-074）
+bool isSignedChannel(core::Channel channel)
+{
+    return channel == core::Channel::Height;
+}
+
+/// チャンネルの中の値（0〜1）を、欄に見せる値（-1〜1 または 0〜1）にする
+float toShownValue(core::Channel channel, float value)
+{
+    return isSignedChannel(channel) ? (value * kSignedScale) - 1.0F : value;
+}
+
+/// 欄に見せる値を、チャンネルの中の値（0〜1）に戻す
+float fromShownValue(core::Channel channel, float shown)
+{
+    return isSignedChannel(channel) ? (shown + 1.0F) / kSignedScale : shown;
+}
+
 /// チャンネルの欄の見出し。ブラシで塗れないチャンネルは空（欄を作らない）
 QString channelLabel(core::Channel channel)
 {
@@ -234,15 +255,17 @@ void BrushPanel::createChannelRows(QFormLayout* form)
             // ベースカラーは上の色で塗るので、値の欄は無い
             form->addRow(check, new QLabel(tr("Color above"), this));
         } else {
-            const SliderRow value = createPercentRow(this, 0);
+            const SliderRow value = createPercentRow(this, isSignedChannel(channel) ? -kPercent : 0);
             value.spin->setObjectName(QStringLiteral("brushChannelValue_") + name);
             value.spin->setToolTip(tr("Value painted into this channel"));
             m_channelSliders.at(index) = value.slider;
             m_channelSpins.at(index) = value.spin;
             form->addRow(check, value.layout);
-            connect(value.spin, &QSpinBox::valueChanged, this, [this, index](int percent) {
-                m_brush.channels.values.at(index) = static_cast<float>(percent)
-                                                    / static_cast<float>(kPercent);
+            connect(value.spin, &QSpinBox::valueChanged, this, [this, channel, index](int percent) {
+                m_brush.channels.values.at(
+                    index) = fromShownValue(channel,
+                                            static_cast<float>(percent)
+                                                / static_cast<float>(kPercent));
                 emit brushChanged(m_brush);
             });
         }
@@ -260,7 +283,7 @@ void BrushPanel::showChannels()
         QSlider* slider = m_channelSliders.at(index);
         QSpinBox* spin = m_channelSpins.at(index);
         if (slider != nullptr && spin != nullptr) {
-            showPercent(slider, spin, m_brush.channels.values.at(index));
+            showPercent(slider, spin, toShownValue(channel, m_brush.channels.values.at(index)));
         }
     }
 }

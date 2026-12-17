@@ -2,6 +2,7 @@
 
 #include "core/ColorSpace.h"
 #include "core/Mesh.h"
+#include "core/Tangents.h"
 
 #include <glm/ext/scalar_constants.hpp>
 #include <glm/vec2.hpp>
@@ -106,6 +107,7 @@ Model makeCubeModel()
             Material{.name = std::string(face.name),
                      .baseColor = glm::vec4(srgbToLinear(face.srgbColor), 1.0F)});
     }
+    computeTangents(mesh);
     return model;
 }
 
@@ -151,6 +153,7 @@ Model makeSphereModel()
                                      .indexCount = static_cast<std::uint32_t>(mesh.indices.size()),
                                      .materialIndex = 0});
     model.materials.push_back(Material{.name = "Sphere", .baseColor = glm::vec4(1.0F)});
+    computeTangents(mesh);
     return model;
 }
 

@@ -1,13 +1,14 @@
 #pragma once
 
 // レイヤーパネル（#91、F-11、ADR-055）：一覧・サムネイル・選択・表示切替・不透明度・ブレンドモード（#92、F-39）・
-//   名前の変更・並べ替え・ロック（#93、F-40、ADR-063）・塗る対象のテクスチャセットの切り替え（#94、F-18、ADR-065）
+//   名前の変更・並べ替え・ロック（#93、F-40、ADR-063）・塗る対象のテクスチャセットの切り替え（#94、F-18、ADR-065）・
+//   テクスチャセットの高さから作る法線の強さ（#108、ADR-074）
 //   一番上のコンボボックスでテクスチャセット（マテリアル）を選ぶと、一覧はそのテクスチャセットのレイヤーになる。
 //   一覧は上が一番上のレイヤー（合成で上に重なる順）。各行はチェック（表示）・サムネイル・名前。
 //   名前はダブルクリック（F2）で書き換え、行はドラッグで並べ替える。ロックした行はサムネイルに錠の印を出す。
 //   ドキュメントは持たず、MainWindow が setLayers で表示する内容を渡し、操作はシグナルで返す。
 //   不透明度のスライダーは、ドラッグの間は opacityPreviewed を出し、離したときに opacityChanged を 1 回出す
-//   （ドラッグの間の変化で Undo の履歴が埋まらないように）
+//   （ドラッグの間の変化で Undo の履歴が埋まらないように）。高さの強さのスライダーも同じ
 
 #include "core/Document.h"
 #include "core/Image.h"
@@ -25,6 +26,7 @@
 class QAction;
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QModelIndex;
 class QListWidget;
 class QListWidgetItem;
@@ -61,6 +63,8 @@ public:
     void setTextureSets(const QStringList& names, std::size_t current);
     /// 選んでいるテクスチャセットの番号
     [[nodiscard]] std::size_t selectedTextureSet() const;
+    /// 選んでいるテクスチャセットの、高さから作る法線の強さを出す。シグナルは出さない
+    void setHeightStrength(float strength);
 
     /// rows（先頭が一番下）を一覧に出し、active を選ぶ。シグナルは出さない
     void setLayers(const std::vector<LayerRow>& rows, core::LayerId active);
@@ -95,6 +99,10 @@ signals:
     void layerMoved(core::LayerId layer, std::size_t position);
     /// 利用者がロックを切り替えた
     void lockChanged(core::LayerId layer, bool locked);
+    /// 高さの強さのスライダーをドラッグしている（まだ確定していない。表示だけ変える）
+    void heightStrengthPreviewed(std::size_t texture_set, float strength);
+    /// 高さの強さを確定した（Undo の履歴に入れる）
+    void heightStrengthChanged(std::size_t texture_set, float strength);
 
 private:
     void handleCurrentItemChanged(QListWidgetItem* current);
@@ -105,6 +113,10 @@ private:
     void handleSpinValueChanged(int value);
     void handleBlendModeChanged(int index);
     void handleLockToggled(bool locked);
+    void handleHeightSliderMoved(int value);
+    void handleHeightSliderReleased();
+    void handleHeightSliderValueChanged(int value);
+    void handleHeightSpinValueChanged(double value);
     /// 一覧のモデルの行が動いた（ドラッグで並べ替えた）
     void handleRowsMoved(
         const QModelIndex& parent, int start, int end, const QModelIndex& destination, int row);
@@ -118,6 +130,8 @@ private:
     std::map<core::LayerId, QImage> m_thumbnails;
     // 部品は親子関係で所有する
     QComboBox* m_textureSet = nullptr;
+    QSlider* m_heightSlider = nullptr;
+    QDoubleSpinBox* m_heightSpin = nullptr;
     QListWidget* m_list = nullptr;
     QComboBox* m_blendMode = nullptr;
     QCheckBox* m_lock = nullptr;

@@ -63,6 +63,12 @@ std::size_t Layer::allocatedCount() const noexcept
     return static_cast<std::size_t>(std::ranges::count(m_allocated, true));
 }
 
+float clampHeightStrength(float strength) noexcept
+{
+    return std::isnan(strength) ? kDefaultHeightStrength
+                                : std::clamp(strength, 0.0F, kMaxHeightStrength);
+}
+
 std::size_t TextureSet::indexOf(LayerId layer_id) const noexcept
 {
     const auto found = std::ranges::find(layers, layer_id, &Layer::id);
@@ -115,6 +121,9 @@ std::optional<Document> Document::restore(TextureResolution resolution,
     }
     Document document(resolution);
     document.m_textureSets = std::move(texture_sets);
+    for (TextureSet& set : document.m_textureSets) {
+        set.heightStrength = clampHeightStrength(set.heightStrength);
+    }
     document.m_nextLayerId = next_layer_id;
     return document;
 }

@@ -23,6 +23,7 @@ add_executable(
     core/StrokeTimingTest.cpp
     core/StrokeTilesTest.cpp
     core/TangentsTest.cpp
+    core/TextureSetCommandsTest.cpp
     core/UvCheckTest.cpp
 )
 target_link_libraries(ppa3d_core_tests PRIVATE ppa3d::core GTest::gtest_main ppa3d_compile_options)
@@ -141,6 +142,7 @@ add_executable(
     render/TestEnvironment.h
     render/TestEnvironment.cpp
     render/EnvironmentLightingTest.cpp
+    render/HeightNormalTest.cpp
     render/OffscreenDepthTest.cpp
     render/OffscreenMeshTest.cpp
     render/OffscreenTriangleTest.cpp

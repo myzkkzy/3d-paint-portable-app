@@ -22,6 +22,7 @@
 #include "core/MeshBvh.h"
 #include "core/NewDocument.h"
 #include "core/StrokeCommand.h"
+#include "core/TextureSetCommands.h"
 #include "core/UvCheck.h"
 #include "core/Version.h"
 #include "io/AssimpImporter.h"
@@ -383,6 +384,11 @@ void MainWindow::createLayerDock()
             Qt::QueuedConnection);
     connect(m_layerPanel, &LayerPanel::opacityPreviewed, this, &MainWindow::previewLayerOpacity);
     connect(m_layerPanel, &LayerPanel::opacityChanged, this, &MainWindow::setLayerOpacity);
+    connect(m_layerPanel,
+            &LayerPanel::heightStrengthPreviewed,
+            this,
+            &MainWindow::previewHeightStrength);
+    connect(m_layerPanel, &LayerPanel::heightStrengthChanged, this, &MainWindow::setHeightStrength);
     // 選んだ項目のシグナルの中で、出し直し（setLayers）がコンボボックスの値を変えないよう、終わってから受け取る
     connect(m_layerPanel,
             &LayerPanel::blendModeChanged,
@@ -425,6 +431,10 @@ void MainWindow::refreshLayerPanel()
         }
     }
     m_layerPanel->setTextureSets(texture_sets, currentTextureSetIndex());
+    m_layerPanel->setHeightStrength(
+        m_document && currentTextureSetIndex() < m_document->textureSets().size()
+            ? m_document->textureSets().at(currentTextureSetIndex()).heightStrength
+            : core::kDefaultHeightStrength);
 
     std::vector<LayerRow> rows;
     core::LayerId active{};
@@ -500,6 +510,35 @@ void MainWindow::setLayerOpacity(core::LayerId layer, float opacity)
         notifyDocumentChanged(); // 実行できなかった（値が同じ）ときも、戻した値で合成し直す
     }
     executeCommand(std::make_unique<core::SetLayerOpacityCommand>(layer, opacity));
+}
+
+// テクスチャセットの番号と強さは、LayerPanel のシグナルの形のまま受ける
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void MainWindow::previewHeightStrength(std::size_t texture_set, float strength)
+{
+    if (!m_document || m_strokeInProgress || texture_set >= m_document->textureSets().size()) {
+        return;
+    }
+    core::TextureSet& target = m_document->textureSets().at(texture_set);
+    if (m_heightDragSet != texture_set) {
+        m_heightDragSet = texture_set;
+        m_heightDragStart = target.heightStrength;
+    }
+    // 強さは描くときに読むだけで、合成は変わらない。描き直すだけでよい
+    target.heightStrength = core::clampHeightStrength(strength);
+    m_viewport->update();
+}
+
+void MainWindow::setHeightStrength(std::size_t texture_set, float strength)
+{
+    if (m_document && m_heightDragSet == texture_set
+        && texture_set < m_document->textureSets().size()) {
+        // ドラッグの間に直接変えた値を戻してから、1 回の操作として実行する
+        m_document->textureSets().at(texture_set).heightStrength = m_heightDragStart;
+        m_viewport->update(); // 実行できなかった（値が同じ）ときも、戻した値で描き直す
+    }
+    m_heightDragSet.reset();
+    executeCommand(std::make_unique<core::SetHeightStrengthCommand>(texture_set, strength));
 }
 
 void MainWindow::setLayerBlendMode(core::LayerId layer, core::BlendMode mode)
@@ -943,6 +982,8 @@ QString MainWindow::commandName(core::CommandType type)
         return tr("Duplicate Layer");
     case core::CommandType::MergeLayerDown:
         return tr("Merge Down");
+    case core::CommandType::HeightStrength:
+        return tr("Height Strength");
     }
     return {};
 }
@@ -1137,6 +1178,7 @@ bool MainWindow::showModel(const core::Model& model, const QString& path, const 
     // 履歴は前のドキュメントのもの（Undo のタイルは、モデルを替えた時点で render が捨てている）
     m_history.clear();
     m_opacityDragLayer = core::LayerId{};
+    m_heightDragSet.reset();
     m_layerPanel->clearThumbnails(); // 前のドキュメントのレイヤー（新しいドキュメントの ID も 1 から）
     m_strokeLayers.clear();
     m_strokeInProgress = false;
