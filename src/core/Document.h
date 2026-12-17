@@ -91,6 +91,16 @@ private:
     std::array<bool, kChannelCount> m_enabled{};
 };
 
+/// 高さから作る法線の強さ（#108、F-24、ADR-074）。テクスチャセットごとに持つ。
+///   強さ s のとき、高さの差 1.0 を、UV の 1 単位（テクスチャの幅）の s × kHeightDepthPerStrength の深さとみなす。
+///   UV の単位で決めるので、解像度を変えても凹凸の見え方は変わらない
+inline constexpr float kDefaultHeightStrength = 1.0F;
+inline constexpr float kMaxHeightStrength = 10.0F;
+inline constexpr float kHeightDepthPerStrength = 0.01F;
+
+/// 強さを 0〜kMaxHeightStrength に収める（NaN は既定の値にする）
+[[nodiscard]] float clampHeightStrength(float strength) noexcept;
+
 /// マテリアル 1 つ分のテクスチャ一式（F-18）
 struct TextureSet
 {
@@ -104,6 +114,8 @@ struct TextureSet
     std::vector<Layer> layers;
     /// 塗る対象のレイヤー（ID は 1 から出すので、0 はどのレイヤーでもない）
     LayerId activeLayer{};
+    /// 高さから作る法線の強さ（0〜kMaxHeightStrength。clampHeightStrength で収めた値）
+    float heightStrength = kDefaultHeightStrength;
 
     /// layer_id のレイヤーの位置。無ければ layers.size()
     [[nodiscard]] std::size_t indexOf(LayerId layer_id) const noexcept;

@@ -29,6 +29,7 @@ enum class CommandType : std::uint8_t {
     MoveLayer,       ///< レイヤーの並べ替え（MoveLayerCommand。#93）
     DuplicateLayer,  ///< レイヤーの複製（DuplicateLayerCommand。#210）
     MergeLayerDown,  ///< 下のレイヤーとの結合（MergeLayerDownCommand。#210）
+    HeightStrength,  ///< 高さから作る法線の強さ（SetHeightStrengthCommand。#108）
 };
 
 /// 編集操作 1 回分。undo と redo は、ドキュメントを実行の前と後の状態に交互に戻す

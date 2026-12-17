@@ -50,6 +50,8 @@ add_library(
         StrokeTiles.cpp
         Tangents.h
         Tangents.cpp
+        TextureSetCommands.h
+        TextureSetCommands.cpp
         UvCheck.h
         UvCheck.cpp
         Version.h
