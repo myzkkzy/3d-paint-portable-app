@@ -233,5 +233,26 @@ TEST(BrushPanelTest, ChannelsCanBeSelectedAndGivenValues)
     EXPECT_TRUE(collectChanges(panel, [&] { panel.setBrush(brush); }).empty());
     EXPECT_FALSE(base_color->isChecked());
     EXPECT_TRUE(panel.findChild<QCheckBox*>("brushChannel_height")->isChecked());
-    EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_height")->value(), 80);
+    EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_height")->value(), 60); // 0.8 → 60%
+}
+
+TEST(BrushPanelTest, HeightIsShownFromMinusToPlusHundredPercent)
+{
+    // 高さは凹凸なので、平ら（0.5）を 0% とし、-100%〜100% で見せる（ADR-074）
+    BrushPanel panel;
+    auto* height = panel.findChild<QSpinBox*>("brushChannelValue_height");
+    ASSERT_NE(height, nullptr);
+    EXPECT_EQ(height->minimum(), -100);
+    EXPECT_EQ(height->maximum(), 100);
+    EXPECT_EQ(height->value(), 0); // 既定は平ら
+    constexpr int kLow = -50;
+    const auto lowered = enterValue(panel, "brushChannelValue_height", kLow);
+    ASSERT_EQ(lowered.size(), 1U);
+    EXPECT_NEAR(lowered.at(0).channels.values.at(channelIndex(Channel::Height)), 0.25F, kTolerance);
+    constexpr int kHigh = 100;
+    const auto raised = enterValue(panel, "brushChannelValue_height", kHigh);
+    ASSERT_EQ(raised.size(), 1U);
+    EXPECT_NEAR(raised.at(0).channels.values.at(channelIndex(Channel::Height)), 1.0F, kTolerance);
+    // ほかのチャンネルは 0%〜100% のまま
+    EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_roughness")->minimum(), 0);
 }
