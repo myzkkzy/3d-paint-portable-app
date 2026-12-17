@@ -315,6 +315,11 @@ int largestDifference(const Image& lhs, const Image& rhs)
     return largest;
 }
 
+/// 凸の球の基準画像の許容誤差。球の輪郭のように面を斜めに見る所では、ミップマップの段と異方性フィルタの
+/// 選び方が GPU によって違い（ADR-052）、高さの差を傾きに直すとその違いが大きく出る（lavapipe と UHD 730 で
+/// 輪郭の 0.17% の画素が最大 46 段違う）。凹凸が出ない・向きが逆などの誤りなら、球の大部分が変わる
+constexpr ppa3d::test::ImageTolerance kBumpyReferenceTolerance{.channel = 2, .mismatchRatio = 0.005};
+
 /// 明るさの差の最小（リニア）。傾きで照らされ方が変わったとみなす
 constexpr float kLitMargin = 0.02F;
 
@@ -447,5 +452,5 @@ TEST(HeightNormalTest, BumpySphereMatchesReferenceImage)
         GTEST_SKIP() << "Updated the reference image with " << gpu_name << ": "
                      << reference.string();
     }
-    EXPECT_TRUE(ppa3d::test::matchesReference(kName, actual, gpu_name));
+    EXPECT_TRUE(ppa3d::test::matchesReference(kName, actual, gpu_name, kBumpyReferenceTolerance));
 }
