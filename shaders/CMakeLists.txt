@@ -39,8 +39,13 @@ ppa3d_add_shaders(
 target_sources(
     ppa3d_shaders
     PRIVATE
-        include/color.glsl include/composite_layer.glsl include/seam.glsl include/pbr.glsl
-        include/environment.glsl include/ibl_sampling.glsl
+        include/color.glsl
+        include/composite_layer.glsl
+        include/seam.glsl
+        include/pbr.glsl
+        include/environment.glsl
+        include/ibl_sampling.glsl
+        include/height_normal.glsl
 )
 
 get_target_property(_ppa3d_shader_outputs ppa3d_shaders PPA3D_SHADER_OUTPUTS)

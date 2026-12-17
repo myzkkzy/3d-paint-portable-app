@@ -142,6 +142,7 @@ add_executable(
     render/TestEnvironment.h
     render/TestEnvironment.cpp
     render/EnvironmentLightingTest.cpp
+    render/HeightNormalTest.cpp
     render/OffscreenDepthTest.cpp
     render/OffscreenMeshTest.cpp
     render/OffscreenTriangleTest.cpp

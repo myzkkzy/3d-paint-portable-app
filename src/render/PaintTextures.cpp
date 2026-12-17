@@ -709,6 +709,18 @@ rhi::BindGroupHandle PaintTextures::materialGroup(std::uint32_t material) const 
                                           : rhi::BindGroupHandle{};
 }
 
+float PaintTextures::heightStrength(std::uint32_t material) const noexcept
+{
+    if (m_document == nullptr || material >= m_composites.size()) {
+        return core::kDefaultHeightStrength;
+    }
+    const std::optional<std::size_t>& texture_set = m_composites.at(material).textureSet;
+    if (!texture_set || *texture_set >= m_document->textureSets().size()) {
+        return core::kDefaultHeightStrength;
+    }
+    return m_document->textureSets().at(*texture_set).heightStrength;
+}
+
 rhi::TextureHandle PaintTextures::ensureLayerTexture(core::LayerId layer_id, core::Channel channel)
 {
     if (const rhi::TextureHandle existing = layerTexture(layer_id, channel); existing.valid()) {

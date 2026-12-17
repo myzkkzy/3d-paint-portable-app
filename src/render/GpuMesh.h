@@ -20,13 +20,16 @@ struct MeshDraw
     bool repeatsTexture = false;
 };
 
-/// GPU のバッファ。頂点は位置（binding 0）・法線（binding 1）・UV（binding 2）を別のバッファで持つ（ADR-026）
+/// GPU のバッファ。頂点は位置（binding 0）・法線（binding 1）・UV（binding 2）・タンジェント（binding 3）を
+/// 別のバッファで持つ（ADR-026、ADR-074）
 struct GpuMesh
 {
     rhi::BufferHandle positions;
     rhi::BufferHandle normals;
     /// UV（モデルに無ければ 0 で埋める）
     rhi::BufferHandle uvs;
+    /// タンジェント（core::Mesh::tangents。UV が無ければ、法線に直交しない仮の (1, 0, 0, 1) で埋める）
+    rhi::BufferHandle tangents;
     rhi::BufferHandle indices;
     std::vector<MeshDraw> draws;
 };
