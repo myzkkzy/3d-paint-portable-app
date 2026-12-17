@@ -8,6 +8,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
@@ -66,6 +67,21 @@ constexpr qreal kLockLineWidth = 0.8;
 /// QPainter::drawArc の角度（1/16 度）で半円
 constexpr int kHalfCircle = 180 * 16;
 
+/// 高さの強さのスライダーは 0.1 刻み（値 × kHeightSliderScale）
+constexpr float kHeightSliderScale = 10.0F;
+constexpr int kHeightDecimals = 1;
+constexpr double kHeightSpinStep = 0.1;
+
+int toHeightSlider(float strength)
+{
+    return static_cast<int>(std::lround(strength * kHeightSliderScale));
+}
+
+float fromHeightSlider(int value)
+{
+    return static_cast<float>(value) / kHeightSliderScale;
+}
+
 int toPercent(float opacity)
 {
     return static_cast<int>(std::lround(opacity * kPercentScale));
@@ -112,6 +128,8 @@ core::LayerId layerOf(const QListWidgetItem* item)
 LayerPanel::LayerPanel(QWidget* parent)
     : QWidget(parent)
     , m_textureSet(new QComboBox(this))
+    , m_heightSlider(new QSlider(Qt::Horizontal, this))
+    , m_heightSpin(new QDoubleSpinBox(this))
     , m_list(new QListWidget(this))
     , m_blendMode(new QComboBox(this))
     , m_lock(new QCheckBox(tr("Lock"), this))
@@ -134,6 +152,27 @@ LayerPanel::LayerPanel(QWidget* parent)
     texture_set_row->addWidget(m_textureSet, 1);
     layout->addLayout(texture_set_row);
 
+    // 高さから作る法線の強さ（#108）。選んでいるテクスチャセットの値
+    auto* height_row = new QHBoxLayout;
+    auto* height_label = new QLabel(tr("Height Strength"), this);
+    const QString height_tip = tr(
+        "How strongly the painted height bumps the surface of this texture set");
+    m_heightSlider->setObjectName("heightStrengthSlider");
+    m_heightSlider->setRange(0, toHeightSlider(core::kMaxHeightStrength));
+    m_heightSlider->setToolTip(height_tip);
+    m_heightSpin->setObjectName("heightStrength");
+    m_heightSpin->setRange(0.0, core::kMaxHeightStrength);
+    m_heightSpin->setDecimals(kHeightDecimals);
+    m_heightSpin->setSingleStep(kHeightSpinStep);
+    m_heightSpin->setToolTip(height_tip);
+    // 打っている途中の値で履歴に入れないよう、確定したときだけ値を変える
+    m_heightSpin->setKeyboardTracking(false);
+    height_label->setBuddy(m_heightSpin);
+    height_row->addWidget(height_label);
+    height_row->addWidget(m_heightSlider, 1);
+    height_row->addWidget(m_heightSpin);
+    layout->addLayout(height_row);
+
     m_list->setObjectName("layerList");
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setIconSize(QSize(kThumbnailDisplaySize, kThumbnailDisplaySize));
@@ -143,7 +182,8 @@ LayerPanel::LayerPanel(QWidget* parent)
     m_list->setDefaultDropAction(Qt::MoveAction);
     layout->addWidget(m_list, 1);
 
-    // 並びは core::BlendMode の順（項目の番号がそのまま値）
+    // 並びは core::BlendMode の順（項目の番号がそのまま値）。ロックも同じ行に置く
+    // （既定のウィンドウの大きさでも、一覧にレイヤーが 3 行以上見えるように。#201）
     auto* blend_row = new QHBoxLayout;
     auto* blend_label = new QLabel(tr("Blend"), this);
     m_blendMode->setObjectName("layerBlendMode");
@@ -151,6 +191,9 @@ LayerPanel::LayerPanel(QWidget* parent)
     blend_label->setBuddy(m_blendMode);
     blend_row->addWidget(blend_label);
     blend_row->addWidget(m_blendMode, 1);
+    m_lock->setObjectName("layerLock");
+    m_lock->setToolTip(tr("Locked layers cannot be painted"));
+    blend_row->addWidget(m_lock);
     layout->addLayout(blend_row);
 
     auto* opacity_row = new QHBoxLayout;
@@ -168,10 +211,6 @@ LayerPanel::LayerPanel(QWidget* parent)
     opacity_row->addWidget(m_opacitySpin);
     layout->addLayout(opacity_row);
 
-    m_lock->setObjectName("layerLock");
-    m_lock->setToolTip(tr("Locked layers cannot be painted"));
-    layout->addWidget(m_lock);
-
     auto* button_row = new QHBoxLayout;
     button_row->addWidget(m_addButton);
     button_row->addWidget(m_deleteButton);
@@ -183,6 +222,16 @@ LayerPanel::LayerPanel(QWidget* parent)
             emit textureSetSelected(static_cast<std::size_t>(index));
         }
     });
+    connect(m_heightSlider, &QSlider::sliderMoved, this, &LayerPanel::handleHeightSliderMoved);
+    connect(m_heightSlider, &QSlider::sliderReleased, this, &LayerPanel::handleHeightSliderReleased);
+    connect(m_heightSlider,
+            &QSlider::valueChanged,
+            this,
+            &LayerPanel::handleHeightSliderValueChanged);
+    connect(m_heightSpin,
+            qOverload<double>(&QDoubleSpinBox::valueChanged),
+            this,
+            &LayerPanel::handleHeightSpinValueChanged);
     connect(m_list, &QListWidget::currentItemChanged, this, &LayerPanel::handleCurrentItemChanged);
     connect(m_list, &QListWidget::itemChanged, this, &LayerPanel::handleItemChanged);
     connect(m_opacitySlider, &QSlider::sliderMoved, this, &LayerPanel::handleSliderMoved);
@@ -200,6 +249,7 @@ LayerPanel::LayerPanel(QWidget* parent)
     connect(m_list->model(), &QAbstractItemModel::rowsMoved, this, &LayerPanel::handleRowsMoved);
 
     setTextureSets({}, 0);
+    setHeightStrength(core::kDefaultHeightStrength);
     setLayers({}, core::LayerId{});
 }
 
@@ -224,6 +274,14 @@ std::size_t LayerPanel::selectedTextureSet() const
 {
     const int index = m_textureSet->currentIndex();
     return index >= 0 ? static_cast<std::size_t>(index) : 0;
+}
+
+void LayerPanel::setHeightStrength(float strength)
+{
+    const QSignalBlocker slider_blocker(m_heightSlider);
+    const QSignalBlocker spin_blocker(m_heightSpin);
+    m_heightSlider->setValue(toHeightSlider(strength));
+    m_heightSpin->setValue(strength);
 }
 
 void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId active)
@@ -387,6 +445,38 @@ void LayerPanel::handleLockToggled(bool locked)
     if (const core::LayerId layer = selectedLayer(); layer != core::LayerId{}) {
         emit lockChanged(layer, locked);
     }
+}
+
+void LayerPanel::handleHeightSliderMoved(int value)
+{
+    const QSignalBlocker blocker(m_heightSpin);
+    m_heightSpin->setValue(fromHeightSlider(value));
+    emit heightStrengthPreviewed(selectedTextureSet(), fromHeightSlider(value));
+}
+
+void LayerPanel::handleHeightSliderReleased()
+{
+    emit heightStrengthChanged(selectedTextureSet(), fromHeightSlider(m_heightSlider->value()));
+}
+
+void LayerPanel::handleHeightSliderValueChanged(int value)
+{
+    // ドラッグの間は sliderMoved で表示だけ変え、離したときに確定する。キー・クリックで変えたときはすぐ確定する
+    if (m_heightSlider->isSliderDown()) {
+        return;
+    }
+    const QSignalBlocker blocker(m_heightSpin);
+    m_heightSpin->setValue(fromHeightSlider(value));
+    emit heightStrengthChanged(selectedTextureSet(), fromHeightSlider(value));
+}
+
+void LayerPanel::handleHeightSpinValueChanged(double value)
+{
+    {
+        const QSignalBlocker blocker(m_heightSlider);
+        m_heightSlider->setValue(toHeightSlider(static_cast<float>(value)));
+    }
+    emit heightStrengthChanged(selectedTextureSet(), static_cast<float>(value));
 }
 
 void LayerPanel::handleSliderMoved(int value)

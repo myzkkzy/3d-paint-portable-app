@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMainWindow>
@@ -68,6 +69,37 @@ QSpinBox& spinOf(LayerPanel& panel)
 {
     return *panel.findChild<QSpinBox*>("layerOpacity");
 }
+
+QSlider& heightSliderOf(LayerPanel& panel)
+{
+    return *panel.findChild<QSlider*>("heightStrengthSlider");
+}
+
+QDoubleSpinBox& heightSpinOf(LayerPanel& panel)
+{
+    return *panel.findChild<QDoubleSpinBox*>("heightStrength");
+}
+
+/// 高さの強さのシグナル（テクスチャセットの番号と強さ）
+struct HeightSignals
+{
+    std::vector<std::pair<std::size_t, float>> previewed;
+    std::vector<std::pair<std::size_t, float>> changed;
+
+    explicit HeightSignals(LayerPanel& panel)
+    {
+        QObject::connect(&panel,
+                         &LayerPanel::heightStrengthPreviewed,
+                         [this](std::size_t texture_set, float strength) {
+                             previewed.emplace_back(texture_set, strength);
+                         });
+        QObject::connect(&panel,
+                         &LayerPanel::heightStrengthChanged,
+                         [this](std::size_t texture_set, float strength) {
+                             changed.emplace_back(texture_set, strength);
+                         });
+    }
+};
 
 /// パネルのシグナルを順に記録する
 struct Signals
@@ -452,4 +484,59 @@ TEST(LayerPanelTest, TextureSetComboFollowsTheDocumentWithoutSignals)
     EXPECT_EQ(combo.currentIndex(), 0);
     EXPECT_EQ(combo.count(), 2);
     EXPECT_EQ(signals_count, 0U);
+}
+
+TEST(LayerPanelTest, HeightStrengthFollowsTheDocumentWithoutSignals)
+{
+    // 高さから作る法線の強さ（#108、ADR-074）。選んでいるテクスチャセットの値を出す
+    LayerPanel panel;
+    HeightSignals events(panel);
+    EXPECT_DOUBLE_EQ(heightSpinOf(panel).value(), ppa3d::core::kDefaultHeightStrength);
+    EXPECT_DOUBLE_EQ(heightSpinOf(panel).maximum(), ppa3d::core::kMaxHeightStrength);
+    constexpr float kStrength = 2.5F;
+    panel.setHeightStrength(kStrength);
+    EXPECT_DOUBLE_EQ(heightSpinOf(panel).value(), kStrength);
+    EXPECT_EQ(heightSliderOf(panel).value(), 25); // 0.1 刻み
+    EXPECT_TRUE(events.previewed.empty());
+    EXPECT_TRUE(events.changed.empty());
+}
+
+TEST(LayerPanelTest, DraggingTheHeightStrengthCommitsOnce)
+{
+    LayerPanel panel;
+    panel.setTextureSets({"Body", "Head"}, 1);
+    HeightSignals events(panel);
+    QSlider& slider = heightSliderOf(panel);
+
+    slider.setSliderDown(true);
+    constexpr int kFirst = 30;
+    constexpr int kLast = 45;
+    slider.setSliderPosition(kFirst);
+    slider.setSliderPosition(kLast);
+    slider.setSliderDown(false); // 離す
+
+    ASSERT_EQ(events.previewed.size(), 2U);
+    EXPECT_EQ(events.previewed.at(0).first, 1U); // 選んでいるテクスチャセット
+    EXPECT_FLOAT_EQ(events.previewed.at(1).second, 4.5F);
+    // 履歴に入れるのは離したときの 1 回だけ
+    ASSERT_EQ(events.changed.size(), 1U);
+    EXPECT_EQ(events.changed.at(0).first, 1U);
+    EXPECT_FLOAT_EQ(events.changed.at(0).second, 4.5F);
+    EXPECT_DOUBLE_EQ(heightSpinOf(panel).value(), 4.5);
+}
+
+TEST(LayerPanelTest, HeightStrengthSpinBoxCommitsEachTime)
+{
+    LayerPanel panel;
+    panel.setTextureSets({"Body"}, 0);
+    HeightSignals events(panel);
+    constexpr int kSliderValue = 20;
+    constexpr double kSpinValue = 7.5;
+    heightSliderOf(panel).setValue(kSliderValue); // キーボードや溝のクリック
+    heightSpinOf(panel).setValue(kSpinValue);
+    EXPECT_TRUE(events.previewed.empty());
+    ASSERT_EQ(events.changed.size(), 2U);
+    EXPECT_FLOAT_EQ(events.changed.at(0).second, 2.0F);
+    EXPECT_FLOAT_EQ(events.changed.at(1).second, 7.5F);
+    EXPECT_EQ(heightSliderOf(panel).value(), 75);
 }
