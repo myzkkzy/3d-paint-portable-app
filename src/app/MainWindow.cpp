@@ -672,6 +672,12 @@ void MainWindow::createMenus()
     QAction* frame_action = view_menu->addAction(tr("&Frame All"));
     frame_action->setShortcut(QKeySequence(Qt::Key_F));
     connect(frame_action, &QAction::triggered, m_viewport, &viewport::ViewportWidget::frameScene);
+    // 環境光の回転（#107、ADR-073）。回すのは Shift＋右ドラッグ
+    QAction* reset_light_action = view_menu->addAction(tr("&Reset Light Rotation"));
+    connect(reset_light_action,
+            &QAction::triggered,
+            m_viewport,
+            &viewport::ViewportWidget::resetEnvironmentRotation);
     // 1 チャンネルだけの表示（#105、F-27、ADR-071）
     auto* channel_menu = new ChannelViewMenu(view_menu);
     view_menu->addMenu(channel_menu);

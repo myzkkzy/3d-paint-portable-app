@@ -2,6 +2,7 @@
 
 #include "core/Bounds.h"
 #include "core/Brush.h"
+#include "core/Lighting.h"
 #include "core/Log.h"
 #include "core/MeshBvh.h"
 #include "core/OrbitCamera.h"
@@ -60,7 +61,8 @@ ViewportWidget::DragMode dragModeFor(Qt::MouseButton button,
     case Qt::MiddleButton:
         return modifiers.testFlag(Qt::ShiftModifier) ? DragMode::Pan : DragMode::Orbit;
     case Qt::RightButton:
-        return DragMode::Pan;
+        // Shift＋右ボタンで環境光を回す（#107、ADR-073。Substance 3D Painter と同じ操作）
+        return modifiers.testFlag(Qt::ShiftModifier) ? DragMode::RotateLight : DragMode::Pan;
     case Qt::LeftButton:
         // 左ボタンはペイントに使う。Alt を押しているときだけカメラを回す（中ボタンの無いマウス向け）
         if (modifiers.testFlag(Qt::AltModifier)) {
@@ -213,6 +215,10 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
     if (m_dragMode == DragMode::Orbit) {
         // モデルがポインタについて回るように、カメラは逆に回す。下へドラッグすると上から見る向きになる
         m_camera.orbit(-delta_x * kOrbitRadiansPerPixel, delta_y * kOrbitRadiansPerPixel);
+    } else if (m_dragMode == DragMode::RotateLight) {
+        // 横の動きだけを使う。右へドラッグすると、正面から見て光が右へ回る（+Y のまわりに負の向き）
+        m_environmentRotation = core::wrapEnvironmentRotation(
+            m_environmentRotation - (delta_x * core::kEnvironmentRotationPerPixel));
     } else {
         m_camera.pan(glm::vec2(delta_x, delta_y), static_cast<float>(height()));
     }
@@ -272,6 +278,12 @@ void ViewportWidget::setBrush(const core::Brush& brush)
                           .opacity = core::clampBrushOpacity(brush.opacity),
                           .hardness = core::clampBrushHardness(brush.hardness),
                           .channels = core::clampPaintChannels(brush.channels)};
+    update();
+}
+
+void ViewportWidget::resetEnvironmentRotation()
+{
+    m_environmentRotation = 0.0F;
     update();
 }
 
@@ -422,7 +434,8 @@ void ViewportWidget::endStroke()
 std::optional<core::BrushCursor> ViewportWidget::brushCursor() const
 {
     // カメラを動かしている間は隠す（塗っている間は出す）
-    const bool moving_camera = m_dragMode == DragMode::Orbit || m_dragMode == DragMode::Pan;
+    const bool moving_camera = m_dragMode == DragMode::Orbit || m_dragMode == DragMode::Pan
+                               || m_dragMode == DragMode::RotateLight;
     if (!m_hoverPosition || moving_camera || width() <= 0 || height() <= 0) {
         return std::nullopt;
     }
@@ -507,6 +520,7 @@ void ViewportWidget::renderFrame()
     frame.camera = m_camera.camera();
     frame.brushCursor = brushCursor();
     frame.displayChannel = m_displayChannel;
+    frame.environmentRotation = m_environmentRotation;
     // 描けなかったフレーム（最小化など）のストロークは捨てる。始めを捨てたストロークは render が塗らない
     frame.stroke = std::exchange(m_pendingStroke, std::nullopt);
 
