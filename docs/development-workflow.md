@@ -220,6 +220,22 @@ pwsh tools/performance/measure-strokes.ps1 -Exe build/windows-msvc-release/3DPPA
 pwsh tools/checks/check-paint-channels.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/paint-channels -Gpu 2
 ```
 
+### ライトの回転を実際の入力で確かめる（ADR-073）
+
+Shift＋右ドラッグで環境光（ライト）が回り、「View > Reset Light Rotation」で戻ることを、本物のマウス・キー入力で確かめる。
+ビューポートを画面から撮って比べ、次を確かめる。
+
+- ドラッグで照らされ方が変わり、背景（カメラ）は変わらないこと
+- メニューで最初と同じ画像に戻ること
+- 環境光の HDRI を読み、ログに警告・エラーが無いこと
+
+ドラッグの前後のウィンドウの画面（`<Tag>-initial.png`・`<Tag>-rotated.png`）を `-OutDir` に残す。
+実行の間（20 秒ほど）は PC に触らない。すべて通れば終了コード 0、どれかが失敗すれば 1。
+
+```powershell
+pwsh tools/checks/check-light-rotation.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/light-rotation -Gpu 2 -Tag uhd
+```
+
 ## 7. テスト方針
 
 | 対象 | 方法 | 実行場所 |

@@ -96,4 +96,4 @@ ADR-072 では、IBL が入るまでの仮の光（カメラについて回る�
 - `tests/io/EnvironmentReaderTest.cpp`：同梱の HDRI と、RGBE の値をそのまま読めること、壊れたファイルを読まないこと
 - `tests/core/LightingTest.cpp`：正距円筒の向きと回転、トーンマップの値
 - `tests/render/PbrShadingTest.cpp`：基準画像（UHD 730 で作成）と、ラフネス・メタリックの性質
-- アプリで、Shift＋右ドラッグで光が回り、メニューで戻ることを、UHD 730 と RTX 3060 で撮った画面で確かめる
+- `tools/checks/check-light-rotation.ps1`：アプリに本物のマウス・キー入力を送り、Shift＋右ドラッグで光が回り（背景は変わらない）、メニューで戻ることを、撮った画面で確かめる。UHD 730 と RTX 3060 で通ることを確かめた
