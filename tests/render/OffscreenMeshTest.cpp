@@ -9,6 +9,7 @@
 
 #include "core/Brush.h"
 #include "core/Camera.h"
+#include "core/Channel.h"
 #include "core/Lighting.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
@@ -166,7 +167,7 @@ TEST(OffscreenMeshTest, LoadedModelWithoutNormalsIsLit)
     const float ambient_only = base * lighting.ambient;
     const float expected = base
                            * (lighting.ambient
-                              + (lighting.diffuse
+                              + (lighting.directional
                                  * glm::dot(glm::vec3(0.0F, 1.0F, 0.0F),
                                             lighting.directionToLight)));
     EXPECT_GT(linearFromSrgb8(red), ambient_only + kLitMargin);
@@ -199,7 +200,13 @@ TEST(OffscreenMeshTest, SetModelReplacesDrawnModelAndKeepsItOnFailure)
         kept = offscreen.render(*mesh, kReferenceClearColor, obliqueCamera());
         // 赤い正方形（xy 平面、+Z 向き）に替えて、+Z の側から見る
         EXPECT_TRUE(mesh->setModel(*quad.model));
-        replaced = offscreen.render(*mesh, kReferenceClearColor, Camera{});
+        // 色を比べるので、陰の無いベースカラーの表示で描く（PBR の鏡面反射は白を足す。#106）
+        replaced = offscreen.render(*mesh,
+                                    kReferenceClearColor,
+                                    Camera{},
+                                    std::nullopt,
+                                    std::nullopt,
+                                    ppa3d::core::Channel::BaseColor);
 
         // 空のモデルを断ったときのエラーのログは想定どおり。それ以外（Validation Layer など）は無いこと
         std::vector<LogEntry> problems = capture.vulkanProblems();
@@ -241,7 +248,13 @@ TEST(OffscreenMeshTest, DrawsEachSubmeshWithItsMaterialColor)
         const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model);
         {
             OffscreenRenderer offscreen(*device, kOffscreen);
-            actual = offscreen.render(*mesh, kReferenceClearColor, Camera{});
+            // 色を比べるので、陰の無いベースカラーの表示で描く（PBR の鏡面反射は白を足す。#106）
+            actual = offscreen.render(*mesh,
+                                      kReferenceClearColor,
+                                      Camera{},
+                                      std::nullopt,
+                                      std::nullopt,
+                                      ppa3d::core::Channel::BaseColor);
         }
         const std::vector<LogEntry> problems = capture.vulkanProblems();
         EXPECT_TRUE(problems.empty()) << describe(problems);

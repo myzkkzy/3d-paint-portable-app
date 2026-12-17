@@ -2,7 +2,9 @@
 //   塗った結果を、描いた画素（合成のテクスチャをメッシュが UV で読んだもの）で確かめる。
 //   実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）。
 //
-//   ライティングの式に依存しないよう、色は「赤 ÷ 緑」などの比で見る（白い所は 1、赤く塗った所は大きい）
+//   ライティングの式に依存しないよう、ベースカラーだけの陰の無い表示（#105、ADR-071）で描き、
+//   色は「赤 ÷ 緑」などの比で見る（白い所は 1、赤く塗った所は大きい）。PBR の鏡面反射（#106）は
+//   色に関係なく白を足すので、陰を付けた表示では比が変わる
 
 #include "core/Brush.h"
 #include "core/Camera.h"
@@ -304,7 +306,12 @@ public:
     [[nodiscard]] Image render(const Camera& camera,
                                const std::optional<StrokeFrame>& stroke = std::nullopt)
     {
-        return m_offscreen->render(*m_mesh, kReferenceClearColor, camera, std::nullopt, stroke);
+        return m_offscreen->render(*m_mesh,
+                                   kReferenceClearColor,
+                                   camera,
+                                   std::nullopt,
+                                   stroke,
+                                   Channel::BaseColor);
     }
 
     /// 書き出しと同じく、テクスチャセットの合成のテクスチャを読む（読めるまで繰り返し調べる）

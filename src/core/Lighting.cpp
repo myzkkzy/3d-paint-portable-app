@@ -21,7 +21,7 @@ ViewLighting viewLighting(const Camera& camera)
     const glm::vec3 offset = camera.target - camera.position;
     const glm::vec3 side = glm::cross(offset, camera.up);
     if (glm::dot(offset, offset) <= 0.0F || glm::dot(side, side) <= 0.0F) {
-        return ViewLighting{.ambient = kAmbientIntensity, .diffuse = kDiffuseIntensity};
+        return ViewLighting{.ambient = kAmbientIntensity, .directional = kDirectionalIntensity};
     }
     const glm::vec3 forward = glm::normalize(offset);
     const glm::vec3 right = glm::normalize(side);
@@ -30,7 +30,7 @@ ViewLighting viewLighting(const Camera& camera)
     const glm::vec3 to_light = -forward + (screen_up * kLightUpRatio) - (right * kLightLeftRatio);
     return ViewLighting{.directionToLight = glm::normalize(to_light),
                         .ambient = kAmbientIntensity,
-                        .diffuse = kDiffuseIntensity};
+                        .directional = kDirectionalIntensity};
 }
 
 } // namespace ppa3d::core

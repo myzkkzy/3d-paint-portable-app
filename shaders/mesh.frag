@@ -1,8 +1,10 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// メッシュ（#34、#81、ADR-028、ADR-043）。平行光源＋環境光の拡散反射（Lambert）で、
-//   マテリアルの合成のテクスチャ（ペイントしたベースカラー）の色に陰を付ける
-//   計算はリニアで行い、swapchain の sRGB 形式が書き込み時に sRGB に戻す（ADR-012）
+// メッシュ（#34、#81、ADR-028、ADR-043）。マテリアルの合成のテクスチャ（ペイントしたベースカラー・ラフネス・
+//   メタリック）を、平行光源＋一様な環境光のメタリック／ラフネスの PBR で照らす（#106、ADR-072。pbr.glsl）
+//   法線マップ・高さはまだ使わない（#108、#109）
+//   計算はリニアで行い、swapchain の sRGB 形式が書き込み時に sRGB に戻す（ADR-012）。
+//   トーンマップはまだせず、1 を超えた分は切り捨てる（#107 で露出と一緒に決める）
 //   1 チャンネルの表示（#105、ADR-071）では陰を付けず、テクスチャに入っている値をそのまま画面の値にする
 //   （ラフネス 0.5 は 128 の灰色、法線は法線マップの色）
 //   ブラシカーソル（#80、ADR-042）：画面上の円（ブラシが当たる範囲。ADR-009）の輪を、モデルの表面にだけ重ねる
@@ -16,10 +18,13 @@ layout(set = 0, binding = 0) uniform FrameUniforms
     vec4 brushCursor;
     // x：表示（0 ならマテリアル、1〜5 なら core::Channel の値 + 1 のチャンネルだけ）
     vec4 display;
+    // xyz：カメラの位置（ワールド座標）。w は使わない
+    vec4 cameraPosition;
 }
 frame;
 
 #include "color.glsl"
+#include "pbr.glsl"
 
 // 描く区分（Submesh）のマテリアルの、チャンネルごとの合成のテクスチャ（render/PaintTextures.h。core::Channel の順）。
 //   ベースカラーは sRGB の形式なので、読むとリニアになる（ADR-012）。マテリアルの基本色は合成の始めに入っているので、
@@ -40,6 +45,7 @@ const int kDisplayNormal = 5;
 
 layout(location = 0) in vec3 in_normal;
 layout(location = 1) in vec2 in_uv;
+layout(location = 2) in vec3 in_position;
 
 layout(location = 0) out vec4 out_color;
 
@@ -100,8 +106,14 @@ void main()
     if (!gl_FrontFacing) {
         normal = -normal;
     }
-    const float lambert = max(dot(normal, frame.directionToLight.xyz), 0.0);
-    const float light = frame.lightIntensity.x + frame.lightIntensity.y * lambert;
     const vec4 base_color = texture(base_color_texture, in_uv);
-    out_color = vec4(drawBrushCursor(base_color.rgb * light), base_color.a);
+    PbrSurface surface;
+    surface.baseColor = base_color.rgb;
+    surface.metallic = clamp(texture(metallic_texture, in_uv).r, 0.0, 1.0);
+    surface.roughness = clamp(texture(roughness_texture, in_uv).r, 0.0, 1.0);
+    surface.normal = normal;
+    surface.toView = normalize(frame.cameraPosition.xyz - in_position);
+    const vec3 color = ambientLight(surface, frame.lightIntensity.x)
+                       + directLight(surface, frame.directionToLight.xyz, frame.lightIntensity.y);
+    out_color = vec4(drawBrushCursor(color), base_color.a);
 }
