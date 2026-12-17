@@ -1,4 +1,4 @@
-// 組み込みの立方体（#34）。GPU を使わない
+// 組み込みの形（立方体 #34、球 #106）。GPU を使わない
 //   背面カリング（表は反時計回り）で正しく見えるには、どの三角形も外から見て反時計回りであること
 
 #include "core/Primitives.h"
@@ -78,4 +78,34 @@ TEST(PrimitivesTest, CubeFacesHaveDistinctColors)
         EXPECT_FLOAT_EQ(material.baseColor.a, 1.0F);
     }
     EXPECT_EQ(colors.size(), kFaceCount);
+}
+
+TEST(PrimitivesTest, SphereIsValidModelWithOutwardCounterClockwiseTriangles)
+{
+    // PBR のテストに使う球（#106）。頂点は半径 0.5 の上、法線は外向き、三角形は外から見て反時計回り
+    const Model sphere = ppa3d::core::makeSphereModel();
+    EXPECT_TRUE(ppa3d::core::isValid(sphere));
+    ASSERT_EQ(sphere.materials.size(), 1U);
+    ASSERT_EQ(sphere.mesh.submeshes.size(), 1U);
+    EXPECT_EQ(sphere.mesh.submeshes.front().indexCount, sphere.mesh.indices.size());
+    EXPECT_TRUE(sphere.mesh.hasUvs());
+    // 極の段は 1 段に三角形 1 つずつ、ほかの段は 2 つずつ
+    constexpr std::size_t kTriangles = static_cast<std::size_t>(ppa3d::core::kSphereSegments)
+                                       * ((2 * ppa3d::core::kSphereRings) - 2);
+    EXPECT_EQ(sphere.mesh.indices.size(), kTriangles * 3);
+    constexpr float kRadius = 0.5F;
+    for (std::size_t i = 0; i < sphere.mesh.vertexCount(); ++i) {
+        const glm::vec3& position = sphere.mesh.positions.at(i);
+        EXPECT_NEAR(glm::length(position), kRadius, kTolerance);
+        EXPECT_NEAR(glm::length(sphere.mesh.normals.at(i)), 1.0F, kTolerance);
+        EXPECT_GT(glm::dot(sphere.mesh.normals.at(i), position), 0.0F);
+    }
+    for (std::size_t i = 0; i < sphere.mesh.indices.size(); i += 3) {
+        const glm::vec3& first = sphere.mesh.positions.at(sphere.mesh.indices.at(i));
+        const glm::vec3& second = sphere.mesh.positions.at(sphere.mesh.indices.at(i + 1));
+        const glm::vec3& third = sphere.mesh.positions.at(sphere.mesh.indices.at(i + 2));
+        const glm::vec3 face_normal = glm::cross(second - first, third - first);
+        // 面積があり、外を向いている
+        EXPECT_GT(glm::dot(face_normal, first + second + third), 0.0F) << "triangle " << (i / 3);
+    }
 }

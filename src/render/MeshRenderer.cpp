@@ -46,14 +46,19 @@ struct FrameUniforms
     glm::mat4 viewProjection{1.0F};
     /// xyz：表面から光源へ向かう向き
     glm::vec4 directionToLight{0.0F};
-    /// x：環境光、y：平行光源の強さ
+    /// x：環境光、y：平行光源の強さ（core::ViewLighting）
     glm::vec4 lightIntensity{0.0F};
     /// ブラシカーソル（#80、ADR-042。物理ピクセル）。xy：中心、z：半径、w：線の太さ（0 なら描かない）
     glm::vec4 brushCursor{0.0F};
     /// x：表示（0 ならマテリアル、1 以上なら core::Channel の値 + 1 のチャンネルだけ。#105、ADR-071）
     glm::vec4 display{0.0F};
+    /// xyz：カメラの位置（ワールド座標。PBR の視線の向きに使う。#106、ADR-072）
+    glm::vec4 cameraPosition{0.0F};
 };
-static_assert(sizeof(FrameUniforms) == sizeof(glm::mat4) + (sizeof(glm::vec4) * 4));
+/// FrameUniforms の vec4 の数
+constexpr std::size_t kFrameUniformVectors = 5;
+static_assert(sizeof(FrameUniforms)
+              == sizeof(glm::mat4) + (sizeof(glm::vec4) * kFrameUniformVectors));
 
 /// カーソルを UBO の形にする（無ければ線の太さ 0 で、描かない）
 glm::vec4 brushCursorUniform(const std::optional<core::BrushCursor>& cursor) noexcept
@@ -451,11 +456,12 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
     const FrameUniforms uniforms{.viewProjection = core::viewProjectionMatrix(frame.camera, aspect),
                                  .directionToLight = glm::vec4(lighting.directionToLight, 0.0F),
                                  .lightIntensity = glm::vec4(lighting.ambient,
-                                                             lighting.diffuse,
+                                                             lighting.directional,
                                                              0.0F,
                                                              0.0F),
                                  .brushCursor = brushCursorUniform(frame.brushCursor),
-                                 .display = displayUniform(frame.displayChannel)};
+                                 .display = displayUniform(frame.displayChannel),
+                                 .cameraPosition = glm::vec4(frame.camera.position, 1.0F)};
     if (!m_device->writeBuffer(m_frameBuffers.at(frame.frameIndex),
                                std::as_bytes(std::span(&uniforms, 1)),
                                0)) {

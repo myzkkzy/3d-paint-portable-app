@@ -134,6 +134,7 @@ add_executable(
     render/OffscreenTriangleTest.cpp
     render/PaintCompositeTest.cpp
     render/PaintStrokeTest.cpp
+    render/PbrShadingTest.cpp
     render/UndoTilesTest.cpp
 )
 target_compile_definitions(

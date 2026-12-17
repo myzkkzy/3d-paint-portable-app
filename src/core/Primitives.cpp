@@ -3,11 +3,13 @@
 #include "core/ColorSpace.h"
 #include "core/Mesh.h"
 
+#include <glm/ext/scalar_constants.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -104,6 +106,51 @@ Model makeCubeModel()
             Material{.name = std::string(face.name),
                      .baseColor = glm::vec4(srgbToLinear(face.srgbColor), 1.0F)});
     }
+    return model;
+}
+
+Model makeSphereModel()
+{
+    constexpr float kRadius = 0.5F;
+    constexpr std::uint32_t kColumns = kSphereSegments + 1; // 継ぎ目の頂点を分ける
+    Model model;
+    Mesh& mesh = model.mesh;
+    const std::size_t vertex_total = static_cast<std::size_t>(kSphereRings + 1) * kColumns;
+    mesh.positions.reserve(vertex_total);
+    mesh.normals.reserve(vertex_total);
+    mesh.uvs.reserve(vertex_total);
+    for (std::uint32_t ring = 0; ring <= kSphereRings; ++ring) {
+        const float v_coord = static_cast<float>(ring) / static_cast<float>(kSphereRings);
+        const float polar = v_coord * glm::pi<float>(); // 上の極から
+        for (std::uint32_t segment = 0; segment < kColumns; ++segment) {
+            const float u_coord = static_cast<float>(segment) / static_cast<float>(kSphereSegments);
+            const float azimuth = u_coord * 2.0F * glm::pi<float>(); // +Z から +X の側へ
+            const glm::vec3 normal{std::sin(polar) * std::sin(azimuth),
+                                   std::cos(polar),
+                                   std::sin(polar) * std::cos(azimuth)};
+            mesh.positions.push_back(normal * kRadius);
+            mesh.normals.push_back(normal);
+            mesh.uvs.emplace_back(u_coord, v_coord);
+        }
+    }
+    // 外から見て反時計回り。極の段では、1 点に縮んだ辺の側の三角形（面積 0）を作らない
+    for (std::uint32_t ring = 0; ring < kSphereRings; ++ring) {
+        for (std::uint32_t segment = 0; segment < kSphereSegments; ++segment) {
+            const std::uint32_t upper_left = (ring * kColumns) + segment;
+            const std::uint32_t lower_left = upper_left + kColumns;
+            if (ring + 1 < kSphereRings) {
+                mesh.indices.insert(mesh.indices.end(), {upper_left, lower_left, lower_left + 1});
+            }
+            if (ring > 0) {
+                mesh.indices.insert(mesh.indices.end(),
+                                    {upper_left, lower_left + 1, upper_left + 1});
+            }
+        }
+    }
+    mesh.submeshes.push_back(Submesh{.firstIndex = 0,
+                                     .indexCount = static_cast<std::uint32_t>(mesh.indices.size()),
+                                     .materialIndex = 0});
+    model.materials.push_back(Material{.name = "Sphere", .baseColor = glm::vec4(1.0F)});
     return model;
 }
 

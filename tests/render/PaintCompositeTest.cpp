@@ -3,8 +3,9 @@
 //   実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）。
 //
 //   正方形（xy 平面、+Z 向き、UV は全体で 0〜1）を +Z の側から見る。
+//   ライティングの式に依存しないよう、ベースカラーだけの陰の無い表示（#105、ADR-071）で描く。
 //   同じカメラで白いマテリアル（ドキュメントなし）を描いた画素を「白の明るさ」とし、
-//   合成の色 × 白の明るさ になるかを見る（ライティングの式に依存しない）
+//   合成の色 × 白の明るさ になるかを見る（PBR の鏡面反射（#106）は色に関係なく白を足すので、陰を付けた表示では成り立たない）
 
 #include "core/Camera.h"
 #include "core/Channel.h"
@@ -235,7 +236,8 @@ public:
 
     [[nodiscard]] Image render(const Camera& camera = Camera{})
     {
-        return m_offscreen->render(*m_mesh, kBackground, camera);
+        return m_offscreen
+            ->render(*m_mesh, kBackground, camera, std::nullopt, std::nullopt, Channel::BaseColor);
     }
 
     /// 1 チャンネルだけの表示で描く（#105）

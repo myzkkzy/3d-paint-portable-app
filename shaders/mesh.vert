@@ -1,5 +1,6 @@
 #version 460
-// メッシュ（#31、#34、#81）。カメラの行列で位置を変換し、法線と UV をフラグメントシェーダーに渡す
+// メッシュ（#31、#34、#81、#106）。カメラの行列で位置を変換し、法線・UV・ワールド座標の位置（視線の向きに使う）を
+//   フラグメントシェーダーに渡す
 //   UBO は set 0・binding 0（rhi/vulkan/MeshRenderer.cpp の FrameUniforms と同じ並び）
 
 layout(set = 0, binding = 0) uniform FrameUniforms
@@ -21,6 +22,7 @@ layout(location = 2) in vec2 in_uv;
 
 layout(location = 0) out vec3 out_normal;
 layout(location = 1) out vec2 out_uv;
+layout(location = 2) out vec3 out_position;
 
 void main()
 {
@@ -28,4 +30,5 @@ void main()
     gl_Position = frame.viewProjection * vec4(in_position, 1.0);
     out_normal = in_normal;
     out_uv = in_uv;
+    out_position = in_position;
 }

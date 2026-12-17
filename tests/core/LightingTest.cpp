@@ -1,4 +1,4 @@
-// ビューポートのライティング（#34、ADR-028）。光はカメラの左上・後ろから当たる
+// ビューポートのライティング（#34、ADR-028、ADR-072）。光はカメラの左上・後ろから当たる
 
 #include "core/Lighting.h"
 #include "core/Camera.h"
@@ -49,8 +49,8 @@ TEST(LightingTest, IntensitiesAddUpToOne)
 {
     const ViewLighting lighting = ppa3d::core::viewLighting(Camera{});
     EXPECT_GT(lighting.ambient, 0.0F);
-    EXPECT_GT(lighting.diffuse, lighting.ambient);
-    EXPECT_NEAR(lighting.ambient + lighting.diffuse, 1.0F, kTolerance);
+    EXPECT_GT(lighting.directional, lighting.ambient);
+    EXPECT_NEAR(lighting.ambient + lighting.directional, 1.0F, kTolerance);
 }
 
 TEST(LightingTest, DegenerateCameraStillHasUnitLight)
