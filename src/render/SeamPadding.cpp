@@ -77,6 +77,7 @@ constexpr std::array kVertexAttributes{
 rhi::TextureRenderDesc clearedTarget(rhi::TextureHandle texture)
 {
     return rhi::TextureRenderDesc{.target = texture,
+                                  .mipLevel = 0,
                                   .clearColor = kNoOffset,
                                   .depthTarget = rhi::TextureHandle{},
                                   .clearDepth = std::nullopt};

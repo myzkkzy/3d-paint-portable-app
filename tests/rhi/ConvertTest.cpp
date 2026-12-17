@@ -27,6 +27,8 @@ TEST(ConvertTest, FormatsRoundTrip)
         Format::R8G8B8A8Srgb,
         Format::B8G8R8A8Unorm,
         Format::B8G8R8A8Srgb,
+        Format::R16G16Float,
+        Format::R16G16B16A16Float,
         Format::R32G32Float,
         Format::R32G32B32Float,
         Format::R32G32B32A32Float,
@@ -40,7 +42,7 @@ TEST(ConvertTest, FormatsRoundTrip)
         EXPECT_EQ(fromVkFormat(vk_format), format);
     }
     EXPECT_EQ(toVkFormat(Format::Undefined), VK_FORMAT_UNDEFINED);
-    EXPECT_EQ(fromVkFormat(VK_FORMAT_R16G16B16A16_SFLOAT), Format::Undefined);
+    EXPECT_EQ(fromVkFormat(VK_FORMAT_R16G16B16A16_UNORM), Format::Undefined);
 }
 
 TEST(ConvertTest, SwapchainAndDepthFormatsMapToVulkan)

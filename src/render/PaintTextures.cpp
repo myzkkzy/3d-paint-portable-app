@@ -922,6 +922,7 @@ void PaintTextures::recordClearMasks(rhi::CommandList& commands)
     for (const StrokeTarget& target : m_strokeTargets) {
         if (commands.beginRendering(
                 rhi::TextureRenderDesc{.target = target.mask,
+                                       .mipLevel = 0,
                                        .clearColor = rhi::Color{.r = 0.0F, .a = 0.0F},
                                        .depthTarget = rhi::TextureHandle{},
                                        .clearDepth = std::nullopt})) {
@@ -979,6 +980,7 @@ void PaintTextures::recordCommitChannel(rhi::CommandList& commands,
     const auto group = m_strokeGroups.find(LayerKey{target.layer, paint.channel});
     if (!scratch.valid() || !layer.valid() || group == m_strokeGroups.end()
         || !commands.beginRendering(rhi::TextureRenderDesc{.target = scratch,
+                                                           .mipLevel = 0,
                                                            .clearColor = rhi::Color{},
                                                            .depthTarget = rhi::TextureHandle{},
                                                            .clearDepth = std::nullopt})) {
@@ -1197,6 +1199,7 @@ void PaintTextures::recordMerge(rhi::CommandList& commands, const LayerOperation
             continue;
         }
         if (!commands.beginRendering(rhi::TextureRenderDesc{.target = target,
+                                                            .mipLevel = 0,
                                                             .clearColor = rhi::Color{},
                                                             .depthTarget = rhi::TextureHandle{},
                                                             .clearDepth = std::nullopt})) {
@@ -1259,6 +1262,7 @@ void PaintTextures::recordComposite(rhi::CommandList& commands, const GpuMesh& m
             }
             // ベースの値で塗りつぶしてから、レイヤーを下から重ねる（ADR-039）
             if (!commands.beginRendering(rhi::TextureRenderDesc{.target = texture,
+                                                                .mipLevel = 0,
                                                                 .clearColor = toColor(entry.base),
                                                                 .depthTarget = rhi::TextureHandle{},
                                                                 .clearDepth = std::nullopt})) {
@@ -1534,6 +1538,7 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
             commands.copyTexture(
                 rhi::TextureCopy{.source = composite, .destination = source.texture, .regions = {}});
             if (!commands.beginRendering(rhi::TextureRenderDesc{.target = composite,
+                                                                .mipLevel = 0,
                                                                 .clearColor = std::nullopt,
                                                                 .depthTarget = rhi::TextureHandle{},
                                                                 .clearDepth = std::nullopt})) {

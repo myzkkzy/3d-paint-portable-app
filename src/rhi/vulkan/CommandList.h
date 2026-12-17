@@ -57,8 +57,9 @@ public:
                              std::span<const BufferTextureRegion> regions) override;
 
 private:
-    /// target の 0 段目を色の描画先の layout に移し、attachment の設定を返す
+    /// target の段 level を色の描画先の layout に移し、attachment の設定を返す
     VkRenderingAttachmentInfo beginColorAttachment(const Texture& target,
+                                                   std::uint32_t level,
                                                    const std::optional<Color>& clear);
     /// target の 0 段目を深度の描画先の layout に移し、attachment の設定を返す
     VkRenderingAttachmentInfo beginDepthAttachment(const Texture& target,
@@ -71,6 +72,8 @@ private:
     /// beginRendering で描画中のテクスチャ（描画していなければ nullptr）
     const Texture* m_colorTarget = nullptr;
     const Texture* m_depthTarget = nullptr;
+    /// 描画中の色の描画先の段（#107）
+    std::uint32_t m_colorLevel = 0;
 };
 
 } // namespace ppa3d::rhi::vk

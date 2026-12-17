@@ -55,6 +55,7 @@ std::uint32_t texelSize(VkFormat format) noexcept
     case VK_FORMAT_B8G8R8A8_UNORM:
     case VK_FORMAT_B8G8R8A8_SRGB:
     case VK_FORMAT_R16G16_UNORM:
+    case VK_FORMAT_R16G16_SFLOAT:
     case VK_FORMAT_R32_SFLOAT:
         return 4;
     case VK_FORMAT_R16G16B16A16_UNORM:
@@ -165,21 +166,27 @@ std::optional<Texture> Texture::create(const Device& device, const TextureDesc& 
                          texture.m_view,
                          std::format("{} view", desc.name));
 
-    // 描画先（dynamic rendering）の view は 1 段だけを見る必要がある
+    // 描画先（dynamic rendering）の view は 1 段だけを見る必要がある。段ごとに作る（#107）
     if (texture.m_colorTarget && mip_levels > 1) {
         view_info.subresourceRange.levelCount = 1;
-        result = vkCreateImageView(device.handle(), &view_info, nullptr, &texture.m_attachmentView);
-        if (result != VK_SUCCESS) {
-            texture.m_attachmentView = VK_NULL_HANDLE;
-            log::error(kLogCategory,
-                       "Failed to create the attachment view of texture {} (VkResult {})",
-                       desc.name,
-                       static_cast<int>(result));
-            return std::nullopt;
+        texture.m_levelViews.reserve(mip_levels);
+        for (std::uint32_t level = 0; level < mip_levels; ++level) {
+            view_info.subresourceRange.baseMipLevel = level;
+            VkImageView level_view = VK_NULL_HANDLE;
+            result = vkCreateImageView(device.handle(), &view_info, nullptr, &level_view);
+            if (result != VK_SUCCESS) {
+                log::error(kLogCategory,
+                           "Failed to create the attachment view {} of texture {} (VkResult {})",
+                           level,
+                           desc.name,
+                           static_cast<int>(result));
+                return std::nullopt; // 作った view は texture のデストラクタで破棄される
+            }
+            texture.m_levelViews.push_back(level_view);
+            device.setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW,
+                                 level_view,
+                                 std::format("{} attachment view {}", desc.name, level));
         }
-        device.setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW,
-                             texture.m_attachmentView,
-                             std::format("{} attachment view", desc.name));
     }
 
     log::debug(kLogCategory,
@@ -202,7 +209,7 @@ Texture::Texture(Texture&& other) noexcept
     , m_image(std::exchange(other.m_image, VK_NULL_HANDLE))
     , m_allocation(std::exchange(other.m_allocation, nullptr))
     , m_view(std::exchange(other.m_view, VK_NULL_HANDLE))
-    , m_attachmentView(std::exchange(other.m_attachmentView, VK_NULL_HANDLE))
+    , m_levelViews(std::exchange(other.m_levelViews, {}))
     , m_format(std::exchange(other.m_format, VK_FORMAT_UNDEFINED))
     , m_width(std::exchange(other.m_width, 0))
     , m_height(std::exchange(other.m_height, 0))
@@ -222,7 +229,7 @@ Texture& Texture::operator=(Texture&& other) noexcept
         m_image = std::exchange(other.m_image, VK_NULL_HANDLE);
         m_allocation = std::exchange(other.m_allocation, nullptr);
         m_view = std::exchange(other.m_view, VK_NULL_HANDLE);
-        m_attachmentView = std::exchange(other.m_attachmentView, VK_NULL_HANDLE);
+        m_levelViews = std::exchange(other.m_levelViews, {});
         m_format = std::exchange(other.m_format, VK_FORMAT_UNDEFINED);
         m_width = std::exchange(other.m_width, 0);
         m_height = std::exchange(other.m_height, 0);
@@ -243,10 +250,10 @@ VkDeviceSize Texture::byteSize() const noexcept
 void Texture::reset() noexcept
 {
     // view を先に、image を後に破棄する
-    if (m_attachmentView != VK_NULL_HANDLE) {
-        vkDestroyImageView(m_device, m_attachmentView, nullptr);
-        m_attachmentView = VK_NULL_HANDLE;
+    for (const VkImageView level_view : m_levelViews) {
+        vkDestroyImageView(m_device, level_view, nullptr);
     }
+    m_levelViews.clear();
     if (m_view != VK_NULL_HANDLE) {
         vkDestroyImageView(m_device, m_view, nullptr);
         m_view = VK_NULL_HANDLE;

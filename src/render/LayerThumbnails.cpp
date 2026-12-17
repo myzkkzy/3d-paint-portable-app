@@ -167,6 +167,7 @@ void LayerThumbnails::record(rhi::CommandList& commands,
             continue;
         }
         if (!commands.beginRendering(rhi::TextureRenderDesc{.target = entry.target,
+                                                            .mipLevel = 0,
                                                             .clearColor = rhi::Color{},
                                                             .depthTarget = rhi::TextureHandle{},
                                                             .clearDepth = std::nullopt})) {

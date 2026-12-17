@@ -34,6 +34,8 @@ struct FrameContext
     std::optional<core::StrokeFrame> stroke;
     /// 1 チャンネルだけを表示するなら、そのチャンネル（#105、ADR-071）。空ならマテリアルの表示
     std::optional<core::Channel> displayChannel;
+    /// 環境光（HDRI）を縦の軸のまわりに回す角度（ラジアン。#107、ADR-073）
+    float environmentRotation = 0.0F;
 };
 
 /// dynamic rendering の内側の描画を記録する（描く中身）。

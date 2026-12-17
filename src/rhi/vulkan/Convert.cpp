@@ -17,6 +17,8 @@ constexpr std::array kFormats{
     std::pair{Format::R8G8B8A8Srgb, VK_FORMAT_R8G8B8A8_SRGB},
     std::pair{Format::B8G8R8A8Unorm, VK_FORMAT_B8G8R8A8_UNORM},
     std::pair{Format::B8G8R8A8Srgb, VK_FORMAT_B8G8R8A8_SRGB},
+    std::pair{Format::R16G16Float, VK_FORMAT_R16G16_SFLOAT},
+    std::pair{Format::R16G16B16A16Float, VK_FORMAT_R16G16B16A16_SFLOAT},
     std::pair{Format::R32G32Float, VK_FORMAT_R32G32_SFLOAT},
     std::pair{Format::R32G32B32Float, VK_FORMAT_R32G32B32_SFLOAT},
     std::pair{Format::R32G32B32A32Float, VK_FORMAT_R32G32B32A32_SFLOAT},
