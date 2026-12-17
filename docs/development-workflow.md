@@ -236,6 +236,23 @@ Shift＋右ドラッグで環境光（ライト）が回り、「View > Reset Li
 pwsh tools/checks/check-light-rotation.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/light-rotation -Gpu 2 -Tag uhd
 ```
 
+### 高さから作る法線を実際の入力で確かめる（ADR-074）
+
+高さだけを選んだブラシで塗ると陰影の凹凸が出て、Layers パネルの Height Strength で強さが変わることを、本物のマウス・キー入力で確かめる。
+ビューポートを画面から撮って比べ、保存したプロジェクトを読み、次を確かめる。
+
+- 高さを塗ると陰影が変わり、強さ 0 では塗る前と同じ画像に、強さ 10 では強さ 1 より大きく変わること
+- 「Edit > Undo」「Edit > Redo」で、強さと画像が戻り、進むこと
+- プロジェクトに強さ（`heightStrength`）が保存され、ログに警告・エラーが無いこと
+
+取り消し・やり直しはメニューのアクセラレータで送る。数値の入力欄にフォーカスがあると、Ctrl+Z は入力欄の文字の取り消しに使われるため。
+塗った後と強さ 10 のウィンドウの画面（`<Tag>-painted.png`・`<Tag>-strong.png`）と、保存したプロジェクトを `-OutDir` に残す。
+実行の間（40 秒ほど）は PC に触らない。すべて通れば終了コード 0、どれかが失敗すれば 1。
+
+```powershell
+pwsh tools/checks/check-height-normal.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/height-normal -Gpu 2 -Tag uhd
+```
+
 ## 7. テスト方針
 
 | 対象 | 方法 | 実行場所 |

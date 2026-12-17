@@ -1,6 +1,6 @@
 # ADR-074: 高さから作る法線は表示のシェーダーでその場で計算し、強さはテクスチャセットごとに保存する
 
-- 状態：承認
+- 状態：承認（ADR-070 のブラシの値の欄のうち、高さだけを -100%〜100% にする）
 - 日付：2026-12-17
 - 関連：[ADR-013](013-normal-channel.md)（法線の編集）、[ADR-034](034-mikktspace-tangents.md)（タンジェント）、[ADR-039](039-document-structure.md)（ドキュメントの構造）、[ADR-040](040-command-history.md)（Undo）、[ADR-057](057-project-file-details.md)（プロジェクトファイル）、[ADR-066](066-gpu-memory-budget.md)（GPU メモリ）、[ADR-069](069-channel-coverage.md)（チャンネルの形式）、[ADR-071](071-channel-composites-and-view.md)（チャンネルごとの合成）、[ADR-073](073-hdri-image-based-lighting.md)（環境光）
 
@@ -23,9 +23,13 @@ ADR-013 で、高さを白黒で描き、表示と書き出しのときに法線
 - **高さから作る法線は、マテリアルの表示（mesh.frag）の中で、その場で計算する**。新しいテクスチャは作らない
   - 式は `shaders/include/height_normal.glsl`。書き出し（#113）でも同じ式を使う
   - 高さの合成を、上下左右に 1 テクセル（0 段目の大きさ）ずらして 4 回読み、中心差分で UV の 1 単位あたりの傾きを求める。遠くでは自動でミップマップを読むので、凹凸は滑らかに弱まる
-  - タンジェント空間の法線は (−∂z/∂u, −∂z/∂up, 1) を正規化したもの（z = 深さ × 高さ。up はテクスチャの上）。x が U の増える向き、y がテクスチャの上（OpenGL の約束。Blender・glTF と同じ）。高い所が手前に出て見える
+  - タンジェント空間の法線は (−∂z/∂u, −∂z/∂up, 1) を正規化したもの（z = 深さ × (2h − 1)。h は高さの合成の値。up はテクスチャの上）。x が U の増える向き、y がテクスチャの上（OpenGL の約束。Blender・glTF と同じ）。高い所が手前に出て見える
   - 補間したタンジェントは法線に直交させ（Gram-Schmidt）、bitangent = w × cross(normal, tangent)（ADR-034）。タンジェントが法線とほぼ平行なら傾けない
-- **深さは UV の単位で決める**：強さ s のとき、高さの差 1.0 を、UV の 1 単位（テクスチャの幅）の s × 0.01 の深さとみなす（`core::kHeightDepthPerStrength`）。同じ高さの絵なら、解像度を変えても凹凸の見え方は変わらない
+- **高さは凹凸として -1〜1 で表す**：平らを 0 とし、中の値 h（0〜1、平らは 0.5）を 2h − 1 に直して使う
+  - 法線の式は -1〜1 の値の差で傾きを求める
+  - ブラシの Height の値も -100%〜100%（平らは 0%）で見せる（`app::BrushPanel`）。ADR-070 の 0〜100% の欄のうち、高さだけを変える
+  - 保存するテクスチャの形式（RG16。ADR-069）とプロジェクトファイルの値は変えない（0〜1 のまま）
+- **深さは UV の単位で決める**：強さ s のとき、-1〜1 の高さの差 1.0 を、UV の 1 単位（テクスチャの幅）の s × 0.01 の深さとみなす（`core::kHeightDepthPerStrength`）。同じ高さの絵なら、解像度を変えても凹凸の見え方は変わらない
 - **強さはテクスチャセット（マテリアル）ごとに持つ**（`core::TextureSet::heightStrength`）。既定は 1.0、範囲は 0〜10（`core::clampHeightStrength`）
   - **Undo できる操作**にする（`core::SetHeightStrengthCommand`。`core/TextureSetCommands.h`）。スライダーはドラッグの間は表示だけを変え、離したときに 1 回だけ履歴に入れる（レイヤーの不透明度と同じ）
   - 強さは描くときに読むだけなので、変えても合成し直さない。描く区分ごとに push constant で渡す（`MaterialConstants`）
@@ -71,4 +75,6 @@ ADR-013 で、高さを白黒で描き、表示と書き出しのときに法線
   - 円い凸を並べた球の基準画像（UHD 730 で作成）
 - `tests/core/TextureSetCommandsTest.cpp`：強さの範囲、コマンドの Undo・Redo、ほかのテクスチャセットを変えないこと、開いたときに範囲に収めること
 - `tests/io/ProjectJsonTest.cpp`・`ProjectReaderTest.cpp`：保存と読み込みの往復、キーの無いファイルは 1.0
+- `tools/checks/check-height-normal.ps1`（実際の入力。`docs/development-workflow.md`）：高さを塗ると陰影が変わり、強さ 0・10 で平ら・強い凹凸になり、取り消し・やり直し・保存ができる。UHD 730 と RTX 3060 で確かめた
+- `tests/app/BrushPanelTest.cpp`：ブラシの Height の値は -100%〜100% で、0% が平ら（0.5）
 - `tests/app/LayerPanelTest.cpp`：スライダーのドラッグは離したときに 1 回だけ確定する。数値の入力はすぐ確定する。ドキュメントの値を出すときはシグナルを出さない
