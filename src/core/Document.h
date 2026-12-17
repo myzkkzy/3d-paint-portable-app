@@ -92,7 +92,8 @@ private:
 };
 
 /// 高さから作る法線の強さ（#108、F-24、ADR-074）。テクスチャセットごとに持つ。
-///   強さ s のとき、高さの差 1.0 を、UV の 1 単位（テクスチャの幅）の s × kHeightDepthPerStrength の深さとみなす。
+///   高さは凹凸として -1〜1（平らが 0。中の値 h は 0〜1 なので 2h − 1）で表す。
+///   強さ s のとき、その差 1.0 を、UV の 1 単位（テクスチャの幅）の s × kHeightDepthPerStrength の深さとみなす。
 ///   UV の単位で決めるので、解像度を変えても凹凸の見え方は変わらない
 inline constexpr float kDefaultHeightStrength = 1.0F;
 inline constexpr float kMaxHeightStrength = 10.0F;
