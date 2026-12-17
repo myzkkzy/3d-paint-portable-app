@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -44,10 +45,8 @@ constexpr std::string_view kLogCategory = "render";
 struct FrameUniforms
 {
     glm::mat4 viewProjection{1.0F};
-    /// xyz：表面から光源へ向かう向き
-    glm::vec4 directionToLight{0.0F};
-    /// x：環境光、y：平行光源の強さ（core::ViewLighting）
-    glm::vec4 lightIntensity{0.0F};
+    /// 環境光（#107、ADR-073）。x・y：環境を回す角度の cos・sin、z：露出、w：鏡面反射の環境の最後の段
+    glm::vec4 environment{1.0F, 0.0F, 1.0F, 0.0F};
     /// ブラシカーソル（#80、ADR-042。物理ピクセル）。xy：中心、z：半径、w：線の太さ（0 なら描かない）
     glm::vec4 brushCursor{0.0F};
     /// x：表示（0 ならマテリアル、1 以上なら core::Channel の値 + 1 のチャンネルだけ。#105、ADR-071）
@@ -56,7 +55,7 @@ struct FrameUniforms
     glm::vec4 cameraPosition{0.0F};
 };
 /// FrameUniforms の vec4 の数
-constexpr std::size_t kFrameUniformVectors = 5;
+constexpr std::size_t kFrameUniformVectors = 4;
 static_assert(sizeof(FrameUniforms)
               == sizeof(glm::mat4) + (sizeof(glm::vec4) * kFrameUniformVectors));
 
@@ -169,7 +168,8 @@ core::Mesh paintingMesh(const core::Mesh& mesh)
 
 std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
                                                    const std::filesystem::path& shader_dir,
-                                                   const core::Model& model)
+                                                   const core::Model& model,
+                                                   const core::EnvironmentImage* environment)
 {
     auto renderer = std::make_unique<MeshRenderer>(Key{}, device);
     renderer->m_vertexShader = loadShaderOrThrow(device, shader_dir / "mesh.vert.spv");
@@ -177,6 +177,13 @@ std::unique_ptr<MeshRenderer> MeshRenderer::create(rhi::Device& device,
     log::debug(kLogCategory, "Mesh shaders loaded from {}", core::toUtf8(shader_dir));
     renderer->m_paint = PaintTextures::create(device, shader_dir);
     renderer->m_stroke = StrokePainter::create(device, shader_dir);
+    renderer->m_environment
+        = EnvironmentLighting::create(device,
+                                      shader_dir,
+                                      environment != nullptr
+                                          ? *environment
+                                          : core::makeUniformEnvironment(
+                                                glm::vec3(core::kFallbackEnvironmentRadiance)));
 
     std::optional<GpuMesh> gpu = renderer->uploadModel(model);
     if (!gpu) {
@@ -204,6 +211,7 @@ MeshRenderer::~MeshRenderer()
         m_device->destroyBuffer(buffer);
     }
     destroyModel(m_model);
+    m_environment.reset();
     m_stroke.reset();
     m_paint.reset();
     m_device->destroyShader(m_fragmentShader);
@@ -347,7 +355,7 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
         m_formats = rhi::RenderTargetFormats{};
     }
 
-    const std::array layouts{m_frameLayout, m_paint->materialLayout()};
+    const std::array layouts{m_frameLayout, m_paint->materialLayout(), m_environment->layout()};
     rhi::GraphicsPipelineDesc desc;
     desc.vertexShader = m_vertexShader;
     desc.fragmentShader = m_fragmentShader;
@@ -368,6 +376,8 @@ bool MeshRenderer::prepare(const rhi::RenderTargetFormats& formats)
 
 void MeshRenderer::recordOffscreen(rhi::CommandList& commands, const rhi::FrameContext& frame)
 {
+    // 環境光の前計算は、最初のフレームで 1 回だけ（#107、ADR-073）
+    m_environment->recordPrecompute(commands);
     m_paint->beginFrame();
     if (frame.stroke) {
         recordStroke(commands, frame, *frame.stroke);
@@ -452,13 +462,12 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
 
     // このフレームの UBO は、前にこの番号で送ったフレームの完了を呼び出し側が待っているので書いてよい
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const core::ViewLighting lighting = core::viewLighting(frame.camera);
+    const float rotation = core::wrapEnvironmentRotation(frame.environmentRotation);
     const FrameUniforms uniforms{.viewProjection = core::viewProjectionMatrix(frame.camera, aspect),
-                                 .directionToLight = glm::vec4(lighting.directionToLight, 0.0F),
-                                 .lightIntensity = glm::vec4(lighting.ambient,
-                                                             lighting.directional,
-                                                             0.0F,
-                                                             0.0F),
+                                 .environment = glm::vec4(std::cos(rotation),
+                                                          std::sin(rotation),
+                                                          core::kExposure,
+                                                          EnvironmentLighting::specularMaxLod()),
                                  .brushCursor = brushCursorUniform(frame.brushCursor),
                                  .display = displayUniform(frame.displayChannel),
                                  .cameraPosition = glm::vec4(frame.camera.position, 1.0F)};
@@ -470,6 +479,7 @@ void MeshRenderer::record(rhi::CommandList& commands, const rhi::FrameContext& f
 
     commands.bindPipeline(m_pipeline);
     commands.bindBindGroup(0, m_frameGroups.at(frame.frameIndex));
+    commands.bindBindGroup(2, m_environment->group());
     commands.setViewport(rhi::Viewport{.width = static_cast<float>(extent.width),
                                        .height = static_cast<float>(extent.height)});
     commands.setScissor(rhi::Rect2D{.extent = extent});

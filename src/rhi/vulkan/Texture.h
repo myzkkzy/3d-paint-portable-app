@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ppa3d::rhi::vk {
 
@@ -56,10 +57,14 @@ public:
     [[nodiscard]] VkImage handle() const noexcept { return m_image; }
     /// ミップマップの全段を見る view（シェーダーから読むとき）
     [[nodiscard]] VkImageView view() const noexcept { return m_view; }
-    /// 0 段目だけを見る view（描画先にするとき。ミップマップが 1 段なら view() と同じ）
-    [[nodiscard]] VkImageView attachmentView() const noexcept
+    /// 段 level だけを見る view（描画先にするとき。ミップマップが 1 段なら view() と同じ）。
+    /// 段の数以上の level なら VK_NULL_HANDLE
+    [[nodiscard]] VkImageView attachmentView(std::uint32_t level = 0) const noexcept
     {
-        return m_attachmentView != VK_NULL_HANDLE ? m_attachmentView : m_view;
+        if (m_levelViews.empty()) {
+            return level == 0 ? m_view : VK_NULL_HANDLE;
+        }
+        return level < m_levelViews.size() ? m_levelViews.at(level) : VK_NULL_HANDLE;
     }
     [[nodiscard]] VkFormat format() const noexcept { return m_format; }
     [[nodiscard]] std::uint32_t width() const noexcept { return m_width; }
@@ -85,8 +90,8 @@ private:
     VkImage m_image = VK_NULL_HANDLE;
     VmaAllocation m_allocation = nullptr;
     VkImageView m_view = VK_NULL_HANDLE;
-    /// 描画先にできて、ミップマップが 2 段以上のときだけ作る
-    VkImageView m_attachmentView = VK_NULL_HANDLE;
+    /// 段ごとの view（描画先にできて、ミップマップが 2 段以上のときだけ作る。#107 で全段に描けるようにした）
+    std::vector<VkImageView> m_levelViews;
     VkFormat m_format = VK_FORMAT_UNDEFINED;
     std::uint32_t m_width = 0;
     std::uint32_t m_height = 0;

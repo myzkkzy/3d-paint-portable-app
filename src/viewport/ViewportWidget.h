@@ -86,6 +86,11 @@ public:
         return m_displayChannel;
     }
 
+    /// 環境光（HDRI）を縦の軸のまわりに回した角度（ラジアン。Shift＋右ドラッグで変わる。#107、ADR-073）
+    [[nodiscard]] float environmentRotation() const noexcept { return m_environmentRotation; }
+    /// 環境光の回転を 0 に戻す（「表示 > ライトの回転をリセット」）
+    void resetEnvironmentRotation();
+
     /// 塗っている最中ならストロークを終え、まだ描いていないストロークをすぐに描く
     /// （書き出しの前に、塗った分をすべてテクスチャに入れる。#86）
     void flushStroke();
@@ -97,9 +102,10 @@ public:
     /// マウスのドラッグで何をするか
     enum class DragMode : std::uint8_t {
         None,
-        Orbit, ///< 中ボタン、Alt＋左ボタン
-        Pan,   ///< Shift＋中ボタン、右ボタン
-        Paint, ///< 左ボタン（塗れるとき）
+        Orbit,       ///< 中ボタン、Alt＋左ボタン
+        Pan,         ///< Shift＋中ボタン、右ボタン
+        RotateLight, ///< Shift＋右ボタン（環境光を回す。#107）
+        Paint,       ///< 左ボタン（塗れるとき）
     };
 
 signals:
@@ -168,6 +174,8 @@ private:
     core::Brush m_strokeBrush;
     bool m_paintEnabled = false;
     std::optional<core::Channel> m_displayChannel;
+    /// 環境光を回した角度（ラジアン。保存しない）
+    float m_environmentRotation = 0.0F;
     /// 塗っているストロークの補間（物理ピクセル）
     core::StrokeInterpolator m_strokeInterpolator;
     /// 次に描くフレームに載せるストローク（塗っていないフレームでは空）

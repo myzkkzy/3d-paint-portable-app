@@ -47,8 +47,8 @@ public:
 
     // テクスチャへの描画（FrameRecorder::recordOffscreen の中だけで使う。#81）
 
-    /// desc.target の 0 段目への描画を始める。viewport と scissor は描画先の全体にする。
-    /// 描画先にできないテクスチャ・描画中なら記録せずに false を返す（理由はログに出す）
+    /// desc.target の desc.mipLevel の段への描画を始める。viewport と scissor はその段の全体にする。
+    /// 描画先にできないテクスチャ・範囲外の段・描画中なら記録せずに false を返す（理由はログに出す）
     [[nodiscard]] virtual bool beginRendering(const TextureRenderDesc& desc) = 0;
     /// 描画を終え、描画先をシェーダーから読める状態にする
     virtual void endRendering() = 0;

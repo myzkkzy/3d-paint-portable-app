@@ -299,6 +299,7 @@ bool StrokePainter::recordDepth(rhi::CommandList& commands,
     }
     // 0（reverse-Z の一番遠い所）で塗りつぶしてから、すべての区分を描く
     if (!commands.beginRendering(rhi::TextureRenderDesc{.target = rhi::TextureHandle{},
+                                                        .mipLevel = 0,
                                                         .clearColor = std::nullopt,
                                                         .depthTarget = m_depthTexture,
                                                         .clearDepth = 0.0F})) {
@@ -402,6 +403,7 @@ void StrokePainter::recordStamps(rhi::CommandList& commands,
     for (const StrokeTarget& target : targets) {
         // マスクの前の中身（このストロークで塗った所）に、成分の大きいほうを残して重ねる
         if (!commands.beginRendering(rhi::TextureRenderDesc{.target = target.mask,
+                                                            .mipLevel = 0,
                                                             .clearColor = std::nullopt,
                                                             .depthTarget = rhi::TextureHandle{},
                                                             .clearDepth = std::nullopt})) {

@@ -1,10 +1,11 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // メッシュ（#34、#81、ADR-028、ADR-043）。マテリアルの合成のテクスチャ（ペイントしたベースカラー・ラフネス・
-//   メタリック）を、平行光源＋一様な環境光のメタリック／ラフネスの PBR で照らす（#106、ADR-072。pbr.glsl）
+//   メタリック）を、メタリック／ラフネスの PBR（#106、ADR-072。pbr.glsl）で、HDRI の環境光（IBL）だけで照らす
+//   （#107、ADR-073）。環境はワールドに固定し、縦の軸のまわりに回せる。前計算は render/EnvironmentLighting
 //   法線マップ・高さはまだ使わない（#108、#109）
-//   計算はリニアで行い、swapchain の sRGB 形式が書き込み時に sRGB に戻す（ADR-012）。
-//   トーンマップはまだせず、1 を超えた分は切り捨てる（#107 で露出と一緒に決める）
+//   計算はリニアで行い、露出を掛けて Khronos PBR Neutral でトーンマップしてから、swapchain の sRGB 形式が
+//   書き込み時に sRGB に戻す（ADR-012）
 //   1 チャンネルの表示（#105、ADR-071）では陰を付けず、テクスチャに入っている値をそのまま画面の値にする
 //   （ラフネス 0.5 は 128 の灰色、法線は法線マップの色）
 //   ブラシカーソル（#80、ADR-042）：画面上の円（ブラシが当たる範囲。ADR-009）の輪を、モデルの表面にだけ重ねる
@@ -12,8 +13,8 @@
 layout(set = 0, binding = 0) uniform FrameUniforms
 {
     mat4 viewProjection;
-    vec4 directionToLight;
-    vec4 lightIntensity;
+    // 環境光。x・y：環境を回す角度の cos・sin、z：露出、w：鏡面反射の環境の最後の段（ラフネス 1）
+    vec4 environment;
     // ブラシカーソル（物理ピクセル。左上が原点）。xy：中心、z：半径、w：線の太さ（0 なら描かない）
     vec4 brushCursor;
     // x：表示（0 ならマテリアル、1〜5 なら core::Channel の値 + 1 のチャンネルだけ）
@@ -24,6 +25,7 @@ layout(set = 0, binding = 0) uniform FrameUniforms
 frame;
 
 #include "color.glsl"
+#include "environment.glsl"
 #include "pbr.glsl"
 
 // 描く区分（Submesh）のマテリアルの、チャンネルごとの合成のテクスチャ（render/PaintTextures.h。core::Channel の順）。
@@ -34,6 +36,12 @@ layout(set = 1, binding = 1) uniform sampler2D roughness_texture;
 layout(set = 1, binding = 2) uniform sampler2D metallic_texture;
 layout(set = 1, binding = 3) uniform sampler2D height_texture;
 layout(set = 1, binding = 4) uniform sampler2D normal_texture;
+
+// 環境光（render/EnvironmentLighting.h。正距円筒）。
+//   鏡面反射の環境（段ごとにラフネスに合わせてぼかしたもの）・拡散反射の環境・BRDF の表（N·V × ラフネス）
+layout(set = 2, binding = 0) uniform sampler2D specular_environment;
+layout(set = 2, binding = 1) uniform sampler2D diffuse_environment;
+layout(set = 2, binding = 2) uniform sampler2D brdf_table;
 
 // frame.display.x の値
 const int kDisplayMaterial = 0;
@@ -113,7 +121,18 @@ void main()
     surface.roughness = clamp(texture(roughness_texture, in_uv).r, 0.0, 1.0);
     surface.normal = normal;
     surface.toView = normalize(frame.cameraPosition.xyz - in_position);
-    const vec3 color = ambientLight(surface, frame.lightIntensity.x)
-                       + directLight(surface, frame.directionToLight.xyz, frame.lightIntensity.y);
+
+    const vec2 rotation = frame.environment.xy;
+    const vec3 reflected = reflect(-surface.toView, normal);
+    const vec3 diffuse_radiance = sampleEquirect(diffuse_environment,
+                                                 toEnvironment(normal, rotation),
+                                                 0.0);
+    const vec3 specular_radiance = sampleEquirect(specular_environment,
+                                                  toEnvironment(reflected, rotation),
+                                                  surface.roughness * frame.environment.w);
+    const float n_dot_v = clamp(dot(normal, surface.toView), kMinCosine, 1.0);
+    const vec2 brdf = texture(brdf_table, vec2(n_dot_v, surface.roughness)).rg;
+    const vec3 radiance = imageBasedLight(surface, diffuse_radiance, specular_radiance, brdf);
+    const vec3 color = toneMapPbrNeutral(radiance * frame.environment.z);
     out_color = vec4(drawBrushCursor(color), base_color.a);
 }

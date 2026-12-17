@@ -36,6 +36,9 @@ enum class Format : std::uint8_t {
     R8G8B8A8Srgb,
     B8G8R8A8Unorm,
     B8G8R8A8Srgb,
+    /// 半精度の浮動小数点（HDR の環境光と前計算の結果。#107、ADR-073）
+    R16G16Float,
+    R16G16B16A16Float,
     R32G32Float,
     R32G32B32Float,
     R32G32B32A32Float,
@@ -334,8 +337,10 @@ struct Rect2D
 /// テクスチャへの描画（CommandList::beginRendering）。色と深度の少なくとも一方に描く
 struct TextureRenderDesc
 {
-    /// 色の描画先（TextureUsage::ColorTarget で作ったもの）。0 段目に描く。深度だけに描くなら無効なハンドル
+    /// 色の描画先（TextureUsage::ColorTarget で作ったもの）。mipLevel の段に描く。深度だけに描くなら無効なハンドル
     TextureHandle target;
+    /// 色を描くミップマップの段（#107、ADR-073。環境光の前計算で段ごとに描く）。深度は 0 段目だけ
+    std::uint32_t mipLevel = 0;
     /// 始めに塗りつぶす色。空なら前の中身に重ねる
     std::optional<Color> clearColor;
     /// 深度の描画先（TextureUsage::DepthTarget で作ったもの。#82）。使わなければ無効なハンドル。

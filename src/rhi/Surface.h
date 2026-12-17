@@ -39,6 +39,8 @@ struct FrameDesc
     std::optional<core::StrokeFrame> stroke;
     /// 1 チャンネルだけを表示するなら、そのチャンネル（#105、ADR-071）。空ならマテリアルの表示
     std::optional<core::Channel> displayChannel;
+    /// 環境光（HDRI）を縦の軸のまわりに回す角度（ラジアン。#107、ADR-073。Shift ＋ 右ドラッグで変わる）
+    float environmentRotation = 0.0F;
     /// GPU の処理を測るフレームに付ける番号（#87）。結果は takeFrameTimings で受け取る。測らなければ空
     std::optional<std::uint64_t> timingId;
 };

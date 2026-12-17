@@ -2,8 +2,9 @@
 //   実際の GPU を使うので gpu ラベル（CI では lavapipe で実行する。ADR-031）。
 //
 //   ドキュメントのテクスチャセットのベースの値（ADR-039）で、ラフネス・メタリックを面全体に与えて描く。
+//   光は同梱の HDRI の環境光（#107、ADR-073）。前計算の明るさは EnvironmentLightingTest で確かめる。
 //   - 球（core::makeSphereModel）を 4 つの組み合わせで描き、基準画像と比べる
-//   - 光に正対する正方形・球のハイライトの画素の値で、式の性質を確かめる
+//   - 球のハイライト・球全体の平均の色で、式の性質を確かめる
 
 #include "core/Camera.h"
 #include "core/Channel.h"
@@ -18,16 +19,17 @@
 #include "render/MeshRenderer.h"
 #include "render/OffscreenRenderer.h"
 #include "render/ReferenceImage.h"
+#include "render/TestEnvironment.h"
 #include "rhi/VulkanTestSupport.h"
 #include "rhi/vulkan/Device.h"
 #include "rhi/vulkan/Instance.h"
 
 #include <gtest/gtest.h>
 
-#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -75,24 +77,6 @@ Camera closeCamera()
     return camera;
 }
 
-/// 原点を中心にした一辺 2 の正方形（+Z 向き）。マテリアルは白 1 つ
-Model makeQuad()
-{
-    Model model;
-    model.mesh.positions = {{-1.0F, -1.0F, 0.0F},
-                            {1.0F, -1.0F, 0.0F},
-                            {1.0F, 1.0F, 0.0F},
-                            {-1.0F, 1.0F, 0.0F}};
-    model.mesh.normals.assign(model.mesh.positions.size(), glm::vec3(0.0F, 0.0F, 1.0F));
-    model.mesh.uvs = {{0.0F, 1.0F}, {1.0F, 1.0F}, {1.0F, 0.0F}, {0.0F, 0.0F}};
-    model.mesh.indices = {0, 1, 2, 0, 2, 3};
-    constexpr std::uint32_t kIndexCount = 6;
-    model.mesh.submeshes = {
-        ppa3d::core::Submesh{.firstIndex = 0, .indexCount = kIndexCount, .materialIndex = 0}};
-    model.materials = {ppa3d::core::Material{.name = "White", .baseColor = glm::vec4(1.0F)}};
-    return model;
-}
-
 /// 面全体のマテリアルの値
 struct Surface
 {
@@ -120,12 +104,14 @@ Document makeDocument(const Surface& surface)
     return document;
 }
 
-/// model を surface で 1 枚描く。Validation Layer などの問題があれば失敗にする
+/// model を surface で 1 枚描く（光は environment。省くと同梱の HDRI）。
+/// Validation Layer などの問題があれば失敗にする
 testing::AssertionResult renderSurface(const Model& model,
                                        const Surface& surface,
                                        const Camera& camera,
                                        Image& image,
-                                       std::string* gpu_name = nullptr)
+                                       std::string* gpu_name = nullptr,
+                                       const ppa3d::core::EnvironmentImage* environment = nullptr)
 {
     LogCapture capture;
     {
@@ -135,7 +121,12 @@ testing::AssertionResult renderSurface(const Model& model,
         if (gpu_name != nullptr) {
             *gpu_name = device->gpu().name;
         }
-        const auto mesh = MeshRenderer::create(*device, PPA3D_SHADER_DIR, model);
+        const auto mesh = MeshRenderer::create(*device,
+                                               PPA3D_SHADER_DIR,
+                                               model,
+                                               environment != nullptr
+                                                   ? environment
+                                                   : &ppa3d::test::studioEnvironment());
         Document document = makeDocument(surface);
         if (!mesh->setDocument(&document)) {
             return testing::AssertionFailure() << "cannot set the document";
@@ -172,6 +163,25 @@ glm::vec3 centerOf(const Image& image)
 {
     return linearAt(image,
                     (static_cast<std::size_t>(image.height / 2) * image.width) + (image.width / 2));
+}
+
+/// 背景でない画素（モデルが写った所）の色の平均（リニア）
+glm::vec3 averageOf(const Image& image)
+{
+    const auto background = static_cast<std::uint8_t>(
+        std::lround(ppa3d::core::linearToSrgb(kReferenceClearColor.r) * kMaxByte));
+    glm::vec3 sum(0.0F);
+    std::size_t count = 0;
+    for (std::size_t pixel = 0; pixel < static_cast<std::size_t>(image.width) * image.height;
+         ++pixel) {
+        const std::uint8_t red = image.rgba.at(pixel * kBytesPerPixel);
+        if (red == background) {
+            continue;
+        }
+        sum += linearAt(image, pixel);
+        ++count;
+    }
+    return count > 0 ? sum / static_cast<float>(count) : glm::vec3(0.0F);
 }
 
 /// いちばん明るい画素の色（リニア。明るさは 3 成分の和）
@@ -247,28 +257,10 @@ INSTANTIATE_TEST_SUITE_P(
         return name;
     });
 
-TEST(PbrShadingTest, RoughWhiteDielectricKeepsThePreviousBrightness)
-{
-    // 光に正対に近い、白くて粗い非金属の面は、PBR にする前（Lambert：環境光 + 平行光源 × N·L。ADR-028）と
-    // ほぼ同じ明るさになる（拡散反射は Fresnel の分 4% ほど暗く、鏡面反射が少し足される）
-    Image actual;
-    const Camera camera;
-    ASSERT_TRUE(renderSurface(makeQuad(), Surface{.roughness = 1.0F}, camera, actual));
-    const ppa3d::core::ViewLighting lighting = ppa3d::core::viewLighting(camera);
-    const float lambert = lighting.ambient
-                          + (lighting.directional
-                             * glm::dot(glm::vec3(0.0F, 0.0F, 1.0F), lighting.directionToLight));
-    constexpr float kTolerance = 0.03F;
-    const glm::vec3 center = centerOf(actual);
-    for (int i = 0; i < 3; ++i) {
-        EXPECT_NEAR(center[i], lambert, kTolerance) << "component " << i;
-    }
-}
-
 TEST(PbrShadingTest, SmootherSurfacesHaveBrighterHighlights)
 {
-    // 同じ非金属の球で、滑らかなほどハイライトの最も明るい所が明るい（光が狭い範囲に集まる）。
-    // トーンマップが無く 1 で切れるので、拡散反射が小さい暗い灰色で比べる
+    // 同じ非金属の球で、滑らかなほどハイライト（HDRI のソフトボックスの映り込み）の最も明るい所が明るい
+    // （光が狭い範囲に集まる）。トーンマップで明るい所が 1 に寄るので、拡散反射が小さい暗い灰色で比べる
     Image rough;
     Image smooth;
     const Model sphere = ppa3d::core::makeSphereModel();
@@ -290,32 +282,44 @@ TEST(PbrShadingTest, SmootherSurfacesHaveBrighterHighlights)
 
 TEST(PbrShadingTest, MetalHighlightsTakeTheBaseColor)
 {
-    // 赤のベースカラーで、非金属のハイライトは光の色（白）が足されて緑・青も明るくなる。
-    // 金属のハイライトは赤のまま（鏡面反射の色がベースカラー）
+    // 赤のベースカラーで、非金属は鏡面反射で光の色（白）が足されて緑・青も明るくなる。
+    // 金属は鏡面反射の色がベースカラーなので赤のまま（緑・青は縁の Fresnel の分だけ）。
+    // トーンマップは強いハイライトを白へ寄せるので、HDRI ではなく一様な環境（トーンマップがほぼ効かない
+    // 明るさ）で照らし、球全体の平均で比べる
     Image dielectric;
     Image metal;
     const Model sphere = ppa3d::core::makeSphereModel();
     constexpr glm::vec3 kRed{1.0F, 0.0F, 0.0F};
     constexpr float kMedium = 0.4F;
+    constexpr float kRadiance = 0.5F;
+    const ppa3d::core::EnvironmentImage uniform = ppa3d::core::makeUniformEnvironment(
+        glm::vec3(kRadiance));
     ASSERT_TRUE(renderSurface(sphere,
                               Surface{.baseColor = kRed, .roughness = kMedium},
                               closeCamera(),
-                              dielectric));
+                              dielectric,
+                              nullptr,
+                              &uniform));
     ASSERT_TRUE(renderSurface(sphere,
                               Surface{.baseColor = kRed, .roughness = kMedium, .metallic = 1.0F},
                               closeCamera(),
-                              metal));
-    const glm::vec3 dielectric_peak = brightestOf(dielectric);
-    const glm::vec3 metal_peak = brightestOf(metal);
-    constexpr float kMargin = 0.1F;
-    EXPECT_GT(dielectric_peak.g, metal_peak.g + kMargin)
-        << "dielectric " << toString(dielectric_peak) << " metal " << toString(metal_peak);
-    EXPECT_GT(metal_peak.r, metal_peak.g + kMargin) << toString(metal_peak);
+                              metal,
+                              nullptr,
+                              &uniform));
+    const glm::vec3 dielectric_mean = averageOf(dielectric);
+    const glm::vec3 metal_mean = averageOf(metal);
+    // 緑はどちらも小さい（非金属は F0 0.04 の白、金属は縁の Fresnel だけ）ので、差ではなく比で比べる。
+    // UHD 730 では非金属が金属の 2 倍ほど
+    constexpr float kWhiteRatio = 1.5F;
+    EXPECT_GT(dielectric_mean.g, metal_mean.g * kWhiteRatio)
+        << "dielectric " << toString(dielectric_mean) << " metal " << toString(metal_mean);
+    constexpr float kRedRatio = 10.0F;
+    EXPECT_GT(metal_mean.r, metal_mean.g * kRedRatio) << toString(metal_mean);
 }
 
-TEST(PbrShadingTest, MetalReflectsTheAmbientLightInItsColor)
+TEST(PbrShadingTest, MetalReflectsTheEnvironmentInItsColor)
 {
-    // 金属は拡散反射が無いが、環境光を金の色で反射するので黒くならない（IBL の #107 までの仮の環境光）
+    // 金属は拡散反射が無いが、環境（HDRI）を金の色で反射するので黒くならない
     Image metal;
     ASSERT_TRUE(renderSurface(ppa3d::core::makeSphereModel(),
                               Surface{.baseColor = kGold, .roughness = kRough, .metallic = 1.0F},

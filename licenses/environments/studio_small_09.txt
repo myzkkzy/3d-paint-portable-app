@@ -1,0 +1,14 @@
+Studio Small 09 (environments/studio_small_09_1k.hdr)
+====================================================
+
+The environment lighting image (HDRI) shipped with 3D Paint Portable App.
+
+  Title:    Studio Small 09
+  Author:   Sergej Majboroda
+  Source:   Poly Haven - https://polyhaven.com/a/studio_small_09
+  File:     studio_small_09_1k.hdr (1024 x 512, Radiance HDR), unmodified
+  License:  CC0 1.0 Universal (Public Domain Dedication)
+            https://creativecommons.org/publicdomain/zero/1.0/
+
+All assets on Poly Haven are released under CC0. No attribution is required;
+the author and source are listed here for reference.

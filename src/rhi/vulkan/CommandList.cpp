@@ -296,8 +296,19 @@ bool CommandList::beginRendering(const TextureRenderDesc& desc)
         logSkipped("beginRendering", "the texture is invalid or cannot be a render target");
         return false;
     }
+    if (color != nullptr && desc.mipLevel >= color->mipLevels()) {
+        logSkipped("beginRendering", "the mip level is out of range");
+        return false;
+    }
+    if (depth != nullptr && desc.mipLevel != 0) {
+        logSkipped("beginRendering", "a depth target can only be rendered at mip level 0");
+        return false;
+    }
     const Texture& any = color != nullptr ? *color : *depth;
-    const VkExtent2D extent{.width = any.width(), .height = any.height()};
+    const VkExtent2D extent{.width = static_cast<std::uint32_t>(
+                                levelSize(any.width(), desc.mipLevel)),
+                            .height = static_cast<std::uint32_t>(
+                                levelSize(any.height(), desc.mipLevel))};
     if (color != nullptr && depth != nullptr
         && (depth->width() != extent.width || depth->height() != extent.height)) {
         logSkipped("beginRendering", "the color and depth targets differ in size");
@@ -310,7 +321,7 @@ bool CommandList::beginRendering(const TextureRenderDesc& desc)
     rendering.layerCount = 1;
     VkRenderingAttachmentInfo color_attachment{};
     if (color != nullptr) {
-        color_attachment = beginColorAttachment(*color, desc.clearColor);
+        color_attachment = beginColorAttachment(*color, desc.mipLevel, desc.clearColor);
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color_attachment;
     }
@@ -322,6 +333,7 @@ bool CommandList::beginRendering(const TextureRenderDesc& desc)
     vkCmdBeginRendering(m_commandBuffer, &rendering);
     m_colorTarget = color;
     m_depthTarget = depth;
+    m_colorLevel = desc.mipLevel;
 
     setViewport(Viewport{.width = static_cast<float>(extent.width),
                          .height = static_cast<float>(extent.height)});
@@ -330,12 +342,13 @@ bool CommandList::beginRendering(const TextureRenderDesc& desc)
 }
 
 VkRenderingAttachmentInfo CommandList::beginColorAttachment(const Texture& target,
+                                                            std::uint32_t level,
                                                             const std::optional<Color>& clear)
 {
     // 塗りつぶすなら前の中身は要らないので UNDEFINED から移す。前の読み書き（サンプリング・縮小コピー）を待つ
     VkImageMemoryBarrier2 to_attachment
         = levelBarrier(target,
-                       0,
+                       level,
                        LayoutChange{.from = clear ? VK_IMAGE_LAYOUT_UNDEFINED
                                                   : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                     .to = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
@@ -348,7 +361,7 @@ VkRenderingAttachmentInfo CommandList::beginColorAttachment(const Texture& targe
 
     VkRenderingAttachmentInfo attachment{};
     attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    attachment.imageView = target.attachmentView();
+    attachment.imageView = target.attachmentView(level);
     attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     attachment.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -401,7 +414,7 @@ void CommandList::endRendering()
     if (m_colorTarget != nullptr) {
         VkImageMemoryBarrier2 to_shader
             = levelBarrier(*m_colorTarget,
-                           0,
+                           m_colorLevel,
                            LayoutChange{.from = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                         .to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         to_shader.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -424,6 +437,7 @@ void CommandList::endRendering()
     }
     m_colorTarget = nullptr;
     m_depthTarget = nullptr;
+    m_colorLevel = 0;
 }
 
 void CommandList::copyTexture(const TextureCopy& copy)

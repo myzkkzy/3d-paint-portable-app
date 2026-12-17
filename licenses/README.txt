@@ -12,6 +12,7 @@ is copied into the portable distribution (next to 3DPPA.exe) by
     qt/THIRD-PARTY-NOTICES.txt  third-party components bundled in Qt
     third-party/<name>.txt      libraries statically linked through vcpkg
                                 (added by "cmake --install" from each vcpkg port)
+    environments/<name>.txt     environment lighting images (HDRI) in environments/
 
 
 Qt 6.12.1
@@ -59,6 +60,15 @@ header-only). Their license texts are in third-party/<name>.txt.
 
 Libraries added to vcpkg.json later are picked up automatically by
 "cmake --install"; update this list when adding one.
+
+
+Environment lighting images
+---------------------------
+The HDRI in environments/ lights the 3D view. It is released under CC0 1.0
+(public domain). See environments/<name>.txt for the author and source.
+
+  environments/studio_small_09_1k.hdr   Studio Small 09, Sergej Majboroda,
+                                        Poly Haven, CC0 1.0
 
 
 Microsoft runtime components

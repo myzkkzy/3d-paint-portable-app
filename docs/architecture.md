@@ -64,7 +64,7 @@ app ──► viewport ──► render ──► rhi ◄── rhi/vulkan
   - 最小化中は surface の大きさが 0 になるので swapchain を破棄したまま描かない。元に戻ったときの `paintEvent` で作り直す
 - 画像を取得した後に記録や送信で失敗したら、取得の semaphore を待つだけの空の送信で semaphore を消費して fence を signal させ、swapchain を作り直して画像を手放す。その送信もできない（device lost など）なら描画を止める
 - カメラの操作（#33、ADR-027）：viewport がマウスの入力を `core::OrbitCamera` の操作に直し、描くたびにカメラを `rhi::FrameDesc.camera` に載せる。Surface は `FrameContext.camera` として recorder に渡す
-  - 中ボタン（Alt＋左ボタン）でオービット、Shift＋中ボタン・右ボタンでパン、ホイールでズーム、View ＞ Frame All（F）でフレーミング。左ボタンはペイントに空けておく
+  - 中ボタン（Alt＋左ボタン）でオービット、Shift＋中ボタン・右ボタンでパン、ホイールでズーム、View ＞ Frame All（F）でフレーミング。Shift＋右ボタンで環境光を回す（ADR-073）。左ボタンはペイントに空けておく
   - 近い面は距離 × 1e-3（reverse-Z で遠い面は無い。ADR-024）
 - 入力（マウス・タブレット）は viewport で `StrokeSample` に変換して core（`StrokeInterpolator`）に渡し、できたスタンプを render に渡す
 
@@ -101,8 +101,8 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 | 深度 | reverse-Z（0 でクリアし、`GREATER` で比べる。投影行列も近い面が 1）。形式は `D32_SFLOAT` → `X8_D24_UNORM_PACK32` → `D16_UNORM` の順で、深度の描画先にでき、シェーダーから読めるもの（`Device::depthFormat()`）。深度バッファは描画先と同じ大きさで描画先を持つ側が持ち（画面は `Surface`）、frames-in-flight で 1 枚を使い回す（ADR-024） |
 | データの転送 | `rhi::Device::uploadBuffer`・`uploadTexture`（中身は `rhi/vulkan` の `Buffer`・`Texture` に `Uploader` で送る。`Uploader` は Device が持つ）。Buffer は CPU から直接書けるメモリ（DEVICE_LOCAL かつ HOST_VISIBLE）に確保できればステージングを省き、できなければステージングから写す。Texture はいつもステージングを通す。送るたびに fence で完了を待つ（読み込み時だけ。毎フレームの描画では使わない）。メモリの種類は `BufferMemory` で選ぶ（`Device`・`DeviceOnly`・毎フレーム CPU から書く `HostVisible`）（ADR-023、ADR-025） |
 | 座標系とカメラ | 右手系・y が上で、カメラは −Z を向く（glTF と同じ）。面の表は反時計回りで、背面カリングを使う。投影は reverse-Z・遠い面なしで、Vulkan の画面の y の向きは投影行列で反転して吸収する（`core::Camera`）（ADR-025） |
-| フレームごとの値 | `FrameRecorder::record` は `CommandList` と `FrameContext`（大きさ・frames-in-flight の番号・カメラ）を受け取る。カメラの行列・位置とライティング（光の向き・強さ）は frames-in-flight ごとの UBO（set 0・binding 0）と BindGroup で渡し、記録の中で書く（ADR-025、ADR-028、ADR-072）。区分（Submesh）ごとに、マテリアルのチャンネルごとの合成のテクスチャの BindGroup（set 1）を結び付ける（ADR-043、ADR-071）。1 チャンネルだけの表示（`FrameContext::displayChannel`）も UBO で渡す |
-| ビューポートのライティング | glTF と同じメタリック／ラフネスの PBR（GGX・Smith・Schlick。`shaders/include/pbr.glsl`。F-26、ADR-072）。光は HDRI の IBL（#107）までの仮のもので、カメラについて回る平行光源（カメラの左上・後ろから。強さ 0.7）と一様な環境光（0.3。鏡面反射は近似式）。光の向きは `core::viewLighting` が計算する（ADR-028）。トーンマップはまだせず、法線マップはまだ使わない |
+| フレームごとの値 | `FrameRecorder::record` は `CommandList` と `FrameContext`（大きさ・frames-in-flight の番号・カメラ）を受け取る。カメラの行列・位置と環境光の回転（`FrameContext::environmentRotation`）は frames-in-flight ごとの UBO（set 0・binding 0）と BindGroup で渡し、記録の中で書く（ADR-025、ADR-072、ADR-073）。前計算した環境光のテクスチャは set 2 で結び付ける。区分（Submesh）ごとに、マテリアルのチャンネルごとの合成のテクスチャの BindGroup（set 1）を結び付ける（ADR-043、ADR-071）。1 チャンネルだけの表示（`FrameContext::displayChannel`）も UBO で渡す |
+| ビューポートのライティング | glTF と同じメタリック／ラフネスの PBR（GGX・Smith・Schlick。`shaders/include/pbr.glsl`。F-26、ADR-072）を、同梱の HDRI（実行ファイルの隣の `environments/`。`io::readEnvironmentImage` で読む）の IBL で照らす（ADR-073）。`render::EnvironmentLighting` が最初のフレームで、鏡面反射（正距円筒・6 段の mip）・拡散反射・BRDF の表をフラグメントシェーダーで前計算する。環境はワールドに固定し、Shift＋右ドラッグで縦の軸のまわりに回す。トーンマップは Khronos PBR Neutral。法線マップはまだ使わない |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`rhi::InitErrorCode::ShaderLoadFailed`） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |

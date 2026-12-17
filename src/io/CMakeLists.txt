@@ -3,6 +3,7 @@
 #   stb_image_write も PRIVATE（PngWriter.cpp の中だけ。ADR-048）。stb_image も PRIVATE（ProjectReader.cpp の中だけ。ADR-058）
 #   プロジェクトファイルの zip（kubazip）と JSON（nlohmann-json）も PRIVATE（ADR-057）
 #   libpng も PRIVATE（16bit の PNG。LibPngWrite.c の中だけ。ADR-068）
+#   環境光の HDRI（.hdr）も stb_image で読む（StbImageHdr.c の中だけ。ADR-073）
 find_package(assimp CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_package(zip CONFIG REQUIRED)
@@ -27,6 +28,16 @@ if(MSVC)
     target_compile_options(ppa3d_stb_image PRIVATE /utf-8)
 endif()
 
+# HDR を読む側（StbImageHdr.c。.hdr だけ）。環境光の HDRI を読むのに使う（ADR-073）。
+# stb の関数は static にして、PNG を読む ppa3d_stb_image と名前がぶつからないようにする
+add_library(ppa3d_stb_image_hdr STATIC StbImageHdr.h StbImageHdr.c)
+set_target_properties(ppa3d_stb_image_hdr PROPERTIES AUTOMOC OFF)
+target_include_directories(ppa3d_stb_image_hdr PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(ppa3d_stb_image_hdr SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
+if(MSVC)
+    target_compile_options(ppa3d_stb_image_hdr PRIVATE /utf-8)
+endif()
+
 # 16bit の PNG を libpng で書く C の関数（LibPngWrite.c）。libpng はエラーのときに longjmp で戻るので、
 # C++ のコードと分けて C でビルドする（ADR-068）。C のコードなので、C++ のコンパイル設定は付けない
 add_library(ppa3d_libpng_write STATIC LibPngWrite.h LibPngWrite.c)
@@ -42,6 +53,8 @@ add_library(
     STATIC
         AssimpImporter.h
         AssimpImporter.cpp
+        EnvironmentReader.h
+        EnvironmentReader.cpp
         IImporter.h
         PngWriter.h
         PngWriter.cpp
@@ -62,6 +75,7 @@ target_link_libraries(
         assimp::assimp
         ppa3d_stb_image_write
         ppa3d_stb_image
+        ppa3d_stb_image_hdr
         ppa3d_libpng_write
         zip::zip
         nlohmann_json::nlohmann_json

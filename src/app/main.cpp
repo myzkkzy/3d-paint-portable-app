@@ -3,11 +3,13 @@
 #include "app/QtLogBridge.h"
 #include "app/StartupOptions.h"
 #include "core/Bounds.h"
+#include "core/Lighting.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/MeshBvh.h"
 #include "core/Primitives.h"
 #include "core/Version.h"
+#include "io/EnvironmentReader.h"
 #include "render/MeshRenderer.h"
 #include "rhi/InitError.h"
 #include "rhi/vulkan/Device.h"
@@ -28,6 +30,7 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -123,6 +126,15 @@ std::filesystem::path shaderDirectory()
     return {QDir::toNativeSeparators(app_dir.filePath(QStringLiteral("shaders"))).toStdWString()};
 }
 
+/// 同梱の環境光の HDRI：実行ファイルの隣の environments/ にある（#107、ADR-073）
+std::filesystem::path environmentFile()
+{
+    const QDir app_dir(QCoreApplication::applicationDirPath());
+    return {QDir::toNativeSeparators(
+                app_dir.filePath(QStringLiteral("environments/studio_small_09_1k.hdr")))
+                .toStdWString()};
+}
+
 /// Vulkan の instance と device を作り、シェーダーを読む。失敗したら理由を表示して false を返す
 bool createVulkan(VulkanContext& context, const ppa3d::app::StartupOptions& options)
 {
@@ -135,9 +147,13 @@ bool createVulkan(VulkanContext& context, const ppa3d::app::StartupOptions& opti
         device_desc.memoryLimitBytes = options.gpuMemoryLimitMiB.value_or(0) * kBytesPerMebibyte;
         context.device = ppa3d::rhi::vk::Device::create(*context.instance, device_desc);
         const ppa3d::core::Model model = ppa3d::core::makeCubeModel();
+        // 読めなければ一様な環境で照らす（理由はログに出る）
+        const std::optional<ppa3d::core::EnvironmentImage> environment
+            = ppa3d::io::readEnvironmentImage(environmentFile());
         context.mesh = ppa3d::render::MeshRenderer::create(*context.device,
                                                            shaderDirectory(),
-                                                           model);
+                                                           model,
+                                                           environment ? &*environment : nullptr);
         context.bounds = ppa3d::core::computeBounds(model.mesh);
         context.bvh = ppa3d::core::MeshBvh(model.mesh);
         return true;

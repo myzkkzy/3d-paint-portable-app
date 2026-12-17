@@ -32,12 +32,19 @@ foreach ($s in $shaders) {
     if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }
 }
 
+# 環境光の HDRI（実行ファイルの隣の environments/。#107）。無くても起動するが、一様な光になる。
+#   LFS のポインタ（数百バイト）のまま入っていないことも確かめる
+$environment = Join-Path $Root 'environments/studio_small_09_1k.hdr'
+if (-not (Test-Path $environment)) { throw 'environments/studio_small_09_1k.hdr が配布物にありません' }
+if ((Get-Item $environment).Length -lt 100KB) { throw 'environments/studio_small_09_1k.hdr が LFS のポインタのままです' }
+
 # ライセンス表記（Qt の LGPL の義務と、依存ライブラリの表記）
 $licenseFiles = @(
     'licenses/README.txt',
     'licenses/qt/LGPL-3.0.txt', 'licenses/qt/GPL-3.0.txt', 'licenses/qt/THIRD-PARTY-NOTICES.txt',
     'licenses/third-party/assimp.txt', 'licenses/third-party/glm.txt', 'licenses/third-party/zlib.txt',
-    'licenses/third-party/spdlog.txt', 'licenses/third-party/mikktspace.txt'
+    'licenses/third-party/spdlog.txt', 'licenses/third-party/mikktspace.txt',
+    'licenses/environments/studio_small_09.txt'
 )
 foreach ($f in $licenseFiles) {
     if (-not (Test-Path (Join-Path $Root $f))) { throw "$f が配布物にありません" }
