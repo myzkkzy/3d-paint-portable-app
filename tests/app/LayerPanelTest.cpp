@@ -2,6 +2,7 @@
 
 #include "app/LayerPanel.h"
 #include "app/BrushPanel.h"
+#include "app/PanelScrollArea.h"
 #include "core/Document.h"
 #include "core/Image.h"
 
@@ -396,7 +397,7 @@ TEST(LayerPanelTest, LayersGetTheSpareHeightBelowTheBrushPanel)
     window.setCentralWidget(new QWidget(&window));
     auto* brush = new ppa3d::app::BrushPanel(&window);
     auto* brush_dock = new QDockWidget("Brush", &window);
-    brush_dock->setWidget(brush);
+    brush_dock->setWidget(new ppa3d::app::PanelScrollArea(brush, brush_dock));
     window.addDockWidget(Qt::RightDockWidgetArea, brush_dock);
     auto* layers = new LayerPanel(&window);
     auto* layer_dock = new QDockWidget("Layers", &window);
@@ -410,16 +411,21 @@ TEST(LayerPanelTest, LayersGetTheSpareHeightBelowTheBrushPanel)
                                 .painted = false});
     }
     layers->setLayers(rows, LayerId{1});
-    window.resize(kWidth, kHeight);
-    window.show();
-    QApplication::processEvents();
-
-    EXPECT_LE(brush->height(), brush->sizeHint().height());
     const QListWidget& list = listOf(*layers);
     const int row_height = list.sizeHintForRow(0);
     ASSERT_GT(row_height, 0);
-    EXPECT_GE(list.viewport()->height(), row_height * kVisibleRows)
-        << "list " << list.viewport()->height() << " px, row " << row_height << " px";
+    window.show();
+    // 低いウィンドウでは、Brush パネルをスクロールして一覧の高さを残す（ADR-075）
+    constexpr int kLowHeight = 640;
+    for (const int height : {kHeight, kLowHeight}) {
+        window.resize(kWidth, height);
+        QApplication::processEvents();
+        EXPECT_EQ(window.height(), height);
+        EXPECT_LE(brush_dock->widget()->height(), brush->sizeHint().height());
+        EXPECT_GE(list.viewport()->height(), row_height * kVisibleRows)
+            << "window " << height << " px, list " << list.viewport()->height() << " px, row "
+            << row_height << " px";
+    }
 }
 
 namespace {

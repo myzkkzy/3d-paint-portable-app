@@ -46,6 +46,8 @@ namespace {
 
 /// サムネイルの表示の大きさ（論理ピクセル）
 constexpr int kThumbnailDisplaySize = 48;
+/// 一覧にいつも見せる行の数（#201、ADR-075）
+constexpr int kMinimumVisibleRows = 3;
 /// 透明な所に描く市松模様の 1 マス
 constexpr int kCheckerSize = 6;
 constexpr QRgb kCheckerLight = 0xFFFFFFFF;
@@ -320,6 +322,11 @@ void LayerPanel::setLayers(const std::vector<LayerRow>& rows, core::LayerId acti
         if (std::ranges::find(m_rows, active, &LayerRow::id) == m_rows.end()) {
             m_list->setCurrentItem(nullptr);
         }
+    }
+    // 行の高さは文字の大きさや見た目の設定で変わるので、項目ができてから決める
+    if (m_list->count() > 0) {
+        m_list->setMinimumHeight((m_list->sizeHintForRow(0) * kMinimumVisibleRows)
+                                 + (m_list->frameWidth() * 2));
     }
     const auto found = std::ranges::find(m_rows, active, &LayerRow::id);
     const bool has_selection = found != m_rows.end();

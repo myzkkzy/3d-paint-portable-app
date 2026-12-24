@@ -1,11 +1,12 @@
 // ブラシの半径を [ ] で変える（#80、ADR-042）。不透明度・硬さと、硬さによる濃さの落ち方（#82、ADR-044）。
-// 塗るチャンネルの選択（#104、ADR-070）
+// 塗るチャンネルの選択（#104、ADR-070）と法線の向き（#109、ADR-075）
 
 #include "core/Brush.h"
 #include "core/Channel.h"
 
 #include <gtest/gtest.h>
 
+#include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -13,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 namespace {
@@ -31,6 +33,7 @@ using ppa3d::core::clampPaintChannels;
 using ppa3d::core::kDefaultBrushRadius;
 using ppa3d::core::kMaxBrushRadius;
 using ppa3d::core::kMinBrushRadius;
+using ppa3d::core::NormalDirection;
 using ppa3d::core::PaintChannels;
 using ppa3d::core::ScreenRect;
 using ppa3d::core::stampBounds;
@@ -195,13 +198,70 @@ TEST(PaintChannelsTest, PaintsTheSelectedChannelsInChannelOrder)
     EXPECT_EQ(paints.at(1).value, glm::vec4(glm::vec3(kHeight), 1.0F));
 }
 
-TEST(PaintChannelsTest, NormalCannotBePaintedYet)
+namespace {
+
+/// 向きと傾き（度）と、塗る値を 8bit にしたもの
+struct NormalCase
 {
+    NormalDirection normal;
+    glm::vec3 bytes;
+};
+
+/// 平ら（0）・sin30° = 0.5 だけ傾いた正と負・cos30° の、詰めた値（128 + 127 × 成分）
+constexpr float kFlatByte = 128.0F;
+constexpr float kPositiveByte = 191.5F;
+constexpr float kNegativeByte = 64.5F;
+constexpr float kUpByte = 255.0F;
+constexpr float kCosineByte = 128.0F + (127.0F * std::numbers::sqrt3_v<float> / 2.0F);
+constexpr float kTilt = 30.0F;
+
+/// 傾き 0 は平ら。向き 0 は右（+x）、90 は上（+y。OpenGL の約束。ADR-075）
+constexpr std::array kNormalCases{
+    NormalCase{.normal = {.direction = 0.0F, .tilt = 0.0F},
+               .bytes = {kFlatByte, kFlatByte, kUpByte}},
+    NormalCase{.normal = {.direction = 0.0F, .tilt = kTilt},
+               .bytes = {kPositiveByte, kFlatByte, kCosineByte}},
+    NormalCase{.normal = {.direction = 90.0F, .tilt = kTilt},
+               .bytes = {kFlatByte, kPositiveByte, kCosineByte}},
+    NormalCase{.normal = {.direction = 180.0F, .tilt = kTilt},
+               .bytes = {kNegativeByte, kFlatByte, kCosineByte}},
+    NormalCase{.normal = {.direction = 270.0F, .tilt = kTilt},
+               .bytes = {kFlatByte, kNegativeByte, kCosineByte}},
+};
+
+} // namespace
+
+TEST(PaintChannelsTest, NormalIsPaintedAsAPackedDirection)
+{
+    constexpr float kTolerance = 1e-3F;
     PaintChannels channels;
     channels.enabled.fill(false);
     channels.enabled.at(channelIndex(Channel::Normal)) = true;
-    EXPECT_TRUE(channelPaints(channels, glm::vec3(1.0F)).empty());
-    EXPECT_FALSE(clampPaintChannels(channels).enabled.at(channelIndex(Channel::Normal)));
+    for (const NormalCase& expected : kNormalCases) {
+        channels.normal = expected.normal;
+        const std::vector<ChannelPaint> paints = channelPaints(channels, glm::vec3(1.0F));
+        ASSERT_EQ(paints.size(), 1U);
+        EXPECT_EQ(paints.at(0).channel, Channel::Normal);
+        const glm::vec3 bytes = glm::vec3(paints.at(0).value) * kUpByte;
+        EXPECT_LT(glm::distance(bytes, expected.bytes), kTolerance)
+            << "direction " << expected.normal.direction << " tilt " << expected.normal.tilt;
+    }
+}
+
+TEST(PaintChannelsTest, ClampKeepsTheNormalDirectionInRange)
+{
+    const auto clamped = [](float direction, float tilt) {
+        PaintChannels channels;
+        channels.normal = NormalDirection{.direction = direction, .tilt = tilt};
+        return clampPaintChannels(channels).normal;
+    };
+    EXPECT_FLOAT_EQ(clamped(-90.0F, -1.0F).direction, 270.0F);
+    EXPECT_FLOAT_EQ(clamped(-90.0F, -1.0F).tilt, 0.0F);
+    EXPECT_FLOAT_EQ(clamped(450.0F, 200.0F).direction, 90.0F);
+    EXPECT_FLOAT_EQ(clamped(450.0F, 200.0F).tilt, ppa3d::core::kMaxNormalTilt);
+    const float nan = std::nanf("");
+    EXPECT_FLOAT_EQ(clamped(nan, nan).direction, 0.0F);
+    EXPECT_FLOAT_EQ(clamped(nan, nan).tilt, ppa3d::core::kDefaultNormalTilt);
 }
 
 TEST(PaintChannelsTest, ClampKeepsValuesInRange)

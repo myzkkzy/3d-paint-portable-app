@@ -83,25 +83,35 @@ SliderRow createSliderRow(QWidget* parent)
     return row;
 }
 
-SliderRow createPercentRow(QWidget* parent, int minimum)
+/// スライダーと入力欄が同じ整数（minimum〜maximum）を表す行
+SliderRow createLinkedRow(QWidget* parent, int minimum, int maximum, const QString& suffix)
 {
     const SliderRow row = createSliderRow(parent);
-    row.slider->setRange(minimum, kPercent);
-    row.spin->setRange(minimum, kPercent);
-    row.spin->setSuffix(BrushPanel::tr("%"));
+    row.slider->setRange(minimum, maximum);
+    row.spin->setRange(minimum, maximum);
+    row.spin->setSuffix(suffix);
     QObject::connect(row.slider, &QSlider::valueChanged, row.spin, &QSpinBox::setValue);
     QObject::connect(row.spin, &QSpinBox::valueChanged, row.slider, &QSlider::setValue);
     return row;
 }
 
+SliderRow createPercentRow(QWidget* parent, int minimum)
+{
+    return createLinkedRow(parent, minimum, kPercent, BrushPanel::tr("%"));
+}
+
 /// スライダーと入力欄に、値を変えた通知を出さずに value を表示する
-void showPercent(QSlider* slider, QSpinBox* spin, float value)
+void showValue(QSlider* slider, QSpinBox* spin, int value)
 {
     const QSignalBlocker slider_blocker(slider);
     const QSignalBlocker spin_blocker(spin);
-    const int percent = qRound(value * static_cast<float>(kPercent));
-    slider->setValue(percent);
-    spin->setValue(percent);
+    slider->setValue(value);
+    spin->setValue(value);
+}
+
+void showPercent(QSlider* slider, QSpinBox* spin, float value)
+{
+    showValue(slider, spin, qRound(value * static_cast<float>(kPercent)));
 }
 
 /// 中の値 0〜1 の幅に対する、-1〜1 で見せる値の幅
@@ -125,7 +135,7 @@ float fromShownValue(core::Channel channel, float shown)
     return isSignedChannel(channel) ? (shown + 1.0F) / kSignedScale : shown;
 }
 
-/// チャンネルの欄の見出し。ブラシで塗れないチャンネルは空（欄を作らない）
+/// チャンネルの欄の見出し
 QString channelLabel(core::Channel channel)
 {
     switch (channel) {
@@ -138,7 +148,7 @@ QString channelLabel(core::Channel channel)
     case core::Channel::Height:
         return BrushPanel::tr("Height");
     case core::Channel::Normal:
-        break; // 法線を直接描く方法は #109 で作る
+        return BrushPanel::tr("Normal");
     }
     return {};
 }
@@ -237,13 +247,9 @@ void BrushPanel::createChannelRows(QFormLayout* form)
 {
     form->addRow(new QLabel(tr("Channels"), this));
     for (const core::Channel channel : core::kChannels) {
-        const QString label = channelLabel(channel);
-        if (label.isEmpty() || !core::isPaintableChannel(channel)) {
-            continue;
-        }
         const std::size_t index = core::channelIndex(channel);
         const QString name = QString::fromUtf8(core::channelName(channel));
-        auto* check = new QCheckBox(label, this);
+        auto* check = new QCheckBox(channelLabel(channel), this);
         check->setObjectName(QStringLiteral("brushChannel_") + name);
         check->setToolTip(tr("Paint this channel with the brush"));
         m_channelChecks.at(index) = check;
@@ -254,6 +260,8 @@ void BrushPanel::createChannelRows(QFormLayout* form)
         if (channel == core::Channel::BaseColor) {
             // ベースカラーは上の色で塗るので、値の欄は無い
             form->addRow(check, new QLabel(tr("Color above"), this));
+        } else if (channel == core::Channel::Normal) {
+            createNormalRows(form, check);
         } else {
             const SliderRow value = createPercentRow(this, isSignedChannel(channel) ? -kPercent : 0);
             value.spin->setObjectName(QStringLiteral("brushChannelValue_") + name);
@@ -272,8 +280,43 @@ void BrushPanel::createChannelRows(QFormLayout* form)
     }
 }
 
+void BrushPanel::createNormalRows(QFormLayout* form, QCheckBox* check)
+{
+    const QString degrees = QStringLiteral("\u00B0");
+    const SliderRow tilt = createLinkedRow(this, 0, static_cast<int>(core::kMaxNormalTilt), degrees);
+    m_normalTiltSlider = tilt.slider;
+    m_normalTiltSpin = tilt.spin;
+    m_normalTiltSpin->setObjectName("brushNormalTilt");
+    m_normalTiltSpin->setToolTip(tr("How far the painted normal leans. 0 paints it flat again"));
+    form->addRow(check, tilt.layout);
+    connect(m_normalTiltSpin, &QSpinBox::valueChanged, this, [this](int value) {
+        m_brush.channels.normal.tilt = static_cast<float>(value);
+        emit brushChanged(m_brush);
+    });
+
+    const SliderRow direction = createLinkedRow(this,
+                                                0,
+                                                static_cast<int>(core::kFullTurnDegrees) - 1,
+                                                degrees);
+    m_normalDirectionSlider = direction.slider;
+    m_normalDirectionSpin = direction.spin;
+    m_normalDirectionSpin->setObjectName("brushNormalDirection");
+    m_normalDirectionSpin->setWrapping(true); // 359 の次は 0
+    m_normalDirectionSpin->setToolTip(
+        tr("Where the painted normal leans on the texture: 0 is right, 90 is up"));
+    form->addRow(tr("Direction"), direction.layout);
+    connect(m_normalDirectionSpin, &QSpinBox::valueChanged, this, [this](int value) {
+        m_brush.channels.normal.direction = static_cast<float>(value);
+        emit brushChanged(m_brush);
+    });
+}
+
 void BrushPanel::showChannels()
 {
+    showValue(m_normalTiltSlider, m_normalTiltSpin, qRound(m_brush.channels.normal.tilt));
+    showValue(m_normalDirectionSlider,
+              m_normalDirectionSpin,
+              qRound(m_brush.channels.normal.direction) % static_cast<int>(core::kFullTurnDegrees));
     for (const core::Channel channel : core::kChannels) {
         const std::size_t index = core::channelIndex(channel);
         if (QCheckBox* check = m_channelChecks.at(index); check != nullptr) {

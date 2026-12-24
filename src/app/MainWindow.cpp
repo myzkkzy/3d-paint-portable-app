@@ -6,6 +6,7 @@
 #include "app/ExportNames.h"
 #include "app/GpuMemory.h"
 #include "app/LayerPanel.h"
+#include "app/PanelScrollArea.h"
 #include "app/PortableSettings.h"
 #include "app/ProjectLoader.h"
 #include "app/ProjectSaver.h"
@@ -351,7 +352,8 @@ void MainWindow::createBrushDock()
     m_brushPanel = new BrushPanel(this);
     m_brushDock = new QDockWidget(tr("Brush"), this);
     m_brushDock->setObjectName("brushDock"); // 配置の保存（saveState）に使う名前
-    m_brushDock->setWidget(m_brushPanel);
+    // 低いウィンドウでは Brush パネルをスクロールし、Layers パネルの高さを残す（#201、ADR-075）
+    m_brushDock->setWidget(new PanelScrollArea(m_brushPanel, m_brushDock));
     addDockWidget(Qt::RightDockWidgetArea, m_brushDock);
 
     m_viewport->setBrush(m_brushPanel->brush());

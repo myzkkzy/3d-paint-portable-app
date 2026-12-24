@@ -253,6 +253,18 @@ pwsh tools/checks/check-light-rotation.ps1 -Exe build/windows-msvc-debug/3DPPA.e
 pwsh tools/checks/check-height-normal.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/height-normal -Gpu 2 -Tag uhd
 ```
 
+### 法線を直接描くブラシを実際の入力で確かめる（ADR-075）
+
+法線だけを選んだブラシで塗ると陰影が変わり、傾き 0 で平らに戻り、「View > Channel > Normal」に高さも重ねた最終的な法線が出ることを、本物のマウス・キー入力で確かめる。
+取り消し・やり直し、プロジェクトへの保存、Layers パネルの一覧の高さ、ログに警告・エラーが無いことも確かめる。
+
+塗った後と法線の表示のウィンドウの画面（`<Tag>-painted.png`・`<Tag>-final.png`）と、保存したプロジェクトを `-OutDir` に残す。
+実行の間（40 秒ほど）は PC に触らない。すべて通れば終了コード 0、どれかが失敗すれば 1。
+
+```powershell
+pwsh tools/checks/check-normal-paint.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/normal-paint -Gpu 2 -Tag uhd
+```
+
 ## 7. テスト方針
 
 | 対象 | 方法 | 実行場所 |

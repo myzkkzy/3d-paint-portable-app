@@ -184,6 +184,7 @@ add_executable(
     app/ExportNamesTest.cpp
     app/GpuMemoryTest.cpp
     app/LayerPanelTest.cpp
+    app/PanelScrollAreaTest.cpp
     app/TextureExporterTest.cpp
     app/ProjectSaverTest.cpp
     app/ProjectLoaderTest.cpp
@@ -202,6 +203,8 @@ add_executable(
     ${CMAKE_SOURCE_DIR}/src/app/GpuMemory.cpp
     ${CMAKE_SOURCE_DIR}/src/app/LayerPanel.h
     ${CMAKE_SOURCE_DIR}/src/app/LayerPanel.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/PanelScrollArea.h
+    ${CMAKE_SOURCE_DIR}/src/app/PanelScrollArea.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ProjectLoader.h

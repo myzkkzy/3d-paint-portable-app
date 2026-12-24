@@ -4,6 +4,7 @@
 //   チャンネルは列挙型と固定長の配列で扱い、チャンネルの数をほかの所に書かない（ADR-008）。
 //   形式は GPU の API に依存しない列挙で表し、Vulkan の形式への対応は rhi/vulkan で行う。
 
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <array>
@@ -13,7 +14,7 @@
 
 namespace ppa3d::core {
 
-/// 描けるチャンネル（ADR-008）。ブラシで塗れるのは法線以外（isPaintableChannel。ADR-070）
+/// 描けるチャンネル（ADR-008）
 enum class Channel : std::uint8_t {
     BaseColor,
     Roughness,
@@ -67,5 +68,9 @@ using ChannelValues = std::array<glm::vec4, kChannelCount>;
 
 /// どのレイヤーも塗っていない所の値の既定（ADR-039）。ベースカラーは白
 [[nodiscard]] ChannelValues defaultChannelValues() noexcept;
+
+/// 法線（長さ 1）を 0〜1 に詰める（#109、ADR-075）。8bit の 128 がちょうど 0、255 が 1 になる
+/// （shaders/include/normal_blend.glsl の packNormal と同じ）
+[[nodiscard]] glm::vec3 packNormal(const glm::vec3& normal) noexcept;
 
 } // namespace ppa3d::core

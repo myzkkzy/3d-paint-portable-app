@@ -22,6 +22,7 @@ ppa3d_add_shaders(
         composite.vert
         composite.frag
         composite_overlay.frag
+        composite_normal.frag
         depth.vert
         depth.frag
         paint.vert
@@ -46,6 +47,7 @@ target_sources(
         include/environment.glsl
         include/ibl_sampling.glsl
         include/height_normal.glsl
+        include/normal_blend.glsl
 )
 
 get_target_property(_ppa3d_shader_outputs ppa3d_shaders PPA3D_SHADER_OUTPUTS)

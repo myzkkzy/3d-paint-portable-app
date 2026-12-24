@@ -3,12 +3,12 @@
 // メッシュ（#34、#81、ADR-028、ADR-043）。マテリアルの合成のテクスチャ（ペイントしたベースカラー・ラフネス・
 //   メタリック）を、メタリック／ラフネスの PBR（#106、ADR-072。pbr.glsl）で、HDRI の環境光（IBL）だけで照らす
 //   （#107、ADR-073）。環境はワールドに固定し、縦の軸のまわりに回せる。前計算は render/EnvironmentLighting
-//   高さの合成から法線を作り、タンジェント空間で面の法線を傾ける（#108、ADR-074。height_normal.glsl）。
-//   法線チャンネルの合成はまだ使わない（#109）
+//   法線チャンネルの合成に、高さの合成から作った法線（#108、ADR-074。height_normal.glsl）を法線用の式で重ね、
+//   タンジェント空間で面の法線を傾ける（#109、ADR-075。normal_blend.glsl）
 //   計算はリニアで行い、露出を掛けて Khronos PBR Neutral でトーンマップしてから、swapchain の sRGB 形式が
 //   書き込み時に sRGB に戻す（ADR-012）
 //   1 チャンネルの表示（#105、ADR-071）では陰を付けず、テクスチャに入っている値をそのまま画面の値にする
-//   （ラフネス 0.5 は 128 の灰色、法線は法線マップの色）
+//   （ラフネス 0.5 は 128 の灰色、法線は高さも重ねた最終的な法線マップの色）
 //   ブラシカーソル（#80、ADR-042）：画面上の円（ブラシが当たる範囲。ADR-009）の輪を、モデルの表面にだけ重ねる
 
 layout(set = 0, binding = 0) uniform FrameUniforms
@@ -28,6 +28,7 @@ frame;
 #include "color.glsl"
 #include "environment.glsl"
 #include "height_normal.glsl"
+#include "normal_blend.glsl"
 #include "pbr.glsl"
 
 // 描く区分（Submesh）のマテリアルの、チャンネルごとの合成のテクスチャ（render/PaintTextures.h。core::Channel の順）。
@@ -93,16 +94,23 @@ vec3 drawBrushCursor(vec3 color)
     return mix(color, kCursorLineColor, line);
 }
 
-// タンジェントが法線とほぼ平行なとき（仮のタンジェント）は、高さで法線を傾けない
+// タンジェントが法線とほぼ平行なとき（仮のタンジェント）は、法線を傾けない
 const float kMinTangentLength = 1.0e-4;
 
-// 面の法線 normal を、高さの合成から作ったタンジェント空間の法線で傾ける
-vec3 applyHeight(vec3 normal)
+// 最終的なタンジェント空間の法線：法線チャンネルの合成に、高さから作った法線を重ねる（ADR-013）
+vec3 finalTangentNormal()
 {
+    const vec3 painted = unpackNormal(texture(normal_texture, in_uv).rgb);
     const float depth = material.height.x;
     if (depth <= 0.0) {
-        return normal;
+        return painted;
     }
+    return blendNormals(painted, heightToTangentNormal(height_texture, in_uv, depth));
+}
+
+// 面の法線 normal を、タンジェント空間の法線で傾ける
+vec3 applyTangentNormal(vec3 normal)
+{
     // 補間でずれたタンジェントを、法線に直交させる（Gram-Schmidt）
     const vec3 tangent = in_tangent.xyz - (normal * dot(normal, in_tangent.xyz));
     const float tangent_length = length(tangent);
@@ -111,7 +119,7 @@ vec3 applyHeight(vec3 normal)
     }
     const vec3 unit_tangent = tangent / tangent_length;
     const vec3 bitangent = (in_tangent.w < 0.0 ? -1.0 : 1.0) * cross(normal, unit_tangent);
-    const vec3 local = heightToTangentNormal(height_texture, in_uv, depth);
+    const vec3 local = finalTangentNormal();
     return normalize((unit_tangent * local.x) + (bitangent * local.y) + (normal * local.z));
 }
 
@@ -122,7 +130,7 @@ vec3 channelColor(int display)
         return texture(base_color_texture, in_uv).rgb;
     }
     if (display == kDisplayNormal) {
-        return srgbToLinear(texture(normal_texture, in_uv).rgb);
+        return srgbToLinear(packNormal(finalTangentNormal()));
     }
     float value = 0.0;
     if (display == kDisplayRoughness) {
@@ -147,7 +155,7 @@ void main()
     if (!gl_FrontFacing) {
         normal = -normal;
     }
-    normal = applyHeight(normal);
+    normal = applyTangentNormal(normal);
     const vec4 base_color = texture(base_color_texture, in_uv);
     PbrSurface surface;
     surface.baseColor = base_color.rgb;

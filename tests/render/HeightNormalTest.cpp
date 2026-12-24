@@ -5,8 +5,10 @@
 //   - 四角形（+Z 向き。U が +X、テクスチャの上が +Y）に傾いた高さを入れ、片側だけが明るい環境で、
 //     面が低い側へ傾いて見えること（明るい側へ傾けば明るく、反対なら暗くなる）を、横（タンジェント）と
 //     縦（バイタンジェント）の両方で確かめる。強さ 0 なら塗っていないのと同じに見える
+//   - 法線のレイヤー（#109、ADR-075）でも同じ向きに照らされ、高さから作った法線がその上に重なること
 //   - 円い凸を並べた球を、同梱の HDRI で描き、基準画像と比べる
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 #include "core/Channel.h"
 #include "core/ColorSpace.h"
@@ -30,7 +32,9 @@
 #include <gtest/gtest.h>
 
 #include <glm/ext/scalar_constants.hpp>
+#include <glm/ext/vector_int3.hpp>
 #include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -42,6 +46,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -226,6 +231,10 @@ struct HeightScene
     float strength = ppa3d::core::kDefaultHeightStrength;
     glm::vec3 baseColor{0.5F}; // リニア
     float roughness = 1.0F;
+    /// 法線のレイヤーの中身（空なら法線を塗らない）
+    std::vector<std::byte> normal;
+    /// 1 チャンネルだけの表示（無ければマテリアル）
+    std::optional<Channel> channel = std::nullopt;
 };
 
 /// scene を描く。Validation Layer などの問題があれば失敗にする
@@ -260,21 +269,29 @@ testing::AssertionResult renderHeight(const HeightScene& scene,
         if (!mesh->setDocument(&document)) {
             return testing::AssertionFailure() << "cannot set the document";
         }
-        if (!scene.height.empty()) {
-            ppa3d::core::Layer& layer = texture_set.layers.front();
-            layer.allocate(Channel::Height);
-            auto& paint = mesh->paintTextures();
-            const ppa3d::rhi::TextureHandle texture = paint.ensureLayerTexture(layer.id(),
-                                                                               Channel::Height);
-            if (!texture.valid() || !device->uploadTexture(texture, scene.height)) {
-                return testing::AssertionFailure() << "cannot fill the height layer";
+        const auto fill = [&](Channel channel, const std::vector<std::byte>& texels) {
+            if (texels.empty()) {
+                return true;
             }
+            ppa3d::core::Layer& layer = texture_set.layers.front();
+            layer.allocate(channel);
+            auto& paint = mesh->paintTextures();
+            const ppa3d::rhi::TextureHandle texture = paint.ensureLayerTexture(layer.id(), channel);
             paint.markDirty(0);
+            return texture.valid() && device->uploadTexture(texture, texels);
+        };
+        if (!fill(Channel::Height, scene.height) || !fill(Channel::Normal, scene.normal)) {
+            return testing::AssertionFailure() << "cannot fill the layer";
         }
         {
             // 描画先は renderer より先に破棄する（どちらも device より先）
             OffscreenRenderer offscreen(*device, kOffscreen);
-            image = offscreen.render(*mesh, kReferenceClearColor, scene.camera);
+            image = offscreen.render(*mesh,
+                                     kReferenceClearColor,
+                                     scene.camera,
+                                     std::nullopt,
+                                     std::nullopt,
+                                     scene.channel);
         }
         static_cast<void>(mesh->setDocument(nullptr));
     }
@@ -335,7 +352,8 @@ testing::AssertionResult quadBrightness(Slope slope,
                       .environment = &environment,
                       .camera = quadCamera(),
                       .height = slopeTexels(slope),
-                      .strength = strength};
+                      .strength = strength,
+                      .normal = {}};
     Image image;
     const testing::AssertionResult rendered = renderHeight(scene, image);
     brightness = centerBrightness(image);
@@ -351,14 +369,145 @@ testing::AssertionResult flatBrightness(BrightSide side, float& brightness)
                             .environment = &environment,
                             .camera = quadCamera(),
                             .height = {},
-                            .strength = ppa3d::core::kDefaultHeightStrength};
+                            .strength = ppa3d::core::kDefaultHeightStrength,
+                            .normal = {}};
     Image image;
     const testing::AssertionResult rendered = renderHeight(scene, image);
     brightness = centerBrightness(image);
     return rendered;
 }
 
+/// direction（度。0 が右、90 が上）へ tilt（度）傾いた法線で埋めたテクスチャ（RGBA8。不透明）
+std::vector<std::byte> normalTexels(float direction, float tilt)
+{
+    const glm::vec3 packed = ppa3d::core::packNormal(
+        ppa3d::core::tangentNormal({.direction = direction, .tilt = tilt}));
+    const auto byte = [](float unit) {
+        return static_cast<std::byte>(std::lround(unit * kMaxByte));
+    };
+    std::vector<std::byte> texels;
+    texels.reserve(static_cast<std::size_t>(kDocumentSize) * kDocumentSize * 4);
+    for (std::uint32_t i = 0; i < kDocumentSize * kDocumentSize; ++i) {
+        texels.insert(texels.end(), {byte(packed.x), byte(packed.y), byte(packed.z), byte(1.0F)});
+    }
+    return texels;
+}
+
+/// direction へ 30° 傾いた法線を塗った四角形を、side が明るい環境で描いた中央の明るさ
+testing::AssertionResult paintedNormalBrightness(BrightSide side, float direction, float& brightness)
+{
+    constexpr float kTilt = 30.0F;
+    const Model quad = makeQuad();
+    const EnvironmentImage environment = sidedEnvironment(side);
+    const HeightScene scene{.model = &quad,
+                            .environment = &environment,
+                            .camera = quadCamera(),
+                            .height = {},
+                            .normal = normalTexels(direction, kTilt)};
+    Image image;
+    const testing::AssertionResult rendered = renderHeight(scene, image);
+    brightness = centerBrightness(image);
+    return rendered;
+}
+
+/// 向きと、高さの傾き（無ければ高さを塗らない）を入れた四角形の、「法線」だけの表示の中央の色
+testing::AssertionResult shownNormal(const std::vector<std::byte>& normal,
+                                     std::optional<Slope> slope,
+                                     glm::ivec3& color)
+{
+    const Model quad = makeQuad();
+    const EnvironmentImage environment = sidedEnvironment(BrightSide::NegativeX);
+    const HeightScene scene{.model = &quad,
+                            .environment = &environment,
+                            .camera = quadCamera(),
+                            .height = slope ? slopeTexels(*slope) : std::vector<std::byte>{},
+                            .strength = kStrong,
+                            .normal = normal,
+                            .channel = Channel::Normal};
+    Image image;
+    testing::AssertionResult rendered = renderHeight(scene, image);
+    if (rendered) {
+        const std::size_t center = ((static_cast<std::size_t>(image.height / 2) * image.width)
+                                    + (image.width / 2))
+                                   * kBytesPerPixel;
+        color = {image.rgba.at(center), image.rgba.at(center + 1), image.rgba.at(center + 2)};
+    }
+    return rendered;
+}
+
+/// kRampStep の傾きに最大の強さを掛けた高さの傾き（度）：atan(深さ × 2 × 1 テクセルの差 × テクセル数)
+float rampTilt()
+{
+    const float slope = kStrong * ppa3d::core::kHeightDepthPerStrength * 2.0F * kRampStep
+                        * static_cast<float>(kDocumentSize);
+    return glm::degrees(std::atan(slope));
+}
+
+/// color が、direction へ tilt 傾いた法線の法線マップの色か
+testing::AssertionResult isNormalColor(const glm::ivec3& color, float direction, float tilt)
+{
+    constexpr int kTolerance = 2;
+    const glm::vec3 expected = ppa3d::core::packNormal(ppa3d::core::tangentNormal(
+                                   {.direction = direction, .tilt = tilt}))
+                               * kMaxByte;
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(color[i] - static_cast<int>(std::lround(expected[i]))) > kTolerance) {
+            return testing::AssertionFailure()
+                   << "(" << color.x << ", " << color.y << ", " << color.z << "), expected ("
+                   << expected.x << ", " << expected.y << ", " << expected.z << ")";
+        }
+    }
+    return testing::AssertionSuccess();
+}
+
 } // namespace
+
+TEST(HeightNormalTest, PaintedNormalTiltsAlongTheTangent)
+{
+    // 法線チャンネルの向きに面が傾く（ADR-075）。−X の側だけが明るいので、左へ傾けると明るく、右なら暗い
+    constexpr float kLeft = 180.0F;
+    float flat = 0.0F;
+    float left = 0.0F;
+    float right = 0.0F;
+    ASSERT_TRUE(flatBrightness(BrightSide::NegativeX, flat));
+    ASSERT_TRUE(paintedNormalBrightness(BrightSide::NegativeX, kLeft, left));
+    ASSERT_TRUE(paintedNormalBrightness(BrightSide::NegativeX, 0.0F, right));
+    EXPECT_GT(left, flat + kLitMargin) << "flat " << flat;
+    EXPECT_LT(right, flat - kLitMargin) << "flat " << flat;
+}
+
+TEST(HeightNormalTest, PaintedNormalTiltsAlongTheBitangent)
+{
+    // +Y の側だけが明るいので、テクスチャの上へ傾けると明るく、下なら暗い（緑が上の約束）
+    constexpr float kUp = 90.0F;
+    constexpr float kDown = 270.0F;
+    float flat = 0.0F;
+    float upward = 0.0F;
+    float down = 0.0F;
+    ASSERT_TRUE(flatBrightness(BrightSide::PositiveY, flat));
+    ASSERT_TRUE(paintedNormalBrightness(BrightSide::PositiveY, kUp, upward));
+    ASSERT_TRUE(paintedNormalBrightness(BrightSide::PositiveY, kDown, down));
+    EXPECT_GT(upward, flat + kLitMargin) << "flat " << flat;
+    EXPECT_LT(down, flat - kLitMargin) << "flat " << flat;
+}
+
+TEST(HeightNormalTest, HeightIsReorientedOnTopOfThePaintedNormal)
+{
+    // 「法線」の表示は、高さから作った法線を法線チャンネルに重ねた最終的な法線（ADR-013、ADR-075）。
+    // +X に向かって上がる高さは左（180°）へ傾くので、同じ角度で右へ傾けた法線とは打ち消し合い、
+    // 左へ傾けた法線とは角度が足される
+    constexpr float kLeft = 180.0F;
+    constexpr float kTilt = 20.0F;
+    glm::ivec3 color{0};
+    ASSERT_TRUE(shownNormal({}, std::nullopt, color));
+    EXPECT_TRUE(isNormalColor(color, 0.0F, 0.0F));
+    ASSERT_TRUE(shownNormal({}, Slope::RisingToPositiveX, color));
+    EXPECT_TRUE(isNormalColor(color, kLeft, rampTilt()));
+    ASSERT_TRUE(shownNormal(normalTexels(0.0F, rampTilt()), Slope::RisingToPositiveX, color));
+    EXPECT_TRUE(isNormalColor(color, 0.0F, 0.0F));
+    ASSERT_TRUE(shownNormal(normalTexels(kLeft, kTilt), Slope::RisingToPositiveX, color));
+    EXPECT_TRUE(isNormalColor(color, kLeft, rampTilt() + kTilt));
+}
 
 TEST(HeightNormalTest, SlopeAlongTheTangentTiltsTheSurface)
 {
@@ -415,14 +564,16 @@ TEST(HeightNormalTest, StrengthZeroDrawsTheSameAsUnpainted)
                                  .environment = &environment,
                                  .camera = quadCamera(),
                                  .height = {},
-                                 .strength = ppa3d::core::kDefaultHeightStrength};
+                                 .strength = ppa3d::core::kDefaultHeightStrength,
+                                 .normal = {}};
     Image flat;
     ASSERT_TRUE(renderHeight(flat_scene, flat));
     const HeightScene zero_scene{.model = &quad,
                                  .environment = &environment,
                                  .camera = quadCamera(),
                                  .height = bumpTexels(),
-                                 .strength = 0.0F};
+                                 .strength = 0.0F,
+                                 .normal = {}};
     Image zero;
     ASSERT_TRUE(renderHeight(zero_scene, zero));
     EXPECT_LE(largestDifference(flat, zero), 1);
@@ -440,7 +591,8 @@ TEST(HeightNormalTest, BumpySphereMatchesReferenceImage)
                             .height = bumpTexels(),
                             .strength = kBumpStrength,
                             .baseColor = glm::vec3(0.6F),
-                            .roughness = kRoughness};
+                            .roughness = kRoughness,
+                            .normal = {}};
     Image actual;
     std::string gpu_name;
     ASSERT_TRUE(renderHeight(scene, actual, &gpu_name));

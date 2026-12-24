@@ -3,6 +3,7 @@
 #include "core/Channel.h"
 
 #include <glm/common.hpp>
+#include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
@@ -42,23 +43,52 @@ float clampBrushHardness(float hardness) noexcept
     return clampUnit(hardness, kDefaultBrushHardness);
 }
 
-bool isPaintableChannel(Channel channel) noexcept
+glm::vec3 tangentNormal(const NormalDirection& normal) noexcept
 {
-    return channel != Channel::Normal;
+    const float direction = glm::radians(normal.direction);
+    const float tilt = glm::radians(normal.tilt);
+    return {std::sin(tilt) * std::cos(direction),
+            std::sin(tilt) * std::sin(direction),
+            std::cos(tilt)};
 }
+
+namespace {
+
+/// channel に塗る値（ChannelPaint::value の形）
+glm::vec4 paintValue(Channel channel, const PaintChannels& channels, const glm::vec3& color)
+{
+    if (channel == Channel::BaseColor) {
+        return {color, 1.0F};
+    }
+    if (channel == Channel::Normal) {
+        return {packNormal(tangentNormal(channels.normal)), 1.0F};
+    }
+    return {glm::vec3(channels.values.at(channelIndex(channel))), 1.0F};
+}
+
+NormalDirection clampNormalDirection(const NormalDirection& normal) noexcept
+{
+    NormalDirection clamped;
+    if (std::isfinite(normal.direction)) {
+        const float turned = std::fmod(normal.direction, kFullTurnDegrees);
+        clamped.direction = turned < 0.0F ? turned + kFullTurnDegrees : turned;
+    }
+    if (!std::isnan(normal.tilt)) {
+        clamped.tilt = std::clamp(normal.tilt, 0.0F, kMaxNormalTilt);
+    }
+    return clamped;
+}
+
+} // namespace
 
 std::vector<ChannelPaint> channelPaints(const PaintChannels& channels, const glm::vec3& color)
 {
     std::vector<ChannelPaint> paints;
     for (const Channel channel : kChannels) {
-        const std::size_t index = channelIndex(channel);
-        if (!channels.enabled.at(index) || !isPaintableChannel(channel)) {
-            continue;
+        if (channels.enabled.at(channelIndex(channel))) {
+            paints.push_back(
+                ChannelPaint{.channel = channel, .value = paintValue(channel, channels, color)});
         }
-        const glm::vec4 value = channel == Channel::BaseColor
-                                    ? glm::vec4(color, 1.0F)
-                                    : glm::vec4(glm::vec3(channels.values.at(index)), 1.0F);
-        paints.push_back(ChannelPaint{.channel = channel, .value = value});
     }
     return paints;
 }
@@ -67,9 +97,10 @@ PaintChannels clampPaintChannels(const PaintChannels& channels) noexcept
 {
     const PaintChannels defaults;
     PaintChannels clamped;
+    clamped.enabled = channels.enabled;
+    clamped.normal = clampNormalDirection(channels.normal);
     for (const Channel channel : kChannels) {
         const std::size_t index = channelIndex(channel);
-        clamped.enabled.at(index) = channels.enabled.at(index) && isPaintableChannel(channel);
         clamped.values.at(index) = clampUnit(channels.values.at(index), defaults.values.at(index));
     }
     return clamped;

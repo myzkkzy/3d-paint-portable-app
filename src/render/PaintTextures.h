@@ -288,7 +288,7 @@ private:
         std::uint64_t frame = 0;
     };
 
-    /// オーバーレイで重ねる前に、直前までの合成結果を写すテクスチャ（形式ごと。#92、ADR-056）
+    /// オーバーレイ・法線で重ねる前に、直前までの合成結果を写すテクスチャ（形式ごと。#92、ADR-056）
     struct BlendSource
     {
         rhi::TextureHandle texture;
@@ -394,11 +394,12 @@ private:
     [[nodiscard]] rhi::BindGroupHandle layerGroup(std::size_t texture_set,
                                                   core::LayerId layer,
                                                   core::Channel channel) const;
-    /// texture_set の channel にオーバーレイで重ねる見えているレイヤーがあれば、直前までの合成結果を写す
+    /// texture_set の channel に、下の結果を読んで重ねるレイヤー（オーバーレイ・2 枚目からの法線）があれば、
+    /// 直前までの合成結果を写す
     /// テクスチャ（channel の形式）を作る（#92、ADR-056）。作れなければ false
     [[nodiscard]] bool ensureBlendSource(std::size_t texture_set, core::Channel channel);
     /// composite（channel の合成のテクスチャ）に、テクスチャセットの見えているレイヤーを下から重ねる。
-    /// composite の描画を始めた状態で呼ぶ。オーバーレイのレイヤーの前では描画を区切り、合成結果を写す。
+    /// composite の描画を始めた状態で呼ぶ。下の結果を読むレイヤーの前では描画を区切り、合成結果を写す。
     /// 描画を始め直せなかったら false（描画は終わっている）
     [[nodiscard]] bool drawLayers(rhi::CommandList& commands,
                                   std::size_t texture_set,
@@ -412,6 +413,8 @@ private:
     rhi::ShaderHandle m_fragmentShader;
     /// オーバーレイで重ねるシェーダー（#92）
     rhi::ShaderHandle m_overlayShader;
+    /// 法線を法線用の式で重ねるシェーダー（#109、ADR-075）
+    rhi::ShaderHandle m_normalShader;
     /// メッシュが合成のテクスチャを読む（線形補間・ミップマップ）。UV が 0〜1 に収まるマテリアルは、
     /// テクスチャの端で反対側の色が混ざらないよう繰り返さない（#85）
     rhi::SamplerHandle m_repeatSampler;
@@ -421,11 +424,13 @@ private:
     rhi::BindGroupLayoutHandle m_materialLayout;
     /// binding 0 にレイヤー、binding 1 にストロークのマスク、binding 2 に継ぎ目対策の表
     rhi::BindGroupLayoutHandle m_layerLayout;
-    /// オーバーレイの set 1：binding 0 に直前までの合成結果（#92）
+    /// オーバーレイ・法線の set 1：binding 0 に直前までの合成結果（#92）
     rhi::BindGroupLayoutHandle m_blendSourceLayout;
     /// 合成。合成先の形式（core::ChannelFormat の値の順。ADR-071）ごとに、重ね方（core::BlendMode の順。ADR-056）ごと
     std::array<std::array<rhi::PipelineHandle, core::kBlendModeCount>, core::kChannelFormatCount>
         m_blendPipelines{};
+    /// 法線のレイヤー（一番下を除く）の合成（composite_normal.frag。#109、ADR-075）
+    rhi::PipelineHandle m_normalPipeline;
     /// 塗り終わったときの書き込み。書き込むチャンネルの形式ごと（core::ChannelFormat の値の順。ADR-070）
     std::array<rhi::PipelineHandle, core::kChannelFormatCount> m_commitPipelines{};
     /// 下との結合（layer_merge.frag。#210）。set 0 に下、set 1 に上のレイヤーの BindGroup。
@@ -435,7 +440,7 @@ private:
     /// チャンネルの無いレイヤーの代わりに結合で読む、透明な 1×1 と、その BindGroup
     rhi::TextureHandle m_emptyLayer;
     rhi::BindGroupHandle m_emptyLayerGroup;
-    /// オーバーレイで重ねる前に、直前までの合成結果を写す（ドキュメントの大きさ。形式ごと
+    /// オーバーレイ・法線で重ねる前に、直前までの合成結果を写す（ドキュメントの大きさ。形式ごと
     /// （core::ChannelFormat の値の順）に、使うときだけ作る）
     std::array<BlendSource, core::kChannelFormatCount> m_blendSources{};
     /// 塗っていないレイヤーに組にする、0 の 1×1 のマスク（継ぎ目対策の表が無いときの代わりにも使う）

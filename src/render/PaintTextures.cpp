@@ -14,6 +14,9 @@
 #include "rhi/InitError.h"
 #include "rhi/Types.h"
 
+#include <glm/common.hpp>
+#include <glm/vec4.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -67,7 +70,7 @@ constexpr std::array kPushConstantRanges{
 struct MergeConstants
 {
     /// x：上のレイヤーの不透明度、y：上のレイヤーの重ね方（core::BlendMode の値）、
-    /// z：1 なら R が値・G が不透明度の形式（ADR-069）
+    /// z：1 なら R が値・G が不透明度の形式（ADR-069）、w：1 なら法線（ADR-075）
     glm::vec4 settings{1.0F, 0.0F, 0.0F, 0.0F};
 };
 
@@ -108,7 +111,7 @@ constexpr std::array kLayerLayoutEntries{
                               .stages = rhi::ShaderStage::Fragment},
 };
 
-/// オーバーレイの set 1：binding 0 に直前までの合成結果（#92）
+/// オーバーレイ・法線の set 1：binding 0 に直前までの合成結果（#92）
 constexpr std::array kBlendSourceLayoutEntries{
     rhi::BindGroupLayoutEntry{.binding = 0,
                               .type = rhi::BindingType::SampledTexture,
@@ -195,10 +198,21 @@ float valueAndAlphaCode(core::ChannelFormat format, bool writes) noexcept
     return writes ? kWrite : kRead;
 }
 
-/// 表示の合成でレイヤーを重ねる重ね方。法線は今は「通常」で重ねる（#109 で法線用の式にする。ADR-013）
+/// 表示の合成でレイヤーを重ねる重ね方。法線にはレイヤーの重ね方を効かせない（ADR-075）。
+/// 一番下の法線のレイヤーは「通常」で重ね（下が平らなので法線用の式と同じ向きになる）、
+/// その上のレイヤーは法線用の式（m_normalPipeline）で重ねる
 core::BlendMode compositeBlendMode(const core::Layer& layer, core::Channel channel) noexcept
 {
     return channel == core::Channel::Normal ? core::BlendMode::Normal : layer.blendMode();
+}
+
+/// ベースの法線を 8bit の値に丸める。既定の 0.5 は 127 と 128 の間で、どちらになるかが GPU によって違うので、
+/// 平らを表す 128（core::packNormal）にそろえる（ADR-075）
+glm::vec4 roundBaseNormal(const glm::vec4& value)
+{
+    constexpr float kMaxByte = 255.0F;
+    constexpr float kHalf = 0.5F;
+    return glm::floor((value * kMaxByte) + kHalf) / kMaxByte;
 }
 
 /// チャンネルの形式ごとに作るパイプラインの形式（core::ChannelFormat の値の順）
@@ -301,6 +315,7 @@ PaintTextures::~PaintTextures()
             m_device->destroyPipeline(pipeline);
         }
     }
+    m_device->destroyPipeline(m_normalPipeline);
     m_device->destroyBindGroupLayout(m_blendSourceLayout);
     m_device->destroyBindGroupLayout(m_layerLayout);
     m_device->destroyBindGroupLayout(m_materialLayout);
@@ -308,6 +323,7 @@ PaintTextures::~PaintTextures()
     m_device->destroySampler(m_clampSampler);
     m_device->destroySampler(m_repeatSampler);
     m_device->destroyShader(m_mergeShader);
+    m_device->destroyShader(m_normalShader);
     m_device->destroyShader(m_overlayShader);
     m_device->destroyShader(m_fragmentShader);
     m_device->destroyShader(m_vertexShader);
@@ -320,6 +336,7 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     m_vertexShader = loadShaderOrThrow(*m_device, shader_dir / "composite.vert.spv");
     m_fragmentShader = loadShaderOrThrow(*m_device, shader_dir / "composite.frag.spv");
     m_overlayShader = loadShaderOrThrow(*m_device, shader_dir / "composite_overlay.frag.spv");
+    m_normalShader = loadShaderOrThrow(*m_device, shader_dir / "composite_normal.frag.spv");
     m_mergeShader = loadShaderOrThrow(*m_device, shader_dir / "layer_merge.frag.spv");
 
     m_padding = SeamPadding::create(*m_device, shader_dir);
@@ -408,6 +425,14 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
                 = m_device->createGraphicsPipeline(desc);
         }
     }
+    // 法線は、直前までの合成結果を読んで法線用の式で重ねる（ADR-075）
+    desc.targets = rhi::RenderTargetFormats{
+        .color = toRhiFormat(core::channelFormat(core::Channel::Normal))};
+    desc.fragmentShader = m_normalShader;
+    desc.bindGroupLayouts = overlay_layouts;
+    desc.blend = rhi::BlendState::None;
+    desc.name = "Paint normal composite pipeline";
+    m_normalPipeline = m_device->createGraphicsPipeline(desc);
     // 塗り終わったときの書き込みは、レイヤーとストロークを重ねた結果で上書きする。
     // 選んだチャンネルをそれぞれ書き込むので、書き込む形式ごとにパイプラインを作る（ADR-070）
     desc.fragmentShader = m_fragmentShader;
@@ -439,7 +464,8 @@ void PaintTextures::createResources(const std::filesystem::path& shader_dir)
     const bool blends = std::ranges::all_of(m_blendPipelines, [](const auto& pipelines) {
         return std::ranges::all_of(pipelines, &rhi::PipelineHandle::valid);
     });
-    if (!blends || !std::ranges::all_of(m_commitPipelines, &rhi::PipelineHandle::valid)
+    if (!blends || !m_normalPipeline.valid()
+        || !std::ranges::all_of(m_commitPipelines, &rhi::PipelineHandle::valid)
         || !std::ranges::all_of(m_mergePipelines, &rhi::PipelineHandle::valid)) {
         throwResourceError("the composite pipelines");
     }
@@ -693,6 +719,8 @@ bool PaintTextures::rebuild(std::span<const core::Material> materials,
         if (texture_set) {
             base = m_document->textureSets().at(*texture_set).baseValues;
         }
+        glm::vec4& base_normal = base.at(core::channelIndex(core::Channel::Normal));
+        base_normal = roundBaseNormal(base_normal);
         for (std::size_t i = 0; i < core::kChannelCount; ++i) {
             composite->channels.at(i).base = base.at(i);
             composite->channels.at(i).dirty = true;
@@ -1220,13 +1248,13 @@ void PaintTextures::recordMerge(rhi::CommandList& commands, const LayerOperation
         const core::ChannelFormat format = core::channelFormat(channel);
         const bool value_and_alpha = format == core::ChannelFormat::Rg8Unorm
                                      || format == core::ChannelFormat::Rg16Unorm;
-        // 法線は今は「通常」で重ねる（#109 で法線用の式にする。ADR-013）
-        const core::BlendMode mode = channel == core::Channel::Normal ? core::BlendMode::Normal
-                                                                      : operation.upperBlendMode;
-        const MergeConstants constants{.settings = glm::vec4(operation.upperOpacity,
-                                                             static_cast<float>(mode),
-                                                             value_and_alpha ? 1.0F : 0.0F,
-                                                             0.0F)};
+        // 法線は、重ね方にかかわらず法線用の式で重ねる（ADR-075）
+        const bool normal = channel == core::Channel::Normal;
+        const MergeConstants constants{
+            .settings = glm::vec4(operation.upperOpacity,
+                                  static_cast<float>(operation.upperBlendMode),
+                                  value_and_alpha ? 1.0F : 0.0F,
+                                  normal ? 1.0F : 0.0F)};
         // チャンネルの無いレイヤーは、透明として読む
         commands.bindPipeline(m_mergePipelines.at(static_cast<std::size_t>(format)));
         commands.bindBindGroup(0,
@@ -1493,10 +1521,13 @@ rhi::BindGroupHandle PaintTextures::layerGroup(std::size_t texture_set,
 bool PaintTextures::ensureBlendSource(std::size_t texture_set, core::Channel channel)
 {
     const auto& layers = m_document->textureSets().at(texture_set).layers;
-    const bool needed = std::ranges::any_of(layers, [channel](const core::Layer& layer) {
-        return compositeBlendMode(layer, channel) == core::BlendMode::Overlay
-               && drawsLayer(layer, channel);
+    const auto reading = std::ranges::count_if(layers, [channel](const core::Layer& layer) {
+        return drawsLayer(layer, channel)
+               && (channel == core::Channel::Normal
+                   || compositeBlendMode(layer, channel) == core::BlendMode::Overlay);
     });
+    // 法線は、一番下のレイヤーだけなら下の結果を読まない
+    const bool needed = reading > (channel == core::Channel::Normal ? 1 : 0);
     const core::ChannelFormat format = core::channelFormat(channel);
     BlendSource& source = m_blendSources.at(static_cast<std::size_t>(format));
     if (!needed || source.group.valid()) {
@@ -1515,7 +1546,7 @@ bool PaintTextures::ensureBlendSource(std::size_t texture_set, core::Channel cha
         source.group = m_device->createBindGroup(m_blendSourceLayout, entries, name + " bind group");
     }
     if (!source.group.valid()) {
-        log::error(kLogCategory, "Cannot create the {} for overlay layers", name);
+        log::error(kLogCategory, "Cannot create the {} for overlay or normal layers", name);
         m_device->destroyTexture(source.texture);
         source = BlendSource{};
         return false;
@@ -1531,7 +1562,8 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
     const core::ChannelFormat format = core::channelFormat(channel);
     const auto format_index = static_cast<std::size_t>(format);
     const BlendSource& source = m_blendSources.at(format_index);
-    std::optional<core::BlendMode> bound_mode;
+    rhi::PipelineHandle bound_pipeline;
+    bool lowest = true; // まだ 1 枚も重ねていない
     for (const core::Layer& layer : m_document->textureSets().at(texture_set).layers) {
         if (!drawsLayer(layer, channel)) {
             continue;
@@ -1541,7 +1573,10 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
             continue; // 確保済みでも、まだテクスチャを作っていない（塗っていない）
         }
         const core::BlendMode mode = compositeBlendMode(layer, channel);
-        if (mode == core::BlendMode::Overlay) {
+        const bool blends_normals = channel == core::Channel::Normal && !lowest;
+        const bool reads_result = blends_normals || mode == core::BlendMode::Overlay;
+        lowest = false;
+        if (reads_result) {
             if (!source.group.valid()) {
                 continue; // 写す先を作れなかった（ログに出ている）
             }
@@ -1556,13 +1591,15 @@ bool PaintTextures::drawLayers(rhi::CommandList& commands,
                                                                 .clearDepth = std::nullopt})) {
                 return false; // 理由はログに出ている
             }
-            bound_mode.reset();
+            bound_pipeline = {};
         }
-        if (bound_mode != mode) {
-            commands.bindPipeline(
-                m_blendPipelines.at(format_index).at(static_cast<std::size_t>(mode)));
-            bound_mode = mode;
-            if (mode == core::BlendMode::Overlay) {
+        const rhi::PipelineHandle pipeline
+            = blends_normals ? m_normalPipeline
+                             : m_blendPipelines.at(format_index).at(static_cast<std::size_t>(mode));
+        if (bound_pipeline != pipeline) {
+            commands.bindPipeline(pipeline);
+            bound_pipeline = pipeline;
+            if (reads_result) {
                 commands.bindBindGroup(1, source.group);
             }
         }
