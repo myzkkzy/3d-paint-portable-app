@@ -1,12 +1,15 @@
 #include "io/AssimpImporter.h"
 
+#include "core/Channel.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
 #include "core/PathText.h"
 #include "core/SpanAt.h"
 #include "core/Tangents.h"
 #include "io/IImporter.h"
+#include "io/ModelTextureReader.h"
 
+#include <assimp/GltfMaterial.h>
 #include <assimp/Importer.hpp>
 #include <assimp/config.h>
 #include <assimp/material.h>
@@ -15,6 +18,7 @@
 #include <assimp/metadata.h>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
+#include <assimp/texture.h>
 #include <assimp/types.h>
 
 #include <glm/ext/matrix_transform.hpp>
@@ -33,9 +37,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <ios>
 #include <limits>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -112,6 +121,282 @@ std::string lowerExtension(const std::filesystem::path& path)
         return static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
     });
     return extension;
+}
+
+/// UTF-8 の文字列をパスにする。パスにできない文字の並びなら空
+std::filesystem::path pathFromUtf8(std::string_view text)
+{
+    try {
+        return {std::u8string(text.begin(), text.end())};
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+/// 16 進の 1 文字の値。16 進の文字でなければ空
+std::optional<unsigned int> hexDigit(char letter)
+{
+    constexpr std::string_view kDigits = "0123456789abcdef";
+    const std::size_t value = kDigits.find(
+        static_cast<char>(std::tolower(static_cast<unsigned char>(letter))));
+    return value != std::string_view::npos ? std::optional(static_cast<unsigned int>(value))
+                                           : std::nullopt;
+}
+
+/// URI の %20 のような表し方を元の文字に戻す（glTF の画像の場所は URI で書く）
+std::string percentDecode(std::string_view text)
+{
+    constexpr std::size_t kCodeLength = 2;
+    constexpr unsigned int kHexadecimal = 16;
+    std::string result;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text.at(i) == '%' && i + kCodeLength < text.size()) {
+            const std::optional<unsigned int> high = hexDigit(text.at(i + 1));
+            const std::optional<unsigned int> low = hexDigit(text.at(i + 2));
+            if (high && low) {
+                result.push_back(static_cast<char>((*high * kHexadecimal) + *low));
+                i += kCodeLength;
+                continue;
+            }
+        }
+        result.push_back(text.at(i));
+    }
+    return result;
+}
+
+/// 画像のファイルの大きさの上限（壊れた・悪意のあるファイルで大きなメモリを使わない）
+constexpr std::streamoff kMaxImageFileBytes = std::streamoff{256} * 1024 * 1024;
+
+std::optional<std::vector<std::uint8_t>> readImageFile(const std::filesystem::path& path)
+{
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return std::nullopt;
+    }
+    std::ifstream file(path, std::ios::binary | std::ios::ate); // 終わりの位置で大きさが分かる
+    const std::streamoff size = file.tellg();
+    if (size < 0 || size > kMaxImageFileBytes) {
+        return std::nullopt;
+    }
+    file.seekg(0);
+    std::vector<char> bytes(static_cast<std::size_t>(size));
+    if (!file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
+        return std::nullopt;
+    }
+    return std::vector<std::uint8_t>(bytes.begin(), bytes.end());
+}
+
+/// ログに出す、読み込めない理由
+std::string_view reasonName(core::SkippedTextureReason reason)
+{
+    switch (reason) {
+    case core::SkippedTextureReason::NotFound:
+        return "not found";
+    case core::SkippedTextureReason::UnsupportedFormat:
+        return "unsupported format";
+    case core::SkippedTextureReason::UnsupportedUv:
+        return "unsupported UVs";
+    }
+    return "unknown";
+}
+
+/// マテリアルに付いているテクスチャの画像を集める（#110、ADR-076）。同じ画像は 1 つにまとめる
+class TextureCollector
+{
+public:
+    TextureCollector(const aiScene& scene, std::filesystem::path model_folder, core::Model& model)
+        : m_scene(&scene)
+        , m_folder(std::move(model_folder))
+        , m_model(&model)
+    {}
+
+    /// source の type のテクスチャを、material の channel のテクスチャにする。
+    /// 使えなければ Model::skippedTextures に入れる。テクスチャが無ければ false
+    bool add(const aiMaterial& source,
+             aiTextureType type,
+             core::Channel channel,
+             const glm::vec4& factor,
+             core::Material& material)
+    {
+        aiString file;
+        if (source.Get(AI_MATKEY_TEXTURE(type, 0), file) != aiReturn_SUCCESS || file.length == 0) {
+            return false;
+        }
+        const std::string reference(file.C_Str(), file.length);
+        if (usesUnsupportedUv(source, type)) {
+            skip(displayName(reference), core::SkippedTextureReason::UnsupportedUv);
+        } else if (const std::optional<std::uint32_t> image = findImage(reference)) {
+            material.textures.at(core::channelIndex(
+                channel)) = core::MaterialTexture{.image = *image, .factor = factor};
+        }
+        return true;
+    }
+
+private:
+    /// 2 番目以降の UV か、UV の変形を使うか
+    static bool usesUnsupportedUv(const aiMaterial& source, aiTextureType type)
+    {
+        int uv_index = 0;
+        if (source.Get(AI_MATKEY_UVWSRC(type, 0), uv_index) == aiReturn_SUCCESS && uv_index > 0) {
+            return true;
+        }
+        aiUVTransform transform;
+        if (source.Get(AI_MATKEY_UVTRANSFORM(type, 0), transform) != aiReturn_SUCCESS) {
+            return false;
+        }
+        constexpr float kTolerance = 1e-5F;
+        const auto near_value = [](float value, float expected) {
+            return std::abs(value - expected) <= kTolerance;
+        };
+        return !near_value(transform.mTranslation.x, 0.0F)
+               || !near_value(transform.mTranslation.y, 0.0F)
+               || !near_value(transform.mScaling.x, 1.0F) || !near_value(transform.mScaling.y, 1.0F)
+               || !near_value(transform.mRotation, 0.0F);
+    }
+
+    [[nodiscard]] const aiTexture* embedded(const std::string& reference) const
+    {
+        return m_scene->GetEmbeddedTexture(reference.c_str());
+    }
+
+    /// 画面とログに出す名前。埋め込みの画像は名前（無ければ番号）、ファイルはファイル名
+    [[nodiscard]] std::string displayName(const std::string& reference) const
+    {
+        const aiTexture* texture = embedded(reference);
+        if (texture != nullptr && texture->mFilename.length > 0) {
+            return core::toUtf8(pathFromUtf8(texture->mFilename.C_Str()).filename());
+        }
+        if (reference.starts_with('*')) {
+            return "image " + reference.substr(1);
+        }
+        const std::string name = core::toUtf8(pathFromUtf8(reference).filename());
+        return name.empty() ? reference : name;
+    }
+
+    /// reference の画像の番号。使えない画像なら（理由を記録して）空
+    std::optional<std::uint32_t> findImage(const std::string& reference)
+    {
+        if (const auto found = m_images.find(reference); found != m_images.end()) {
+            return found->second;
+        }
+        std::optional<std::uint32_t> index;
+        std::optional<std::vector<std::uint8_t>> bytes = readBytes(reference);
+        if (!bytes) {
+            skip(displayName(reference), core::SkippedTextureReason::NotFound);
+        } else if (!canReadModelImage(*bytes)) {
+            skip(displayName(reference), core::SkippedTextureReason::UnsupportedFormat);
+        } else {
+            index = static_cast<std::uint32_t>(m_model->images.size());
+            m_model->images.push_back({.name = displayName(reference), .bytes = std::move(*bytes)});
+        }
+        m_images.emplace(reference, index);
+        return index;
+    }
+
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> readBytes(
+        const std::string& reference) const
+    {
+        if (const aiTexture* texture = embedded(reference)) {
+            if (texture->mHeight != 0 || texture->pcData == nullptr) {
+                return std::vector<std::uint8_t>{}; // 画素のままの画像は、読める形式ではないとして扱う
+            }
+            // 画像のファイルの中身がそのまま入っている（mWidth がバイト数）
+            const std::span<const aiTexel> texels(texture->pcData,
+                                                  texture->mWidth / sizeof(aiTexel));
+            const std::span<const std::byte> bytes(std::as_bytes(texels).data(), texture->mWidth);
+            std::vector<std::uint8_t> copy(bytes.size());
+            std::ranges::transform(bytes, copy.begin(), [](std::byte value) {
+                return std::to_integer<std::uint8_t>(value);
+            });
+            return copy;
+        }
+        for (const std::filesystem::path& candidate : candidates(reference)) {
+            if (std::optional<std::vector<std::uint8_t>> bytes = readImageFile(candidate)) {
+                return bytes;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// 画像のファイルを探す場所。人から受け取ったモデルが、ほかの場所（特にネットワークの共有）を
+    /// 開かせないように、モデルのフォルダからの相対パスだけを使う。絶対パスは、作った PC の
+    /// 場所なので使わず、モデルと同じフォルダの同じ名前のファイルを探す
+    [[nodiscard]] std::vector<std::filesystem::path> candidates(const std::string& reference) const
+    {
+        std::vector<std::filesystem::path> result;
+        for (const std::string& text : {reference, percentDecode(reference)}) {
+            const std::filesystem::path path = pathFromUtf8(text);
+            if (path.empty() || !path.has_filename()) {
+                continue;
+            }
+            if (!path.has_root_path()) {
+                result.push_back(m_folder / path);
+            }
+            result.push_back(m_folder / path.filename());
+        }
+        return result;
+    }
+
+    void skip(std::string name, core::SkippedTextureReason reason)
+    {
+        core::SkippedTexture skipped{.name = std::move(name), .reason = reason};
+        if (std::ranges::find(m_model->skippedTextures, skipped) == m_model->skippedTextures.end()) {
+            log::warning(kLogCategory,
+                         "Skipped the texture {} ({})",
+                         skipped.name,
+                         reasonName(reason));
+            m_model->skippedTextures.push_back(std::move(skipped));
+        }
+    }
+
+    const aiScene* m_scene;
+    std::filesystem::path m_folder;
+    core::Model* m_model;
+    /// 調べた画像（使えなければ空）
+    std::map<std::string, std::optional<std::uint32_t>> m_images;
+};
+
+/// マテリアルに付いているテクスチャを material に入れる（#110、ADR-076）。
+///   - glTF：ベースカラー・メタリック／ラフネス・法線。係数（factor・scale）も読む
+///   - OBJ・FBX：ベースカラー（map_Kd・DiffuseColor）だけ。法線は、OpenGL と DirectX のどちらの向きか
+///     ファイルから分からないので読まない
+void convertTextures(const aiMaterial& source,
+                     std::string_view extension,
+                     TextureCollector& textures,
+                     core::Material& material)
+{
+    // FBX では、テクスチャをつなぐと DiffuseColor の値は使われない
+    const glm::vec4 color_factor = extension == ".fbx" ? glm::vec4(1.0F) : material.baseColor;
+    if (!textures.add(source,
+                      aiTextureType_BASE_COLOR,
+                      core::Channel::BaseColor,
+                      color_factor,
+                      material)) {
+        textures.add(source, aiTextureType_DIFFUSE, core::Channel::BaseColor, color_factor, material);
+    }
+    if (extension != ".gltf" && extension != ".glb") {
+        return;
+    }
+    float factor = 1.0F;
+    if (source.Get(AI_MATKEY_ROUGHNESS_FACTOR, factor) == aiReturn_SUCCESS) {
+        material.roughness = std::clamp(factor, 0.0F, 1.0F);
+    }
+    if (source.Get(AI_MATKEY_METALLIC_FACTOR, factor) == aiReturn_SUCCESS) {
+        material.metallic = std::clamp(factor, 0.0F, 1.0F);
+    }
+    textures.add(source,
+                 aiTextureType_GLTF_METALLIC_ROUGHNESS,
+                 core::Channel::Roughness,
+                 glm::vec4(material.roughness.value_or(1.0F)),
+                 material);
+    textures.add(source,
+                 aiTextureType_GLTF_METALLIC_ROUGHNESS,
+                 core::Channel::Metallic,
+                 glm::vec4(material.metallic.value_or(1.0F)),
+                 material);
+    float scale = 1.0F;
+    static_cast<void>(source.Get(AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0), scale));
+    textures.add(source, aiTextureType_NORMALS, core::Channel::Normal, glm::vec4(scale), material);
 }
 
 core::Material convertMaterial(const aiMaterial& source)
@@ -241,8 +526,10 @@ void appendInstance(const MeshInstance& instance, bool with_uvs, core::Mesh& mes
 }
 
 /// aiScene を core::Model に直す。メッシュの使用はマテリアルの順に並べ、マテリアルごとに Submesh を作る。
-/// meters_per_unit はファイルの 1 単位が何 m か（ADR-033）
-ImportResult convertScene(const aiScene& scene, float meters_per_unit)
+/// meters_per_unit はファイルの 1 単位が何 m か（ADR-033）。path はモデルのファイル（テクスチャの画像を探す）
+ImportResult convertScene(const aiScene& scene,
+                          float meters_per_unit,
+                          const std::filesystem::path& path)
 {
     std::vector<MeshInstance> instances = collectInstances(scene,
                                                            glm::scale(glm::mat4(1.0F),
@@ -286,6 +573,8 @@ ImportResult convertScene(const aiScene& scene, float meters_per_unit)
     // マテリアルが 1 つも無いファイルでも、0 番（既定のマテリアル）があるものとして扱う
     const std::size_t material_count = std::max<std::size_t>(source_materials.size(), 1);
 
+    TextureCollector textures(scene, path.parent_path(), model);
+    const std::string extension = lowerExtension(path);
     core::Mesh& mesh = model.mesh;
     mesh.positions.reserve(vertex_total);
     mesh.normals.reserve(vertex_total);
@@ -310,6 +599,9 @@ ImportResult convertScene(const aiScene& scene, float meters_per_unit)
                                                 : nullptr;
         model.materials.push_back(source_material != nullptr ? convertMaterial(*source_material)
                                                              : defaultMaterial());
+        if (source_material != nullptr) {
+            convertTextures(*source_material, extension, textures, model.materials.back());
+        }
         mesh.submeshes.push_back(
             {.firstIndex = first,
              .indexCount = count,
@@ -380,7 +672,7 @@ ImportResult AssimpImporter::importModel(const std::filesystem::path& path)
     }
 
     const float meters_per_unit = metersPerUnit(*scene, lowerExtension(path));
-    ImportResult result = convertScene(*scene, meters_per_unit);
+    ImportResult result = convertScene(*scene, meters_per_unit, path);
     if (!result.model) {
         log::warning(kLogCategory, "Cannot use model {}: {}", display_path, result.error.detail);
         return result;
@@ -389,13 +681,14 @@ ImportResult AssimpImporter::importModel(const std::filesystem::path& path)
     core::computeTangents(result.model->mesh);
     const core::Mesh& mesh = result.model->mesh;
     log::info(kLogCategory,
-              "Model loaded: {} ({} vertices, {} triangles, {} materials, {} submeshes, UVs {}, "
-              "tangents {}, {} m per unit)",
+              "Model loaded: {} ({} vertices, {} triangles, {} materials, {} submeshes, {} images, "
+              "UVs {}, tangents {}, {} m per unit)",
               display_path,
               mesh.vertexCount(),
               mesh.triangleCount(),
               result.model->materials.size(),
               mesh.submeshes.size(),
+              result.model->images.size(),
               mesh.hasUvs() ? "yes" : "no",
               mesh.hasTangents() ? "yes" : "no",
               meters_per_unit);

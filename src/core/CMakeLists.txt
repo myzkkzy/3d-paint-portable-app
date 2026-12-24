@@ -18,6 +18,8 @@ add_library(
         Document.h
         Document.cpp
         Image.h
+        ImageResample.h
+        ImageResample.cpp
         LayerCommands.h
         LayerCommands.cpp
         Lighting.h

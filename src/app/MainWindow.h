@@ -207,6 +207,21 @@ private:
                                  const QString& title);
     /// plan で新しいドキュメントを作って描画に渡す（plan が空なら、表示だけにする）
     void startNewDocument(const std::optional<core::NewDocumentPlan>& plan);
+    /// モデルに付いているテクスチャを、作ったドキュメントのレイヤーに読み込み始める（#110、ADR-076）。
+    /// 終わったら（取り消し・失敗でも）finished を呼ぶ。読み込むものが無ければ、すぐに呼ぶ
+    void importModelTextures(core::Model model,
+                             const core::NewDocumentPlan& plan,
+                             std::function<void()> finished);
+    /// テクスチャの読み込みを終える。取り消し・失敗なら、テクスチャの無いドキュメントを作り直す
+    void finishTextureImport(ProjectLoader::Outcome outcome, const core::NewDocumentPlan& plan);
+    /// m_loader を始め、進み具合のダイアログで操作を止める（取り消せる）。終わったら finished を呼ぶ
+    void startLoader(const QString& title,
+                     std::size_t image_count,
+                     const QString& label,
+                     std::function<void(ProjectLoader::Outcome)> finished);
+    /// 読み込めなかったテクスチャがあれば知らせる
+    void reportSkippedTextures(const QString& file_name,
+                               const std::vector<core::SkippedTexture>& skipped);
     /// m_document を描画に渡す。GPU のテクスチャを作れなければ、ドキュメントを捨てて false
     [[nodiscard]] bool bindDocument();
     /// path のプロジェクトを開く（#97、ADR-058）。モデルが見つからなければ場所を尋ねる。
@@ -341,7 +356,8 @@ private:
     ProjectSaver* m_saver = nullptr;
     /// 未保存の変更の確認で「保存」を選んだときの、保存できた後に続ける操作（終了・開く）
     std::function<void()> m_afterSave;
-    /// プロジェクトを開く途中なら、その進行（親子関係で所有する）と、開いているプロジェクトのパス
+    /// プロジェクトを開く途中・モデルのテクスチャを読み込む途中なら、その進行（親子関係で所有する）と、
+    /// 開いているプロジェクトのパス
     ProjectLoader* m_loader = nullptr;
     QString m_openingPath;
     /// プロジェクトを開けなかったときに、代わりに作るドキュメント（モデルだけを開いたときと同じ）

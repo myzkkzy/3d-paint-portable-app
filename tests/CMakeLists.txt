@@ -8,6 +8,7 @@ add_executable(
     core/ColorSpaceTest.cpp
     core/CommandTest.cpp
     core/DocumentTest.cpp
+    core/ImageResampleTest.cpp
     core/LayerCommandsTest.cpp
     core/LogTest.cpp
     core/MeshTest.cpp
@@ -37,6 +38,7 @@ add_executable(
     ppa3d_io_tests
     io/AssimpImporterTest.cpp
     io/EnvironmentReaderTest.cpp
+    io/ModelTextureTest.cpp
     io/PngWriterTest.cpp
     io/ProjectJsonTest.cpp
     io/ProjectReaderTest.cpp
@@ -59,6 +61,7 @@ target_link_libraries(
         ppa3d::io
         ppa3d_render_test_support
         ppa3d_stb_image
+        ppa3d_stb_image_write
         zip::zip
         nlohmann_json::nlohmann_json
         GTest::gtest_main
@@ -184,6 +187,7 @@ add_executable(
     app/ExportNamesTest.cpp
     app/GpuMemoryTest.cpp
     app/LayerPanelTest.cpp
+    app/ModelTextureImportTest.cpp
     app/PanelScrollAreaTest.cpp
     app/TextureExporterTest.cpp
     app/ProjectSaverTest.cpp
@@ -207,6 +211,8 @@ add_executable(
     ${CMAKE_SOURCE_DIR}/src/app/PanelScrollArea.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.h
     ${CMAKE_SOURCE_DIR}/src/app/TextureExporter.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ModelTextureImport.h
+    ${CMAKE_SOURCE_DIR}/src/app/ModelTextureImport.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ProjectLoader.h
     ${CMAKE_SOURCE_DIR}/src/app/ProjectLoader.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ProjectSaver.h
@@ -228,6 +234,10 @@ target_link_libraries(
         zip::zip # 保存したプロジェクトファイルの中身を確かめる
         GTest::gtest
         ppa3d_compile_options
+)
+target_compile_definitions(
+    ppa3d_app_tests
+    PRIVATE PPA3D_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/test"
 )
 add_test(NAME AppWidgetTests COMMAND ppa3d_app_tests)
 set_tests_properties(

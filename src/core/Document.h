@@ -138,6 +138,8 @@ class Document
 public:
     /// plan（#76、ADR-038）からドキュメントを作る。テクスチャセットごとに、どのチャンネルも確保していない
     /// 空のレイヤーを 1 枚作り、塗る対象にする。ベースカラーの既定値はマテリアルの基本色にする。
+    /// モデルのテクスチャを読み込むチャンネル（importedChannels）があれば、それらを確保済みにしたレイヤーを
+    /// その下に作る（画素は、描画に渡した後に app が送る。#110、ADR-076）。
     /// first_layer_name は最初のレイヤーの名前（翻訳した文字列を app から渡す。ADR-011）
     [[nodiscard]] static Document create(const NewDocumentPlan& plan,
                                          std::string_view first_layer_name);

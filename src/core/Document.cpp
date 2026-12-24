@@ -90,8 +90,24 @@ Document Document::create(const NewDocumentPlan& plan, std::string_view first_la
                        .layers = {},
                        .activeLayer = {}};
         set.baseValues.at(channelIndex(Channel::BaseColor)) = set_plan.initialBaseColor;
+        if (set_plan.initialRoughness) {
+            set.baseValues.at(channelIndex(Channel::Roughness)).x = *set_plan.initialRoughness;
+        }
+        if (set_plan.initialMetallic) {
+            set.baseValues.at(channelIndex(Channel::Metallic)).x = *set_plan.initialMetallic;
+        }
         document.m_textureSets.push_back(std::move(set));
-        document.addLayer(document.m_textureSets.size() - 1, std::string(first_layer_name), 0);
+        const std::size_t set_index = document.m_textureSets.size() - 1;
+        if (!set_plan.importedChannels.empty()) {
+            const LayerId imported = document.addLayer(set_index, plan.importedLayerName, 0);
+            for (const Channel channel : set_plan.importedChannels) {
+                document.findLayer(imported)->allocate(channel);
+            }
+        }
+        // 塗るためのレイヤーは一番上に置き、塗る対象にする（読み込んだテクスチャを塗りつぶさない）
+        document.addLayer(set_index,
+                          std::string(first_layer_name),
+                          document.m_textureSets.at(set_index).layers.size());
     }
     return document;
 }

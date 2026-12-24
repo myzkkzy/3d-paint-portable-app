@@ -5,6 +5,8 @@
 //   ドキュメントの実体（Document / TextureSet / Layer / Channel）は #77、GPU のテクスチャは #81 で、
 //   ここで決めた NewDocumentPlan を受け取って作る。Qt・Vulkan に依存しない
 
+#include "core/Channel.h"
+
 #include <glm/vec4.hpp>
 
 #include <array>
@@ -72,6 +74,14 @@ struct TextureSetPlan
     /// ベースカラーを最初に塗りつぶす色（リニア。マテリアルの基本色）。
     /// 塗る前と後で見た目を変えないため。テクスチャには sRGB で入れる（ADR-012）
     glm::vec4 initialBaseColor{1.0F};
+    /// ラフネス・メタリックの最初の値（マテリアルに無ければ空。既定の値を使う。#110）
+    std::optional<float> initialRoughness = std::nullopt;
+    std::optional<float> initialMetallic = std::nullopt;
+    /// モデルに付いているテクスチャを読み込むチャンネル（#110、ADR-076）。
+    /// 1 つでもあれば、これらを確保済みにしたレイヤーを、塗るためのレイヤーの下に作る
+    // 指示付き初期化で省けるように、初期化子を書く（clang の missing-designated-field-initializers）
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<Channel> importedChannels{};
 };
 
 /// モデルを開いたときに作るドキュメントの中身
@@ -81,6 +91,10 @@ struct NewDocumentPlan
     TextureResolution resolution = kDefaultTextureResolution;
     /// 三角形を持つマテリアルごとに 1 つ（マテリアルの番号の順）。塗れるモデルなら 1 つ以上ある
     std::vector<TextureSetPlan> textureSets;
+    /// モデルのテクスチャを読み込むレイヤーの名前（翻訳した文字列を app から渡す。ADR-011）
+    // 指示付き初期化で省けるように、初期化子を書く（clang の missing-designated-field-initializers）
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string importedLayerName{};
 };
 
 /// model を開いたときに作るドキュメントの中身を決める。
