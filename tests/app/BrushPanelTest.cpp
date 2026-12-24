@@ -203,14 +203,13 @@ int main(int argc, char** argv)
 TEST(BrushPanelTest, ChannelsCanBeSelectedAndGivenValues)
 {
     BrushPanel panel;
-    // 既定はベースカラーだけ。法線は選べない（#109 まで）
+    // 既定はベースカラーだけ
     auto* base_color = panel.findChild<QCheckBox*>("brushChannel_baseColor");
     auto* roughness = panel.findChild<QCheckBox*>("brushChannel_roughness");
     ASSERT_NE(base_color, nullptr);
     ASSERT_NE(roughness, nullptr);
     EXPECT_TRUE(base_color->isChecked());
     EXPECT_FALSE(roughness->isChecked());
-    EXPECT_EQ(panel.findChild<QCheckBox*>("brushChannel_normal"), nullptr);
     EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_roughness")->value(), 50);
     EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_metallic")->value(), 0);
 
@@ -234,6 +233,43 @@ TEST(BrushPanelTest, ChannelsCanBeSelectedAndGivenValues)
     EXPECT_FALSE(base_color->isChecked());
     EXPECT_TRUE(panel.findChild<QCheckBox*>("brushChannel_height")->isChecked());
     EXPECT_EQ(panel.findChild<QSpinBox*>("brushChannelValue_height")->value(), 60); // 0.8 → 60%
+}
+
+TEST(BrushPanelTest, NormalHasATiltAndADirection)
+{
+    BrushPanel panel;
+    auto* normal = panel.findChild<QCheckBox*>("brushChannel_normal");
+    auto* tilt = panel.findChild<QSpinBox*>("brushNormalTilt");
+    auto* direction = panel.findChild<QSpinBox*>("brushNormalDirection");
+    ASSERT_NE(normal, nullptr);
+    ASSERT_NE(tilt, nullptr);
+    ASSERT_NE(direction, nullptr);
+    EXPECT_FALSE(normal->isChecked());
+    EXPECT_EQ(tilt->value(), 30);
+    EXPECT_EQ(tilt->maximum(), 80);
+    EXPECT_EQ(direction->value(), 0);
+    EXPECT_EQ(direction->maximum(), 359);
+    EXPECT_TRUE(direction->wrapping());
+
+    const auto checked = collectChanges(panel, [&] { normal->setChecked(true); });
+    ASSERT_EQ(checked.size(), 1U);
+    EXPECT_TRUE(checked.at(0).channels.enabled.at(channelIndex(Channel::Normal)));
+    const auto tilted = enterValue(panel, "brushNormalTilt", 45);
+    ASSERT_EQ(tilted.size(), 1U);
+    EXPECT_NEAR(tilted.at(0).channels.normal.tilt, 45.0F, kTolerance);
+    const auto turned = enterValue(panel, "brushNormalDirection", 90);
+    ASSERT_EQ(turned.size(), 1U);
+    EXPECT_NEAR(turned.at(0).channels.normal.direction, 90.0F, kTolerance);
+    EXPECT_NEAR(turned.at(0).channels.normal.tilt, 45.0F, kTolerance);
+
+    // setBrush は通知を出さずに表示だけを変える
+    Brush brush;
+    constexpr ppa3d::core::NormalDirection kShown{.direction = 270.0F, .tilt = 10.0F};
+    brush.channels.normal = kShown;
+    EXPECT_TRUE(collectChanges(panel, [&] { panel.setBrush(brush); }).empty());
+    EXPECT_EQ(tilt->value(), 10);
+    EXPECT_EQ(direction->value(), 270);
+    EXPECT_FALSE(normal->isChecked());
 }
 
 TEST(BrushPanelTest, HeightIsShownFromMinusToPlusHundredPercent)

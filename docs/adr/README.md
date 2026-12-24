@@ -82,6 +82,7 @@
 | [072](072-pbr-shading.md) | 表示を glTF と同じメタリック／ラフネスの PBR にする | 承認（仮の光とトーンマップは → 073） |
 | [073](073-hdri-image-based-lighting.md) | HDRI の環境光で照らし、IBL の前計算はフラグメントシェーダーで行う | 承認 |
 | [074](074-height-to-normal.md) | 高さから作る法線は表示のシェーダーでその場で計算し、強さはテクスチャセットごとに保存する | 承認 |
+| [075](075-normal-blend-and-paint.md) | 法線は Reoriented Normal Mapping で重ね、向きと傾きを指定して描く。画像の法線マップは単独では読み込まない | 承認 |
 
 ## テンプレート
 

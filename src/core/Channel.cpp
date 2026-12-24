@@ -1,5 +1,6 @@
 #include "core/Channel.h"
 
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <cstdint>
@@ -64,6 +65,13 @@ ChannelValues defaultChannelValues() noexcept
     values.at(channelIndex(Channel::Height)) = glm::vec4(kMiddle, 0.0F, 0.0F, 1.0F);
     values.at(channelIndex(Channel::Normal)) = glm::vec4(kMiddle, kMiddle, 1.0F, 1.0F);
     return values;
+}
+
+glm::vec3 packNormal(const glm::vec3& normal) noexcept
+{
+    constexpr float kMaxByte = 255.0F;
+    constexpr float kZeroByte = 128.0F;
+    return ((normal * (kMaxByte - kZeroByte)) + kZeroByte) / kMaxByte;
 }
 
 } // namespace ppa3d::core

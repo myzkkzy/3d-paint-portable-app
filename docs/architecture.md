@@ -102,7 +102,7 @@ render は `rhi/` の抽象クラスとハンドルだけを使う（ADR-030）�
 | データの転送 | `rhi::Device::uploadBuffer`・`uploadTexture`（中身は `rhi/vulkan` の `Buffer`・`Texture` に `Uploader` で送る。`Uploader` は Device が持つ）。Buffer は CPU から直接書けるメモリ（DEVICE_LOCAL かつ HOST_VISIBLE）に確保できればステージングを省き、できなければステージングから写す。Texture はいつもステージングを通す。送るたびに fence で完了を待つ（読み込み時だけ。毎フレームの描画では使わない）。メモリの種類は `BufferMemory` で選ぶ（`Device`・`DeviceOnly`・毎フレーム CPU から書く `HostVisible`）（ADR-023、ADR-025） |
 | 座標系とカメラ | 右手系・y が上で、カメラは −Z を向く（glTF と同じ）。面の表は反時計回りで、背面カリングを使う。投影は reverse-Z・遠い面なしで、Vulkan の画面の y の向きは投影行列で反転して吸収する（`core::Camera`）（ADR-025） |
 | フレームごとの値 | `FrameRecorder::record` は `CommandList` と `FrameContext`（大きさ・frames-in-flight の番号・カメラ）を受け取る。カメラの行列・位置と環境光の回転（`FrameContext::environmentRotation`）は frames-in-flight ごとの UBO（set 0・binding 0）と BindGroup で渡し、記録の中で書く（ADR-025、ADR-072、ADR-073）。前計算した環境光のテクスチャは set 2 で結び付ける。区分（Submesh）ごとに、マテリアルのチャンネルごとの合成のテクスチャの BindGroup（set 1）を結び付ける（ADR-043、ADR-071）。1 チャンネルだけの表示（`FrameContext::displayChannel`）も UBO で渡す |
-| ビューポートのライティング | glTF と同じメタリック／ラフネスの PBR（GGX・Smith・Schlick。`shaders/include/pbr.glsl`。F-26、ADR-072）を、同梱の HDRI（実行ファイルの隣の `environments/`。`io::readEnvironmentImage` で読む）の IBL で照らす（ADR-073）。`render::EnvironmentLighting` が最初のフレームで、鏡面反射（正距円筒・6 段の mip）・拡散反射・BRDF の表をフラグメントシェーダーで前計算する。環境はワールドに固定し、Shift＋右ドラッグで縦の軸のまわりに回す。トーンマップは Khronos PBR Neutral。高さから作った法線で面を傾ける（ADR-074）。法線チャンネルはまだ使わない（#109） |
+| ビューポートのライティング | glTF と同じメタリック／ラフネスの PBR（GGX・Smith・Schlick。`shaders/include/pbr.glsl`。F-26、ADR-072）を、同梱の HDRI（実行ファイルの隣の `environments/`。`io::readEnvironmentImage` で読む）の IBL で照らす（ADR-073）。`render::EnvironmentLighting` が最初のフレームで、鏡面反射（正距円筒・6 段の mip）・拡散反射・BRDF の表をフラグメントシェーダーで前計算する。環境はワールドに固定し、Shift＋右ドラッグで縦の軸のまわりに回す。トーンマップは Khronos PBR Neutral。法線チャンネルに高さから作った法線を重ねた向きに、面を傾ける（ADR-074、ADR-075） |
 | シェーダー | GLSL → glslc → SPIR-V（ビルド時。`cmake/Ppa3dShaders.cmake` の `ppa3d_add_shaders`）。glslc は Vulkan SDK（環境変数 `VULKAN_SDK`）のものを `find_program` で探す（`find_package(Vulkan)` は使わない。glslc しか使わなくても `vulkan-1.lib` を必須にするため）。`--target-env=vulkan1.3`、Debug は `-g`、それ以外は `-O`、CI は `-Werror`。`#include` の依存は glslc の depfile で追跡する。`.spv` は実行ファイルの隣の `shaders/` に置き、配布物にも同じ配置で入れる（コミットしない）。共通のコードは `shaders/include/` に置く |
 | パイプライン | dynamic rendering 用（`VkPipelineRenderingCreateInfo` で描画先の形式を渡す。RenderPass は使わない）。viewport と scissor は動的に設定し、リサイズでは作り直さない（`rhi/vulkan/GraphicsPipeline`）。シェーダーは起動時に `shaders/*.spv` から読み、無ければ起動をやめて「展開し直す」旨を表示する（`rhi::InitErrorCode::ShaderLoadFailed`） |
 | デバッグ | Debug ビルドで Validation Layer と debug utils（オブジェクト名・ラベル）を有効化 |
@@ -129,13 +129,13 @@ Document（解像度）
 
 - `core/Document.h`・`core/Channel.h` が持つのは構造と設定だけで、塗った画素は GPU のテクスチャだけにある（ADR-039）。render はレイヤーの ID とチャンネルでテクスチャを引く。書き出し・保存では非同期に読み戻す
 - 表示の合成は、テクスチャセットの既定値（ベースカラーはマテリアルの基本色）から始め、レイヤーを下から重ねる。新規作成の最初のレイヤーは空
-- GPU のテクスチャは `render/PaintTextures` が持つ（ADR-043）。レイヤーのテクスチャはレイヤーの ID とチャンネルで引き、マテリアルごと・チャンネルごとの合成のテクスチャ（形式はレイヤーと同じ、ミップマップ付き）を、変わったチャンネルだけ画面への描画の前に作り直す。ベースカラー以外の合成は、どれかのレイヤーがそのチャンネルを確保するまでベースの値の 1×1 にしておく（ADR-071）。ドキュメントの無いマテリアルは 1×1 を基本色・既定の値で塗りつぶし、メッシュはいつも合成のテクスチャを読む（異方性フィルタと、1 段細かいミップマップ。ADR-052）。重ね方はどのチャンネルにも効く（法線は #109 まで「通常」）
+- GPU のテクスチャは `render/PaintTextures` が持つ（ADR-043）。レイヤーのテクスチャはレイヤーの ID とチャンネルで引き、マテリアルごと・チャンネルごとの合成のテクスチャ（形式はレイヤーと同じ、ミップマップ付き）を、変わったチャンネルだけ画面への描画の前に作り直す。ベースカラー以外の合成は、どれかのレイヤーがそのチャンネルを確保するまでベースの値の 1×1 にしておく（ADR-071）。ドキュメントの無いマテリアルは 1×1 を基本色・既定の値で塗りつぶし、メッシュはいつも合成のテクスチャを読む（異方性フィルタと、1 段細かいミップマップ。ADR-052）。重ね方は法線以外のどのチャンネルにも効く
 - 合成とシェーディングはリニアで行い、表示・書き出しで sRGB に変換する
-- 法線は専用の合成式（RNM など）で合成し、高さから作った法線を最後に重ねる
+- 法線は Reoriented Normal Mapping（`shaders/include/normal_blend.glsl`）で重ね、高さから作った法線を最後に同じ式で重ねる（ADR-075）。不透明度は平らな法線との補間で、レイヤーのブレンドモードは効かない。2 枚目からの法線のレイヤーは `composite_normal.frag` が直前までの合成結果を写して読む。アプリの中の法線はいつも OpenGL の約束（Y+）で、DirectX の向きは書き出すとき（#114）だけで扱う。8bit の 128 をちょうど 0 とする（`core::packNormal`）
 - 高さから作る法線（F-24、ADR-074）は、表示のシェーダー（`mesh.frag`）が高さの合成を上下左右に 1 テクセルずらして読み、その場で計算する（式は `shaders/include/height_normal.glsl`。書き出しでも同じ式を使う）。新しいテクスチャは作らない。タンジェントは頂点の 4 本目のバッファで送る。強さはテクスチャセットごとの `core::TextureSet::heightStrength`（既定 1.0、0〜10。高さは平らを 0 とした -1〜1 で表し、その差 1.0 を UV の幅の強さ × 1% の深さとみなす。ブラシの Height の値も -100%〜100% で見せる）で、Layers パネルで変え、`core::SetHeightStrengthCommand` で取り消せる。プロジェクトファイルにも保存する
 - 編集操作はすべてコマンドとして Undo 履歴に入れ、テクスチャの変更はタイル単位の差分で持つ（ADR-010）。`core/Command.h` の `CommandHistory` が履歴を持つ。ストロークは塗り終わってから `StrokeCommand` を反映済みとして入れ（`push`）、画素の変化は render が実装する `PixelChange` に任せる（ADR-040）。render はストロークで変わりうるタイル（`core::strokeTiles`）の前後を GPU の命令で CPU 側のメモリのバッファに写し（`render::UndoTiles`）、取り消し・やり直しは次のフレームでバッファからレイヤーに写す。履歴は 1 GiB を超えたら古いものから捨てる（ADR-053）
 - レイヤーの追加・削除・不透明度・表示切替・名前の変更・ロック・並べ替え（ADR-063）は `core/LayerCommands.h` のコマンドにする。ロックしたレイヤーの画素は変えない（塗れない）。消したレイヤーは設定ごとコマンドが持ち、取り消すと同じ ID で戻す。GPU のテクスチャは消しても `PaintTextures` に残し、消したまま履歴から捨てられたら `core::LayerReleaser` で手放すよう頼む（GPU が使い終わってから壊す。ADR-054）
-- レイヤーの複製・下との結合（ADR-064）も `core/LayerCommands.h` のコマンドで、新しい ID のレイヤーを作り、元のレイヤーのテクスチャは残して取り消しに使う。新しいレイヤーの画素は `core::LayerPixelWriter` で render に頼み、`PaintTextures` が次のフレームで、Undo のタイルの写しと頼まれた順に記録する（複製はテクスチャの写し、結合は `layer_merge.frag` で W3C の source-over の式）。結合は、どちらかのレイヤーが持つチャンネルごとに行う。パイプラインは書き込む形式ごとで、RG の形式は値に同じ重ね方を使う。法線は今は「通常」で重ね、#109 で法線用の式にする（ADR-069）
+- レイヤーの複製・下との結合（ADR-064）も `core/LayerCommands.h` のコマンドで、新しい ID のレイヤーを作り、元のレイヤーのテクスチャは残して取り消しに使う。新しいレイヤーの画素は `core::LayerPixelWriter` で render に頼み、`PaintTextures` が次のフレームで、Undo のタイルの写しと頼まれた順に記録する（複製はテクスチャの写し、結合は `layer_merge.frag` で W3C の source-over の式）。結合は、どちらかのレイヤーが持つチャンネルごとに行う。パイプラインは書き込む形式ごとで、RG の形式は値に同じ重ね方を使う。法線は法線用の式で重ねる（ADR-069、ADR-075）
 - GPU を選ぶときに、レイヤーの形式（RG8・RG16・RGBA8・RGBA8 sRGB）に描き込み・混ぜ方・サンプリング・コピーができるかを確かめ、できない GPU は使わない（ADR-069）
 - レイヤーの一覧・選択・表示切替・不透明度は右のドックの `app::LayerPanel` で操作する。塗る対象の選択は履歴に入れず、不透明度のスライダーはドラッグの間は値を直接変え、離したときに 1 回のコマンドにする。サムネイルは `render::LayerThumbnails` が塗ったレイヤーを GPU で 64 × 64 に縮めて描き、その小さなテクスチャだけを非同期に読み戻す。app はタイマーで受け取る（ADR-055）
 - レイヤーのブレンドモード（通常・乗算・スクリーン・オーバーレイ・加算）はリニアで計算する。乗算・スクリーン・加算はモードごとのパイプラインの混ぜ方（`rhi::BlendState`）で重ね、オーバーレイだけは直前までの合成結果を写したテクスチャをシェーダーで読む。モードは `SetLayerBlendModeCommand` で変える（ADR-056）
@@ -146,14 +146,14 @@ Document（解像度）
 1. **カーソル・対象判定（CPU）**：マウス位置からレイを飛ばし（`core::viewportRay`）、BVH（`core::MeshBvh`。ADR-041）で当たった面を求める。カーソル表示・スポイト・塗りつぶしの対象判定に使う。GPU からの読み戻しはしない
    - ブラシカーソル（ADR-042）：円の中心がモデルに当たるときだけ、画面上のブラシの円（`core::BrushCursor`）を `rhi::FrameDesc` に載せ、`mesh.frag` がモデルの表面にだけ輪を重ねる。ブラシの大きさは画面上の半径（論理ピクセル。`core::Brush`）
    - ストローク（ADR-044、ADR-045）：左ボタンのドラッグを、`core::StrokeInterpolator` がブラシの半径の 1/4 ごとのスタンプ（`core::BrushStamp`）に補間し、次のフレームの `rhi::FrameDesc::stroke`（`core::StrokeFrame`）に載せる。ストロークの間はカメラを動かさない。app は始める直前に、塗るレイヤーにブラシで選んだチャンネルを確保する（ADR-070）
-   - ブラシの設定（ADR-046）：右のドックの `app::BrushPanel` が `core::Brush` を持ち、変わるたびに `ViewportWidget::setBrush` に渡す。次のストロークから使う。塗るチャンネル（ベースカラー・ラフネス・メタリック・高さ）はいくつでも同時に選べ、ラフネスなどは塗る値も持つ（`core::PaintChannels`。法線は #109 まで選べない。ADR-070）
+   - ブラシの設定（ADR-046）：右のドックの `app::BrushPanel` が `core::Brush` を持ち、変わるたびに `ViewportWidget::setBrush` に渡す。次のストロークから使う。塗るチャンネルはいくつでも同時に選べ、ラフネスなどは塗る値を、法線は傾く向きと傾きを持つ（`core::PaintChannels`。ADR-070、ADR-075）。パネルは `app::PanelScrollArea` に入れ、低いウィンドウではスクロールする
 2. **深度パス（GPU）**：ストローク開始時に 1 回だけ、カメラから見た深度を描画先と同じ大きさのテクスチャに描く（`render/StrokePainter`。`depth.vert`）
 3. **投影スタンプ（GPU）**：スタンプを 32 個ずつまとめ（ADR-050）、テクスチャセットごとに、そのマテリアルの区分を UV 空間にラスタライズし、フラグメントシェーダー（`paint.frag`）で各テクセルを画面に投影する。
    画面上のブラシの円に入っていて（硬さで縁をぼかす）、カメラの側を向いていて、深度と距離の比で比べて隠れていなければ、ストロークのマスク（R8）に濃さを書く。
    まとめたスタンプを囲む画面上の四角（`core::stampBounds`）の外は、頂点シェーダー（`paint.vert`）の `gl_ClipDistance` で切り落とす。スタンプは frames-in-flight ごとの UBO で渡す。
    マスクは成分の大きいほうを残すので、不透明度はストローク単位（何度なぞっても超えない）。塗っている間はマスク × 不透明度で色を重ねて表示し、塗り終わったら同じ式でレイヤーに書き込む（ADR-044）。塗るのは、ドキュメントの塗る対象のテクスチャセット（`Document::activeTextureSet`。Layers パネルで選ぶ）の塗る対象のレイヤーだけ（ADR-065）。マスクは選んだチャンネルで共通で、塗り終わったらチャンネルごとに、形式ごとのパイプラインと書き込み用のテクスチャ（形式ごとに 1 枚を使い回す）で書き込む。塗っている間は、塗っているチャンネルの合成だけを作り直し、どれにもマスクを重ねて表示する（ADR-071）
 4. **継ぎ目対策（GPU）**：UV アイランドの外側を、一番近い内側の色で 16 テクセルまで埋める（dilation。ADR-047）。一番近いテクセルの表（`render/SeamPadding`）をドキュメントを作ったときに 1 回だけ描き、合成（`composite.frag`）が読む位置をずらす。レイヤーには書き込まない
-5. **表示**：レイヤーを合成したテクスチャを、PBR シェーダーでサンプリングして描く。「表示 > チャンネル」で 1 チャンネルだけを選ぶと、陰を付けずにそのチャンネルの値をそのまま画面の値にする（ラフネス 0.5 は 128 の灰色、法線は法線マップの色。F-27、ADR-071）
+5. **表示**：レイヤーを合成したテクスチャを、PBR シェーダーでサンプリングして描く。「表示 > チャンネル」で 1 チャンネルだけを選ぶと、陰を付けずにそのチャンネルの値をそのまま画面の値にする（ラフネス 0.5 は 128 の灰色、法線は高さも重ねた最終的な法線マップの色。F-27、ADR-071、ADR-075）
 
 コンピュートシェーダーは使わず、ラスタライズとフラグメントシェーダーだけで実装する（オンボード GPU 対策）。
 
@@ -243,7 +243,7 @@ struct Mesh {                       // モデル全体を 1 つにまとめる�
 struct Model { Mesh mesh; std::vector<Material> materials; };
 ```
 
-描画（`render::MeshRenderer`）は位置・法線・UV・タンジェントを別々の頂点バッファで送り、区分ごとに描く（タンジェントは高さから作る法線で使う。ADR-074）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。PBR のテストには球 `core::makeSphereModel()` を使う（ADR-072）。
+描画（`render::MeshRenderer`）は位置・法線・UV・タンジェントを別々の頂点バッファで送り、区分ごとに描く（タンジェントは法線チャンネルと高さから作る法線で使う。ADR-074、ADR-075）。読み込む前の表示とテストには、組み込みの立方体 `core::makeCubeModel()` を使う（ADR-028）。PBR のテストには球 `core::makeSphereModel()` を使う（ADR-072）。
 
 「ファイル > 開く」（ADR-029）：`MainWindow` が `QFileDialog` でファイルを選び（拡張子が `.3dppa` ならプロジェクトを開く。5.4、ADR-058）、`io::AssimpImporter` で読み込んで、main.cpp が渡す関数（`ModelUploader`）で `MeshRenderer::setModel` に渡す（GPU の完了を待って入れ替える。失敗したら前のモデルを残す）。読み込みは UI のスレッドで同期的に行い、読み込み後にフレーミングする。最後に開いたフォルダは `settings.ini` の `paths/lastOpenFolder`。読み込んだら、そのモデルで新しいドキュメントを作る（5.1、ADR-038）。
 最近使ったファイル（#100、ADR-061）は `settings.ini` の `[recentFiles]` に配列で持ち（新しい順に 10 件。`app::RecentFiles`）、モデル・プロジェクトを開けたときとプロジェクトを保存できたときに足す。「File > Open Recent」はファイルメニューを開くたびに、無いファイルを外して作り直す。

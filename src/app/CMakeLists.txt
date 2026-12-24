@@ -21,6 +21,8 @@ qt_add_executable(
     LayerPanel.cpp
     MainWindow.h
     MainWindow.cpp
+    PanelScrollArea.h
+    PanelScrollArea.cpp
     PortableSettings.h
     PortableSettings.cpp
     QtLogBridge.h

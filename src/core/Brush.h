@@ -32,35 +32,53 @@ constexpr float kDefaultPaintRoughness = 0.5F;
 constexpr float kDefaultPaintMetallic = 0.0F;
 constexpr float kDefaultPaintHeight = 0.5F;
 
+/// 法線で塗る傾きの最大と既定値（度。ADR-075）。90° に近い法線は RGBA8 で粗く、陰影も破綻するので 80° まで
+constexpr float kMaxNormalTilt = 80.0F;
+constexpr float kDefaultNormalTilt = 30.0F;
+/// 1 周（度）
+constexpr float kFullTurnDegrees = 360.0F;
+
+/// ブラシで塗る法線の向き（#109、ADR-075）。タンジェント空間で、テクスチャの上を基準にする
+struct NormalDirection
+{
+    /// 傾く向き（度。0 以上 360 未満）。0 がテクスチャの右（U が増える向き）、90 が上
+    float direction = 0.0F;
+    /// 面の外向きからの傾き（度。0〜kMaxNormalTilt）。0 なら平ら
+    float tilt = kDefaultNormalTilt;
+};
+
+/// normal の向きの、タンジェント空間の法線（長さ 1。OpenGL の約束：y はテクスチャの上）
+[[nodiscard]] glm::vec3 tangentNormal(const NormalDirection& normal) noexcept;
+
 /// ストロークで塗るチャンネルと、ベースカラー以外で塗る値（#104、ADR-070）
 struct PaintChannels
 {
     /// チャンネルごとに塗るか（channelIndex の順）。既定はベースカラーだけ
     std::array<bool, kChannelCount> enabled{true, false, false, false, false};
-    /// ラフネス・メタリック・高さで塗る値（0〜1。channelIndex の順）。ベースカラーは Brush::color で塗るので使わない
+    /// ラフネス・メタリック・高さで塗る値（0〜1。channelIndex の順）。
+    /// ベースカラーは Brush::color、法線は normal で塗るので使わない
     std::array<float, kChannelCount> values{0.0F,
                                             kDefaultPaintRoughness,
                                             kDefaultPaintMetallic,
                                             kDefaultPaintHeight,
                                             0.0F};
+    /// 法線で塗る向き
+    NormalDirection normal{};
 };
-
-/// channel をブラシで塗れるか。法線を直接描く方法は #109 で決めるので、それまでは塗れない（ADR-070）
-[[nodiscard]] bool isPaintableChannel(Channel channel) noexcept;
 
 /// 1 回のストロークで 1 つのチャンネルに塗る値
 struct ChannelPaint
 {
     Channel channel = Channel::BaseColor;
-    /// 塗る値。ベースカラーは rgb にリニアの色、ほかは rgb のどれにも同じ値（a は使わない）
+    /// 塗る値。ベースカラーは rgb にリニアの色、法線は 0〜1 に詰めた向き（packNormal）、ほかは rgb のどれにも同じ値（a は使わない）
     glm::vec4 value{0.0F};
 };
 
-/// channels で選んでいて塗れるチャンネルと、その値（kChannels の順）。color はベースカラーの色（リニア）
+/// channels で選んでいるチャンネルと、その値（kChannels の順）。color はベースカラーの色（リニア）
 [[nodiscard]] std::vector<ChannelPaint> channelPaints(const PaintChannels& channels,
                                                       const glm::vec3& color);
 
-/// 選択と値を整える（塗れないチャンネルの選択を外し、値を 0〜1 に収める。NaN は既定値にする）
+/// 値を整える（0〜1 に収め、法線の傾きは範囲に、向きは 1 周の中に収める。NaN は既定値にする）
 [[nodiscard]] PaintChannels clampPaintChannels(const PaintChannels& channels) noexcept;
 
 /// ブラシの設定

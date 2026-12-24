@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 // 下のレイヤーとの結合（#210、ADR-064）。下のレイヤーに上のレイヤーを重ねた結果を、新しいレイヤーに上書きで書く。
 //   どちらも透明な所があるので、W3C の Compositing and Blending の式（source-over と blend mode）で重ねる。
 //   色は乗算していない不透明度（レイヤーと同じ）で読み書きする。テクスチャは sRGB の形式なので、計算はリニア。
@@ -8,7 +9,11 @@
 //   B は重ね方。下が不透明（ab = 1）なら、表示の合成（composite.frag・composite_overlay.frag）と同じ結果になる。
 //   加算は表示と同じく、下が不透明なら min(1, cb + as × cs) になるよう別に計算する
 //   チャンネルごとに結合する（ADR-069）。ラフネス・メタリック・高さは R が値、G が不透明度の形式なので、
-//   値を色の 3 成分に広げて同じ式で計算し、R と G に戻して書く。法線は今は「通常」で重ねる（#109 で法線用の式にする）
+//   値を色の 3 成分に広げて同じ式で計算し、R と G に戻して書く。
+//   法線（ADR-075）は、不透明度をそれぞれ平らな法線との補間に直してから法線用の式で重ね、不透明なテクセルで書く
+//   （片方だけを塗った所は、その法線と不透明度のまま。どちらも塗っていない所は透明のまま）
+
+#include "normal_blend.glsl"
 
 // 下のレイヤーと上のレイヤーの同じチャンネル（そのチャンネルが無ければ透明の 1×1）
 layout(set = 0, binding = 0) uniform sampler2D lower_texture;
@@ -18,7 +23,7 @@ layout(set = 1, binding = 0) uniform sampler2D upper_texture;
 layout(push_constant) uniform MergeConstants
 {
     // x：上のレイヤーの不透明度（0〜1）、y：上のレイヤーの重ね方（core::BlendMode の値）、
-    // z：1 なら R が値・G が不透明度の形式（RG8・RG16）、0 なら RGBA
+    // z：1 なら R が値・G が不透明度の形式（RG8・RG16）、0 なら RGBA、w：1 なら法線
     vec4 settings;
 }
 merge;
@@ -50,11 +55,29 @@ vec3 blendColor(int mode, vec3 backdrop, vec3 source)
     return source;
 }
 
+// 法線の結合。不透明度は、上のレイヤーの不透明度を掛けたもの
+vec4 mergeNormals(vec4 lower, vec4 upper)
+{
+    if (upper.a <= 0.0) {
+        return lower;
+    }
+    if (lower.a <= 0.0) {
+        return upper;
+    }
+    const vec3 base = fadeNormal(unpackNormal(lower.rgb), lower.a);
+    const vec3 detail = fadeNormal(unpackNormal(upper.rgb), upper.a);
+    return vec4(packNormal(blendNormals(base, detail)), 1.0);
+}
+
 void main()
 {
     const bool value_and_alpha = merge.settings.z > 0.5;
     vec4 lower = texture(lower_texture, in_uv);
     vec4 upper = texture(upper_texture, in_uv);
+    if (merge.settings.w > 0.5) {
+        out_color = mergeNormals(lower, vec4(upper.rgb, upper.a * merge.settings.x));
+        return;
+    }
     if (value_and_alpha) {
         lower = vec4(lower.rrr, lower.g);
         upper = vec4(upper.rrr, upper.g);

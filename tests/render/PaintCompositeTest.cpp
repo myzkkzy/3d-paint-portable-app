@@ -7,6 +7,7 @@
 //   同じカメラで白いマテリアル（ドキュメントなし）を描いた画素を「白の明るさ」とし、
 //   合成の色 × 白の明るさ になるかを見る（PBR の鏡面反射（#106）は色に関係なく白を足すので、陰を付けた表示では成り立たない）
 
+#include "core/Brush.h"
 #include "core/Camera.h"
 #include "core/Channel.h"
 #include "core/Command.h"
@@ -1200,9 +1201,9 @@ TEST(PaintCompositeTest, OverlayWorksOnValueChannels)
     EXPECT_TRUE(scene.finish());
 }
 
-TEST(PaintCompositeTest, NormalsAreCompositedWithTheNormalBlend)
+TEST(PaintCompositeTest, LowestNormalLayerIsKeptAsIs)
 {
-    // 法線は、レイヤーの重ね方にかかわらず通常で重ねる（専用の式は #109。ADR-013、ADR-071）
+    // 一番下の法線のレイヤーは、レイヤーの重ね方にかかわらず、そのまま合成になる（ADR-013、ADR-075）
     PaintScene scene;
     Document document = makeDocument(glm::vec4(1.0F));
     ASSERT_TRUE(scene.mesh().setDocument(&document));
@@ -1214,6 +1215,157 @@ TEST(PaintCompositeTest, NormalsAreCompositedWithTheNormalBlend)
     ASSERT_TRUE(normal.has_value());
     EXPECT_EQ(centerBytes(normal.value_or(Image{})),
               (std::array<int, 4>{kTilted.red, kTilted.green, kTilted.blue, kFull}));
+    EXPECT_TRUE(scene.finish());
+}
+
+namespace {
+
+/// direction（度。0 が右、90 が上）へ tilt（度）傾いた法線の、8bit のテクセル
+Texel normalTexel(float direction, float tilt)
+{
+    constexpr float kMax = 255.0F;
+    const glm::vec3 packed = ppa3d::core::packNormal(
+                                 ppa3d::core::tangentNormal({.direction = direction, .tilt = tilt}))
+                             * kMax;
+    return Texel{.red = static_cast<std::uint8_t>(std::lround(packed.x)),
+                 .green = static_cast<std::uint8_t>(std::lround(packed.y)),
+                 .blue = static_cast<std::uint8_t>(std::lround(packed.z))};
+}
+
+/// image の中央のテクセルが expected と、成分ごとに tolerance 段まで同じか
+testing::AssertionResult normalIsNear(const std::optional<Image>& image,
+                                      Texel expected,
+                                      int tolerance = 1)
+{
+    if (!image) {
+        return testing::AssertionFailure() << "cannot read the image";
+    }
+    const std::array<int, 4> actual = centerBytes(*image);
+    const std::array<int, 3> wanted{expected.red, expected.green, expected.blue};
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        if (std::abs(actual.at(i) - wanted.at(i)) > tolerance) {
+            return testing::AssertionFailure()
+                   << "(" << actual.at(0) << ", " << actual.at(1) << ", " << actual.at(2)
+                   << "), expected (" << wanted.at(0) << ", " << wanted.at(1) << ", "
+                   << wanted.at(2) << ")";
+        }
+    }
+    return testing::AssertionSuccess();
+}
+
+} // namespace
+
+TEST(PaintCompositeTest, UpperNormalsAreReoriented)
+{
+    // 上の法線は、下の法線の面に合わせて傾く（Reoriented Normal Mapping。ADR-075）。
+    // 同じ向きなら角度の足し算（30° + 30° = 60°）、反対の向きなら打ち消し合って平らになる
+    constexpr float kTilt = 30.0F;
+    constexpr float kLeft = 180.0F;
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(
+        scene.fillLayer(document, 0, solidTexels(normalTexel(0.0F, kTilt)), Channel::Normal));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(
+        scene.fillLayer(document, 1, solidTexels(normalTexel(0.0F, kTilt)), Channel::Normal));
+    EXPECT_TRUE(
+        normalIsNear(scene.readChannelComposite(Channel::Normal), normalTexel(0.0F, 2.0F * kTilt)));
+    // レイヤーの重ね方は効かない
+    document.findLayer(upper)->setBlendMode(ppa3d::core::BlendMode::Multiply);
+    scene.mesh().paintTextures().markDirty(0);
+    EXPECT_TRUE(
+        normalIsNear(scene.readChannelComposite(Channel::Normal), normalTexel(0.0F, 2.0F * kTilt)));
+
+    ASSERT_TRUE(
+        scene.fillLayer(document, 1, solidTexels(normalTexel(kLeft, kTilt)), Channel::Normal));
+    EXPECT_TRUE(normalIsNear(scene.readChannelComposite(Channel::Normal), normalTexel(0.0F, 0.0F)));
+
+    // 上が平らなら、下がそのまま残る
+    ASSERT_TRUE(scene.fillLayer(document, 1, solidTexels(normalTexel(0.0F, 0.0F)), Channel::Normal));
+    EXPECT_TRUE(normalIsNear(scene.readChannelComposite(Channel::Normal), normalTexel(0.0F, kTilt)));
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, NormalOpacityFadesToFlat)
+{
+    // 不透明度は、平らな法線との補間（ADR-013）。45° を 50% にすると atan(sin45 / (1 + cos45)) = 22.5°。
+    // 一番下のレイヤーでも、その上のレイヤーでも同じ
+    constexpr float kTilt = 45.0F;
+    constexpr float kUp = 90.0F;
+    constexpr float kHalf = 0.5F;
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(scene.fillLayer(document, 0, solidTexels(normalTexel(0.0F, 0.0F)), Channel::Normal));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document, 1, solidTexels(normalTexel(kUp, kTilt)), Channel::Normal));
+    document.findLayer(upper)->setOpacity(kHalf);
+    EXPECT_TRUE(
+        normalIsNear(scene.readChannelComposite(Channel::Normal), normalTexel(kUp, kTilt * kHalf)));
+    // 下を隠すと上が一番下になる。合成のテクスチャの値は長さが 1 でないので、向きをそろえる表示で比べる
+    document.textureSets().front().layers.front().setVisible(false);
+    document.textureSets().front().heightStrength = 0.0F;
+    scene.mesh().paintTextures().markDirty(0);
+    EXPECT_TRUE(
+        normalIsNear(scene.renderChannel(Channel::Normal), normalTexel(kUp, kTilt * kHalf), 2));
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, MergingNormalsKeepsTheLook)
+{
+    // 半透明の法線どうしを結合しても、表示は変わらない（ADR-075）
+    constexpr float kLowerTilt = 40.0F;
+    constexpr float kUpperTilt = 60.0F;
+    constexpr float kUp = 90.0F;
+    constexpr float kOpacity = 0.7F;
+    constexpr std::uint8_t kAlpha = 153; // 0.6
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    ASSERT_TRUE(scene.fillLayer(document,
+                                0,
+                                translucentTexels(normalTexel(0.0F, kLowerTilt), kAlpha),
+                                Channel::Normal));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document,
+                                1,
+                                translucentTexels(normalTexel(kUp, kUpperTilt), kAlpha),
+                                Channel::Normal));
+    document.findLayer(upper)->setOpacity(kOpacity);
+    document.findLayer(upper)->setBlendMode(ppa3d::core::BlendMode::Multiply);
+    const std::array<int, 4> before = centerBytes(scene.renderChannel(Channel::Normal));
+
+    auto& paint = scene.mesh().paintTextures();
+    ppa3d::core::CommandHistory history;
+    ASSERT_TRUE(mergeDown(history, document, paint, upper));
+    ASSERT_EQ(document.textureSets().at(0).layers.size(), 1U);
+    const std::array<int, 4> after = centerBytes(scene.renderChannel(Channel::Normal));
+    for (std::size_t i = 0; i < 3; ++i) {
+        EXPECT_NEAR(after.at(i), before.at(i), 2) << "component " << i;
+    }
+    EXPECT_TRUE(scene.finish());
+}
+
+TEST(PaintCompositeTest, MergingNormalsOntoAnUnpaintedLayerKeepsTheOpacity)
+{
+    // 片方だけを塗ってあれば、その法線と不透明度をそのまま残す（ADR-075）
+    constexpr float kTilt = 50.0F;
+    constexpr float kQuarter = 0.25F;
+    constexpr int kQuarterByte = 64;
+    const Texel tilted = normalTexel(0.0F, kTilt);
+    PaintScene scene;
+    Document document = makeDocument(glm::vec4(1.0F));
+    ASSERT_TRUE(scene.mesh().setDocument(&document));
+    const ppa3d::core::LayerId upper = document.addLayer(0, "Upper", 1);
+    ASSERT_TRUE(scene.fillLayer(document, 1, solidTexels(tilted), Channel::Normal));
+    document.findLayer(upper)->setOpacity(kQuarter);
+    ppa3d::core::CommandHistory history;
+    ASSERT_TRUE(mergeDown(history, document, scene.mesh().paintTextures(), upper));
+    const std::optional<Image> merged
+        = scene.readLayer(document.textureSets().at(0).layers.front().id(), Channel::Normal);
+    EXPECT_TRUE(normalIsNear(merged, tilted, 0));
+    EXPECT_NEAR(centerBytes(merged.value_or(Image{})).at(3), kQuarterByte, 1);
     EXPECT_TRUE(scene.finish());
 }
 
