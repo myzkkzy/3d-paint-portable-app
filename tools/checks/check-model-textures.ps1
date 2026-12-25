@@ -355,7 +355,7 @@ try {
     $cx = [int](($rect.Left + $rect.Right) / 2)
     $cy = [int](($rect.Top + $rect.Bottom) / 2)
     $mx = [int]($imported.Width / 2); $my = [int]($imported.Height / 2)
-    $dx = [int]($imported.Height * 0.15); $dy = [int]($imported.Height * 0.2)
+    $dx = [int]($imported.Height * 0.15); $dy = [int]($imported.Height * 0.14) # 四角形の内側
     $corner = $imported.GetPixel($mx - $dx, $my - $dy)
     Expect 'The upper left is red' ($corner.R -gt 120 -and $corner.G -lt 60 -and $corner.B -lt 60) "($corner)"
     $corner = $imported.GetPixel($mx + $dx, $my - $dy)
