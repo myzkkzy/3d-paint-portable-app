@@ -2,6 +2,7 @@
 
 #include "core/NewDocument.h"
 
+#include "core/Channel.h"
 #include "core/Mesh.h"
 #include "core/UvCheck.h"
 
@@ -14,13 +15,17 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
+using ppa3d::core::Channel;
+using ppa3d::core::channelIndex;
 using ppa3d::core::fitTextureResolution;
 using ppa3d::core::kDefaultTextureResolution;
 using ppa3d::core::kTextureResolutions;
 using ppa3d::core::Material;
+using ppa3d::core::MaterialTexture;
 using ppa3d::core::Model;
 using ppa3d::core::NewDocumentPlan;
 using ppa3d::core::parseTextureResolution;
@@ -227,4 +232,25 @@ TEST(NewDocumentTest, NoDocumentWhenNotPaintable)
     // すべての三角形の UV がつぶれている
     const UvReport collapsed{.hasUvs = true, .triangleCount = 3, .collapsedTriangles = 3};
     EXPECT_FALSE(planNewDocument(model, collapsed, kDefaultTextureResolution).has_value());
+}
+
+TEST(NewDocumentTest, TakesTheSurfaceAndTexturesOfTheMaterial)
+{
+    Model model = threeTriangles(0, 1, 1);
+    model.images.push_back({.name = "color.png", .bytes = {}});
+    Material& textured = model.materials.at(0);
+    textured.roughness = kHalf;
+    textured.metallic = 1.0F;
+    textured.textures.at(channelIndex(Channel::Normal)) = MaterialTexture{};
+    textured.textures.at(channelIndex(Channel::BaseColor)) = MaterialTexture{};
+    const NewDocumentPlan result = plan(model);
+    ASSERT_EQ(result.textureSets.size(), 2U);
+    EXPECT_EQ(result.textureSets.at(0).initialRoughness, std::optional(kHalf));
+    EXPECT_EQ(result.textureSets.at(0).initialMetallic, std::optional(1.0F));
+    EXPECT_EQ(result.textureSets.at(0).importedChannels,
+              (std::vector<Channel>{Channel::BaseColor, Channel::Normal}));
+    // 値もテクスチャも無いマテリアル
+    EXPECT_FALSE(result.textureSets.at(1).initialRoughness.has_value());
+    EXPECT_FALSE(result.textureSets.at(1).initialMetallic.has_value());
+    EXPECT_TRUE(result.textureSets.at(1).importedChannels.empty());
 }

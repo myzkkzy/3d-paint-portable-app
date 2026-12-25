@@ -29,6 +29,8 @@ qt_add_executable(
     QtLogBridge.cpp
     TextureExporter.h
     TextureExporter.cpp
+    ModelTextureImport.h
+    ModelTextureImport.cpp
     ProjectLoader.h
     ProjectLoader.cpp
     ProjectSaver.h

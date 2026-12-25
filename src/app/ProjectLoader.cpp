@@ -1,6 +1,10 @@
 #include "app/ProjectLoader.h"
 
+#include "core/Channel.h"
+#include "core/Document.h"
+#include "core/Image.h"
 #include "core/Log.h"
+#include "io/ProjectReader.h"
 
 #include <chrono>
 #include <cstddef>
@@ -16,16 +20,38 @@ namespace {
 /// 画像を読み終わったかを調べる間隔（ミリ秒）
 constexpr int kPollIntervalMs = 10;
 
+/// reader の画像を読む関数。std::function は写せるものしか持てないので、shared_ptr で持つ
+LayerImageReader readerFunction(std::shared_ptr<io::ProjectReader> reader)
+{
+    return [reader = std::move(
+                reader)](core::LayerId layer, core::Channel channel, core::TextureImage& image) {
+        return reader->readImage(layer, channel, image);
+    };
+}
+
 } // namespace
 
 ProjectLoader::ProjectLoader(std::unique_ptr<io::ProjectReader> reader,
                              LayerUploader uploader,
                              std::vector<LayerImageRef> images,
                              QObject* parent)
+    : ProjectLoader(readerFunction(std::move(reader)),
+                    std::move(uploader),
+                    std::move(images),
+                    OnReadError::Stop,
+                    parent)
+{}
+
+ProjectLoader::ProjectLoader(LayerImageReader reader,
+                             LayerUploader uploader,
+                             std::vector<LayerImageRef> images,
+                             OnReadError on_read_error,
+                             QObject* parent)
     : QObject(parent)
     , m_reader(std::move(reader))
     , m_uploader(std::move(uploader))
     , m_images(std::move(images))
+    , m_onReadError(on_read_error)
 {
     m_timer.setInterval(kPollIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &ProjectLoader::step);
@@ -62,16 +88,16 @@ void ProjectLoader::step()
     if (m_current >= m_images.size()) {
         core::log::info("app",
                         "Loaded {} layer images in {} ms",
-                        m_images.size(),
+                        m_images.size() - m_skipped.size(),
                         m_elapsed.elapsed());
         finish(Outcome::Loaded);
         return;
     }
     const LayerImageRef target = m_images.at(m_current);
     try {
-        m_decoding = std::async(std::launch::async, [reader = m_reader.get(), target] {
+        m_decoding = std::async(std::launch::async, [&reader = m_reader, target] {
             Decoded decoded;
-            decoded.error = reader->readImage(target.layer, target.channel, decoded.image);
+            decoded.error = reader(target.layer, target.channel, decoded.image);
             return decoded;
         });
     } catch (const std::exception& e) {
@@ -88,6 +114,16 @@ void ProjectLoader::upload()
     try {
         const Decoded decoded = m_decoding.get();
         if (!decoded.error.ok()) {
+            if (m_onReadError == OnReadError::Skip) {
+                core::log::warning("app",
+                                   "Skipped a {} image: {}",
+                                   core::channelName(target.channel),
+                                   decoded.error.detail);
+                m_skipped.push_back(target);
+                ++m_current;
+                emit progressed(m_current);
+                return;
+            }
             core::log::error("app", "Cannot read the layer image: {}", decoded.error.detail);
             m_readError = decoded.error;
             finish(Outcome::ReadFailed);

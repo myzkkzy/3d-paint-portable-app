@@ -186,7 +186,8 @@ bool allVerticesHaveFrame(const Mesh& mesh,
 
 bool isValidMesh(const Mesh& mesh)
 {
-    return ppa3d::core::isValid(Model{.mesh = mesh, .materials = {Material{}}});
+    return ppa3d::core::isValid(
+        Model{.mesh = mesh, .materials = {Material{}}, .images = {}, .skippedTextures = {}});
 }
 
 /// 長さ 1・法線に直交・w が ±1 か

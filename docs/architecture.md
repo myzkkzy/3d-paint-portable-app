@@ -140,6 +140,7 @@ Document（解像度）
 - レイヤーの一覧・選択・表示切替・不透明度は右のドックの `app::LayerPanel` で操作する。塗る対象の選択は履歴に入れず、不透明度のスライダーはドラッグの間は値を直接変え、離したときに 1 回のコマンドにする。サムネイルは `render::LayerThumbnails` が塗ったレイヤーを GPU で 64 × 64 に縮めて描き、その小さなテクスチャだけを非同期に読み戻す。app はタイマーで受け取る（ADR-055）
 - レイヤーのブレンドモード（通常・乗算・スクリーン・オーバーレイ・加算）はリニアで計算する。乗算・スクリーン・加算はモードごとのパイプラインの混ぜ方（`rhi::BlendState`）で重ね、オーバーレイだけは直前までの合成結果を写したテクスチャをシェーダーで読む。モードは `SetLayerBlendModeCommand` で変える（ADR-056）
 - 新規作成（ADR-038）：モデルを開くと、`core::planNewDocument` が作る中身（`NewDocumentPlan`）を決める。テクスチャセットは三角形を持つマテリアルごとに 1 つ、解像度はすべて同じで既定は 2K（`settings.ini` の `document/defaultTextureResolution`。256〜8K。GPU が作れる大きさに下げる。ADR-043）。ベースカラーの既定値はマテリアルの基本色にする（ADR-039）。塗れないモデル（UV が無いなど）ではドキュメントを作らない
+- モデルに付いているテクスチャ（ADR-076）：`io::AssimpImporter` が画像のファイルの中身（PNG・JPEG）を `core::Model` に入れ、`Document::create` が、空の「Layer 1」の下に「Imported」レイヤーを作る。`app::ProjectLoader` が 1 枚ずつ、別のスレッドで `io::readModelTexture`（係数を掛け、`core::resampleImage` で解像度に合わせる）を呼び、GPU に送る。glTF はベースカラー・メタリック／ラフネス・法線、OBJ・FBX はベースカラーだけを読む。glTF のメタリック・ラフネスの係数は、テクスチャが無くても既定値（`baseValues`）にする
 
 ### 5.2 ストロークの処理（ADR-009、ADR-044、ADR-045、ADR-047、ADR-050、ADR-070、ADR-071）
 

@@ -6,6 +6,7 @@
 #include "app/ExportNames.h"
 #include "app/GpuMemory.h"
 #include "app/LayerPanel.h"
+#include "app/ModelTextureImport.h"
 #include "app/PanelScrollArea.h"
 #include "app/PortableSettings.h"
 #include "app/ProjectLoader.h"
@@ -17,6 +18,7 @@
 #include "core/Channel.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/Image.h"
 #include "core/LayerCommands.h"
 #include "core/Log.h"
 #include "core/Mesh.h"
@@ -66,6 +68,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -142,6 +145,20 @@ QString importErrorText(io::ImportErrorCode code)
         break;
     }
     return MainWindow::tr("The model could not be loaded.");
+}
+
+/// モデルのテクスチャを読み込めない理由を利用者向けの文言にする（ADR-011）
+QString skippedTextureText(core::SkippedTextureReason reason)
+{
+    switch (reason) {
+    case core::SkippedTextureReason::NotFound:
+        return MainWindow::tr("the file was not found");
+    case core::SkippedTextureReason::UnsupportedFormat:
+        return MainWindow::tr("not a readable PNG or JPEG image (up to 8192 x 8192)");
+    case core::SkippedTextureReason::UnsupportedUv:
+        return MainWindow::tr("it uses a second UV set or a UV transform");
+    }
+    return {};
 }
 
 /// 書き出しに失敗した理由を利用者向けの文言にする（ADR-011）
@@ -1217,18 +1234,25 @@ void MainWindow::startNewDocument(const std::optional<core::NewDocumentPlan>& pl
 void MainWindow::loadModel(const QString& path)
 {
     const QString title = tr("Open Model");
-    const std::optional<core::Model> loaded = importModel(path, title);
+    std::optional<core::Model> loaded = importModel(path, title);
     if (!loaded || !showModel(*loaded, path, title)) {
         return; // 前のモデルを残す
     }
-    const core::Model& model = *loaded;
+    core::Model& model = *loaded;
     const QString file_name = QFileInfo(path).fileName();
     rememberRecentFile(path);
     const core::UvReport uv_report = core::checkUvs(model.mesh);
-    startNewDocument(core::planNewDocument(model, uv_report, fittedTextureResolution()));
+    std::optional<core::NewDocumentPlan> plan = core::planNewDocument(model,
+                                                                      uv_report,
+                                                                      fittedTextureResolution());
+    if (plan) {
+        plan->importedLayerName = tr("Imported").toStdString();
+    }
+    startNewDocument(plan);
     const QString triangles = QLocale().toString(
         static_cast<qulonglong>(model.mesh.triangleCount()));
     const QString materials = QLocale().toString(static_cast<qulonglong>(model.materials.size()));
+    QString message;
     if (m_document) {
         const core::TextureResolution resolution = m_document->resolution();
         const std::uint32_t size = core::textureSize(resolution);
@@ -1243,15 +1267,166 @@ void MainWindow::loadModel(const QString& path)
                         size,
                         core::toString(resolution),
                         base_color_mib);
-        statusBar()->showMessage(tr("Loaded %1 (%2 triangles, %3 materials, %4 x %4 textures)")
-                                     .arg(file_name, triangles, materials)
-                                     .arg(size));
+        message = tr("Loaded %1 (%2 triangles, %3 materials, %4 x %4 textures)")
+                      .arg(file_name, triangles, materials)
+                      .arg(size);
     } else {
         core::log::info("app", "No document: the model cannot be painted");
-        statusBar()->showMessage(
-            tr("Loaded %1 (%2 triangles, %3 materials)").arg(file_name, triangles, materials));
+        message = tr("Loaded %1 (%2 triangles, %3 materials)").arg(file_name, triangles, materials);
     }
-    reportUvProblems(file_name, uv_report);
+    statusBar()->showMessage(message);
+    if (!m_document || !plan) {
+        reportUvProblems(file_name, uv_report); // 塗れないので、テクスチャも読まない
+        return;
+    }
+    // ダイアログを出すのは、テクスチャの読み込みが終わってから（進み具合のダイアログと重ねない）
+    importModelTextures(std::move(model), *plan, [this, file_name, uv_report] {
+        reportUvProblems(file_name, uv_report);
+    });
+}
+
+void MainWindow::importModelTextures(core::Model model,
+                                     const core::NewDocumentPlan& plan,
+                                     std::function<void()> finished)
+{
+    if (!m_document) {
+        finished();
+        return;
+    }
+    const QString file_name = QFileInfo(m_modelPath).fileName();
+    const auto textures = std::make_shared<const ModelTextureImport>(*m_document, std::move(model));
+    std::vector<LayerImageRef> images = textures->targets();
+    if (images.empty()) {
+        reportSkippedTextures(file_name, textures->skippedTextures({}));
+        finished();
+        return;
+    }
+    core::log::info("app", "Importing {} model textures", images.size());
+    const std::size_t count = images.size();
+    m_loader = new ProjectLoader(
+        [textures](core::LayerId layer, core::Channel channel, core::TextureImage& image) {
+            return textures->read(layer, channel, image);
+        },
+        m_renderLink.uploadLayer,
+        std::move(images),
+        ProjectLoader::OnReadError::Skip,
+        this);
+    startLoader(tr("Open Model"),
+                count,
+                tr("Loading textures..."),
+                [this,
+                 textures,
+                 file_name,
+                 used_plan = core::NewDocumentPlan(plan),
+                 finished = std::move(finished)](ProjectLoader::Outcome outcome) {
+                    // 見出しは正しいが、画素に戻せなかった画像も知らせる
+                    const std::vector<core::SkippedTexture> skipped = textures->skippedTextures(
+                        m_loader->skippedImages());
+                    finishTextureImport(outcome, used_plan);
+                    if (outcome == ProjectLoader::Outcome::Loaded) {
+                        reportSkippedTextures(file_name, skipped);
+                    }
+                    finished();
+                });
+}
+
+void MainWindow::finishTextureImport(ProjectLoader::Outcome outcome,
+                                     const core::NewDocumentPlan& plan)
+{
+    const std::vector<LayerImageRef> skipped = m_loader->skippedImages();
+    m_loader->deleteLater();
+    m_loader = nullptr;
+    if (outcome == ProjectLoader::Outcome::Loaded && m_document) {
+        for (const LayerImageRef& target : skipped) {
+            if (core::Layer* layer = m_document->findLayer(target.layer)) {
+                layer->release(target.channel); // 読めなかったチャンネルは、テクスチャが無い
+            }
+        }
+        m_viewport->setPaintEnabled(true);
+        updateFileActions();
+        updateUndoActions();
+        notifyDocumentChanged(); // 合成とサムネイルを作り直す
+        return;
+    }
+
+    // 送りかけたレイヤーを捨て、テクスチャの無い新しいドキュメントにする
+    static_cast<void>(m_renderLink.bindDocument(nullptr));
+    m_layerPanel->clearThumbnails();
+    m_document.reset();
+    core::NewDocumentPlan plain = plan;
+    for (core::TextureSetPlan& set : plain.textureSets) {
+        set.importedChannels.clear();
+    }
+    startNewDocument(plain);
+    if (outcome == ProjectLoader::Outcome::Cancelled) {
+        statusBar()->showMessage(tr("The model was opened without its textures."));
+        return;
+    }
+    QMessageBox::warning(this,
+                         tr("Open Model"),
+                         tr("The model was opened without its textures: they could not be sent to "
+                            "the GPU. The GPU may not have enough memory. See the log file for "
+                            "details."));
+}
+
+void MainWindow::reportSkippedTextures(const QString& file_name,
+                                       const std::vector<core::SkippedTexture>& skipped)
+{
+    if (skipped.empty()) {
+        return;
+    }
+    // 多くてもダイアログが画面からはみ出さないようにする（残りはログにある）
+    constexpr std::size_t kMaxNames = 10;
+    QStringList lines;
+    for (const core::SkippedTexture& texture : skipped | std::views::take(kMaxNames)) {
+        lines.append(QStringLiteral("%1: %2").arg(QString::fromStdString(texture.name),
+                                                  skippedTextureText(texture.reason)));
+    }
+    if (skipped.size() > kMaxNames) {
+        lines.append(tr("... and %1 more").arg(skipped.size() - kMaxNames));
+    }
+    QMessageBox::warning(this,
+                         tr("Open Model"),
+                         tr("\"%1\" was loaded, but some of its textures could not be "
+                            "loaded.\n\n%2")
+                             .arg(file_name, lines.join(QLatin1Char('\n'))));
+}
+
+void MainWindow::startLoader(const QString& title,
+                             std::size_t image_count,
+                             const QString& label,
+                             std::function<void(ProjectLoader::Outcome)> finished)
+{
+    m_viewport->setPaintEnabled(false);
+    updateFileActions();
+    updateUndoActions();
+    // 読み込みの間は塗る・設定を変えると中身がそろわないので、操作を止める（取り消せる）
+    const auto count = static_cast<int>(image_count);
+    auto* progress = new QProgressDialog(label,
+                                         tr("Cancel"),
+                                         0,
+                                         count > 1 ? count : 0, // 1 枚以下なら割合を出せない
+                                         this);
+    progress->setWindowTitle(title);
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(progress, &QProgressDialog::canceled, m_loader, &ProjectLoader::cancel);
+    if (count > 1) {
+        connect(m_loader, &ProjectLoader::progressed, progress, [progress](std::size_t loaded) {
+            progress->setValue(static_cast<int>(loaded));
+        });
+    }
+    connect(m_loader,
+            &ProjectLoader::finished,
+            this,
+            [progress, finished = std::move(finished)](ProjectLoader::Outcome outcome) {
+                progress->hide();
+                progress->deleteLater();
+                finished(outcome);
+            });
+    progress->show();
+    m_loader->start();
 }
 
 QString MainWindow::locateProjectModel(const QString& project_path,
@@ -1333,8 +1508,10 @@ void MainWindow::openProject(const QString& path)
                                                                       fittedTextureResolution());
     std::set<std::uint32_t> materials;
     if (plan) {
-        for (const core::TextureSetPlan& set : plan->textureSets) {
+        for (core::TextureSetPlan& set : plan->textureSets) {
             materials.insert(set.materialIndex);
+            // レイヤーはプロジェクトのものを使う。開けなかったときも、モデルのテクスチャは読まない（ADR-076）
+            set.importedChannels.clear();
         }
     }
     const core::Document& document = contents->document;
@@ -1398,37 +1575,15 @@ void MainWindow::openProject(const QString& path)
     }
     std::vector<LayerImageRef> images = allocatedImages(*m_document);
     core::log::info("app", "Loading {} layer images", images.size());
-    const auto count = static_cast<int>(images.size());
+    const std::size_t count = images.size();
     m_openingPath = path;
     m_loader = new ProjectLoader(std::move(reader),
                                  m_renderLink.uploadLayer,
                                  std::move(images),
                                  this);
-    updateFileActions();
-    updateUndoActions();
-    // 読み込みの間は塗る・設定を変えると中身がそろわないので、操作を止める（取り消せる）
-    auto* progress = new QProgressDialog(tr("Opening project..."),
-                                         tr("Cancel"),
-                                         0,
-                                         count > 1 ? count : 0, // 1 枚以下なら割合を出せない
-                                         this);
-    progress->setWindowTitle(title);
-    progress->setWindowModality(Qt::WindowModal);
-    progress->setAutoClose(false);
-    progress->setAutoReset(false);
-    connect(progress, &QProgressDialog::canceled, m_loader, &ProjectLoader::cancel);
-    if (count > 1) {
-        connect(m_loader, &ProjectLoader::progressed, progress, [progress](std::size_t loaded) {
-            progress->setValue(static_cast<int>(loaded));
-        });
-    }
-    connect(m_loader, &ProjectLoader::finished, this, [this, progress](auto outcome) {
-        progress->hide();
-        progress->deleteLater();
+    startLoader(title, count, tr("Opening project..."), [this](ProjectLoader::Outcome outcome) {
         finishOpen(outcome);
     });
-    progress->show();
-    m_loader->start();
 }
 
 void MainWindow::finishOpen(ProjectLoader::Outcome outcome)

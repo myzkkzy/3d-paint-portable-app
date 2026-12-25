@@ -265,6 +265,14 @@ pwsh tools/checks/check-height-normal.ps1 -Exe build/windows-msvc-debug/3DPPA.ex
 pwsh tools/checks/check-normal-paint.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/normal-paint -Gpu 2 -Tag uhd
 ```
 
+モデルに付いているテクスチャの読み込み（ADR-076）は、`tools/checks/check-model-textures.ps1` で確かめる。
+開く・塗る・取り消す・保存して開き直す・読み込みを Esc でやめる・画像が無いときに知らせる、を続けて行う。
+実行の間（1 分ほど）は PC に触らない。すべて通れば終了コード 0、どれかが失敗すれば 1。
+
+```powershell
+pwsh tools/checks/check-model-textures.ps1 -Exe build/windows-msvc-debug/3DPPA.exe -OutDir $env:TEMP/model-textures -Gpu 2 -Tag uhd
+```
+
 ## 7. テスト方針
 
 | 対象 | 方法 | 実行場所 |

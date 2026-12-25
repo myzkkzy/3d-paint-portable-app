@@ -4,6 +4,7 @@
 #   プロジェクトファイルの zip（kubazip）と JSON（nlohmann-json）も PRIVATE（ADR-057）
 #   libpng も PRIVATE（16bit の PNG。LibPngWrite.c の中だけ。ADR-068）
 #   環境光の HDRI（.hdr）も stb_image で読む（StbImageHdr.c の中だけ。ADR-073）
+#   モデルに付いているテクスチャ（PNG・JPEG）も stb_image で読む（StbImageModel.c の中だけ。ADR-076）
 find_package(assimp CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_package(zip CONFIG REQUIRED)
@@ -38,6 +39,15 @@ if(MSVC)
     target_compile_options(ppa3d_stb_image_hdr PRIVATE /utf-8)
 endif()
 
+# モデルに付いているテクスチャ（PNG・JPEG）を読む側（StbImageModel.c。ADR-076）。stb の関数は static にする
+add_library(ppa3d_stb_image_model STATIC StbImageModel.h StbImageModel.c)
+set_target_properties(ppa3d_stb_image_model PROPERTIES AUTOMOC OFF)
+target_include_directories(ppa3d_stb_image_model PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(ppa3d_stb_image_model SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
+if(MSVC)
+    target_compile_options(ppa3d_stb_image_model PRIVATE /utf-8)
+endif()
+
 # 16bit の PNG を libpng で書く C の関数（LibPngWrite.c）。libpng はエラーのときに longjmp で戻るので、
 # C++ のコードと分けて C でビルドする（ADR-068）。C のコードなので、C++ のコンパイル設定は付けない
 add_library(ppa3d_libpng_write STATIC LibPngWrite.h LibPngWrite.c)
@@ -56,6 +66,8 @@ add_library(
         EnvironmentReader.h
         EnvironmentReader.cpp
         IImporter.h
+        ModelTextureReader.h
+        ModelTextureReader.cpp
         PngWriter.h
         PngWriter.cpp
         ProjectJson.h
@@ -76,6 +88,7 @@ target_link_libraries(
         ppa3d_stb_image_write
         ppa3d_stb_image
         ppa3d_stb_image_hdr
+        ppa3d_stb_image_model
         ppa3d_libpng_write
         zip::zip
         nlohmann_json::nlohmann_json

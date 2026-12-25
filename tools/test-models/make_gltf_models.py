@@ -1,4 +1,4 @@
-"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71、#74、#75）。
+"""読み込みのテストに使う小さな glTF モデル（.glb）を作る（#32、#71、#74、#75、#110）。
 
 標準ライブラリだけで書き、値が分かっているモデルを作る（テストで頂点数・UV・マテリアル・変換を確かめる）。
 出力先は assets/test/models/（LFS）。モデルを変えたらこのスクリプトを直して作り直し、テストも合わせる。
@@ -9,6 +9,7 @@
 import json
 import pathlib
 import struct
+import zlib
 
 # 3 形式で見た目を比べる直方体（#75）は、OBJ・FBX と同じ定義を使う
 from make_obj_fbx_models import CUBOID_FACES, CUBOID_MATERIALS, CUBOID_UVS, cuboid_face_corners
@@ -44,9 +45,10 @@ class GltfBuilder:
             self.binary.append(0)
         offset = len(self.binary)
         self.binary.extend(data)
-        self.gltf["bufferViews"].append(
-            {"buffer": 0, "byteOffset": offset, "byteLength": len(data), "target": target}
-        )
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(data)}
+        if target is not None:  # 画像には target を付けない
+            view["target"] = target
+        self.gltf["bufferViews"].append(view)
         return len(self.gltf["bufferViews"]) - 1
 
     def add_floats(self, rows, kind):
@@ -79,10 +81,24 @@ class GltfBuilder:
         )
         return len(self.gltf["accessors"]) - 1
 
-    def add_material(self, name, color):
+    def add_material(self, name, color, metallic=None, roughness=None):
+        """metallic・roughness を省くと書かない（glTF の決まりで、どちらも 1.0 とみなされる）。"""
         materials = self.gltf.setdefault("materials", [])
-        materials.append({"name": name, "pbrMetallicRoughness": {"baseColorFactor": color}})
+        pbr = {"baseColorFactor": color}
+        if metallic is not None:
+            pbr["metallicFactor"] = metallic
+        if roughness is not None:
+            pbr["roughnessFactor"] = roughness
+        materials.append({"name": name, "pbrMetallicRoughness": pbr})
         return len(materials) - 1
+
+    def add_texture(self, name, png):
+        """PNG を埋め込み、それを使うテクスチャの番号を返す。"""
+        images = self.gltf.setdefault("images", [])
+        textures = self.gltf.setdefault("textures", [])
+        images.append({"name": name, "mimeType": "image/png", "bufferView": self._add_view(png, None)})
+        textures.append({"source": len(images) - 1})
+        return len(textures) - 1
 
     def add_primitive(self, positions, indices=None, normals=None, uvs=None, material=None,
                       mode=MODE_TRIANGLES):
@@ -142,6 +158,55 @@ class GltfBuilder:
             file.write(struct.pack("<I4s", len(binary), b"BIN\0"))
             file.write(binary)
         print(f"wrote {path} ({length} bytes)")
+
+
+def make_png(size, color_at):
+    """1 辺 size の RGB の PNG を作る。color_at(x, y) は 0〜255 の (R, G, B)。"""
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(
+        b"\0" + bytes(value for x in range(size) for value in color_at(x, y)) for y in range(size)
+    )
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def textured_quad():
+    """テクスチャの付いた正方形（#110）。画像の左上が、正方形の左上（-1, 1）に来る。
+    ベースカラー：左上が赤、右上が緑、左下が青、右下が白。
+    メタリック／ラフネス：左半分はざらざらの非金属、右半分はなめらかな金属。
+    法線：横の帯（上から 3/8〜5/8）だけ、上（+Y）に傾ける。"""
+    size = 64
+    builder = GltfBuilder()
+    corners = [[(255, 0, 0), (0, 255, 0)], [(0, 0, 255), (255, 255, 255)]]
+    base_color = make_png(size, lambda x, y: corners[y * 2 // size][x * 2 // size])
+    surface = make_png(size, lambda x, y: (0, 230, 0) if x < size // 2 else (0, 77, 255))
+    normal = make_png(
+        size, lambda x, y: (128, 218, 218) if size * 3 // 8 <= y < size * 5 // 8 else (128, 128, 255)
+    )
+    material = builder.add_material("Textured", [1.0, 1.0, 1.0, 1.0])
+    settings = builder.gltf["materials"][material]
+    pbr = settings["pbrMetallicRoughness"]
+    pbr["baseColorTexture"] = {"index": builder.add_texture("base", base_color)}
+    pbr["metallicRoughnessTexture"] = {"index": builder.add_texture("surface", surface)}
+    settings["normalTexture"] = {"index": builder.add_texture("normal", normal)}
+    mesh = builder.add_mesh(
+        "Quad",
+        positions=[(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)],
+        normals=[(0, 0, 1)] * 4,
+        uvs=[(0, 1), (1, 1), (1, 0), (0, 0)],
+        indices=[0, 1, 2, 0, 2, 3],
+        material=material,
+    )
+    builder.add_node(mesh)
+    return builder
 
 
 def quad(scale=None):
@@ -290,7 +355,11 @@ def color_cuboid():
     """色付きの直方体（make_obj_fbx_models.py の color-cuboid と同じ）。マテリアルごとに 1 つの primitive にする。
     UV は glTF の左上原点に直す（V を 1 - V にする）。"""
     builder = GltfBuilder()
-    materials = [builder.add_material(name, [*color, 1.0]) for name, color in CUBOID_MATERIALS]
+    # OBJ・FBX にはメタリック・ラフネスが無く、アプリの既定の値になる。3 形式で同じ見た目にするため、同じ値を書く
+    materials = [
+        builder.add_material(name, [*color, 1.0], metallic=0.0, roughness=0.5)
+        for name, color in CUBOID_MATERIALS
+    ]
     primitives = []
     for material_index, material in enumerate(materials):
         positions, normals, uvs, indices = [], [], [], []
@@ -321,6 +390,7 @@ def main():
     multi_primitive().write_glb(OUTPUT_DIR / "multi-primitive.glb")
     shared_material().write_glb(OUTPUT_DIR / "shared-material.glb")
     color_cuboid().write_glb(OUTPUT_DIR / "color-cuboid.glb")
+    textured_quad().write_glb(OUTPUT_DIR / "textured-quad.glb")
 
 
 if __name__ == "__main__":

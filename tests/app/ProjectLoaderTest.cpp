@@ -241,3 +241,35 @@ TEST(ProjectLoaderTest, CanBeCancelled)
     EXPECT_EQ(loader.loadedImages(), 1U);
     EXPECT_EQ(uploaded.size(), 1U);
 }
+
+TEST(ProjectLoaderTest, CanSkipImagesThatCannotBeRead)
+{
+    // モデルのテクスチャ（#110）：読めない画像は送らずに続け、どれを飛ばしたかを返す
+    const std::vector<LayerImageRef> images{{.layer = LayerId{1}, .channel = Channel::BaseColor},
+                                            {.layer = LayerId{1}, .channel = Channel::Roughness},
+                                            {.layer = LayerId{1}, .channel = Channel::Normal}};
+    std::vector<Uploaded> uploaded;
+    ProjectLoader loader(
+        [](LayerId, Channel channel, TextureImage& image) {
+            ppa3d::io::ProjectReadError error;
+            if (channel == Channel::Roughness) {
+                error.code = ppa3d::io::ProjectReadErrorCode::InvalidImage;
+            } else {
+                image = filledImage(channel, 1);
+            }
+            return error;
+        },
+        recordingUploader(uploaded),
+        images,
+        ProjectLoader::OnReadError::Skip);
+    EXPECT_EQ(runToEnd(loader), ProjectLoader::Outcome::Loaded);
+    EXPECT_EQ(loader.loadedImages(), 3U);
+    std::vector<Channel> channels;
+    channels.reserve(uploaded.size());
+    for (const Uploaded& image : uploaded) {
+        channels.push_back(image.channel);
+    }
+    EXPECT_EQ(channels, (std::vector<Channel>{Channel::BaseColor, Channel::Normal}));
+    EXPECT_EQ(loader.skippedImages().size(), 1U);
+    EXPECT_EQ(loader.skippedImages().at(0).channel, Channel::Roughness);
+}

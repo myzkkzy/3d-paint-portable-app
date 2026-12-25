@@ -1,5 +1,6 @@
 #include "core/NewDocument.h"
 
+#include "core/Channel.h"
 #include "core/Mesh.h"
 #include "core/UvCheck.h"
 
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ppa3d::core {
@@ -129,15 +131,24 @@ std::optional<NewDocumentPlan> planNewDocument(const Model& model,
         }
     }
 
-    NewDocumentPlan plan{.resolution = resolution, .textureSets = {}};
+    NewDocumentPlan plan{.resolution = resolution, .textureSets = {}, .importedLayerName = {}};
     for (std::size_t index = 0; index < used.size(); ++index) {
         if (!used.at(index)) {
             continue;
         }
         const Material& material = model.materials.at(index);
-        plan.textureSets.push_back({.materialIndex = static_cast<std::uint32_t>(index),
-                                    .name = material.name,
-                                    .initialBaseColor = material.baseColor});
+        TextureSetPlan set{.materialIndex = static_cast<std::uint32_t>(index),
+                           .name = material.name,
+                           .initialBaseColor = material.baseColor,
+                           .initialRoughness = material.roughness,
+                           .initialMetallic = material.metallic,
+                           .importedChannels = {}};
+        for (const Channel channel : kChannels) {
+            if (material.textures.at(channelIndex(channel))) {
+                set.importedChannels.push_back(channel);
+            }
+        }
+        plan.textureSets.push_back(std::move(set));
     }
     if (plan.textureSets.empty()) {
         return std::nullopt;

@@ -461,3 +461,32 @@ TEST(DocumentTest, RestoreChecksTheActiveLayer)
     no_active.at(0).activeLayer = LayerId{}; // 「無し」は受け付ける
     EXPECT_TRUE(canRestore(std::move(no_active), 2));
 }
+
+TEST(DocumentTest, ModelTexturesGoToALayerBelowTheEmptyOne)
+{
+    constexpr float kRoughness = 0.75F;
+    constexpr float kMetallic = 1.0F;
+    NewDocumentPlan plan = twoSetPlan();
+    plan.importedLayerName = "Imported";
+    plan.textureSets.at(0).importedChannels = {Channel::BaseColor, Channel::Normal};
+    plan.textureSets.at(0).initialRoughness = kRoughness;
+    plan.textureSets.at(0).initialMetallic = kMetallic;
+    const Document document = Document::create(plan, kFirstLayer);
+
+    const TextureSet& textured = document.textureSets().at(0);
+    ASSERT_EQ(textured.layers.size(), 2U);
+    const Layer& imported = textured.layers.at(0);
+    EXPECT_EQ(imported.name(), "Imported");
+    EXPECT_EQ(imported.allocatedCount(), 2U);
+    EXPECT_TRUE(imported.isAllocated(Channel::BaseColor) && imported.isEnabled(Channel::BaseColor));
+    EXPECT_TRUE(imported.isAllocated(Channel::Normal) && imported.isEnabled(Channel::Normal));
+    const Layer& paint = textured.layers.at(1);
+    EXPECT_EQ(paint.name(), kFirstLayer);
+    EXPECT_EQ(paint.allocatedCount(), 0U);
+    EXPECT_EQ(textured.activeLayer, paint.id()); // 塗っても、読み込んだテクスチャは変わらない
+    EXPECT_FLOAT_EQ(textured.baseValues.at(channelIndex(Channel::Roughness)).x, kRoughness);
+    EXPECT_FLOAT_EQ(textured.baseValues.at(channelIndex(Channel::Metallic)).x, kMetallic);
+
+    // テクスチャの無いマテリアルは、今までどおり空のレイヤー 1 枚
+    EXPECT_TRUE(hasOneEmptyActiveLayer(document.textureSets().at(1)));
+}
